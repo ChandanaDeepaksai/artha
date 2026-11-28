@@ -1,0 +1,585 @@
+// Global app store: state, derived model, and every mutation the UI performs.
+import { useEffect, useReducer } from '../lib/ui.js';
+import { createLocalRepo, DEMO_USER } from './local-repo.js';
+import { createCloudRepo } from './cloud-repo.js';
+import { uuid, debounce, byId } from '../lib/util.js';
+import { todayStr, periodFor, startOfWeek, advanceByFrequency, nextMonthlyDate, addDays } from '../lib/dates.js';
+import { setCurrency, money, pct } from '../lib/format.js';
+import { derive, netWorth, summarize, inRange } from '../core/analytics.js';
+import { generateInsights } from '../core/insights.js';
+import { suggestKeyword, recategorize, stripPrivate } from '../core/categorize.js';
+
+const EMPTY = { profile: null, accounts: [], categories: [], rules: [], transactions: [], goals: [], bills: [], snapshots: [] };
+
+const state = {
+  phase: 'boot', // boot | auth | loading | ready | error
+  mode: null, // 'demo' | 'cloud'
+  cloudEnabled: false,
+  config: {},
+  user: null,
+  ...EMPTY,
+  toasts: [],
+  dialog: null,
+  modal: null,
+  periodOffset: 0,
+  error: null,
+  recovery: false,
+  dataVersion: 0,
+  version: 0,
+};
+
+const listeners = new Set();
+let cloud = null;
+let local = null;
+let repo = null;
+let stopRealtime = null;
+let loadingFor = null;
+
+export const getState = () => state;
+/** Where the Portfolio page reads Artha Trade data from (cloud client or the browser demo). */
+export const tradingSource = () => ({ mode: state.mode, sb: state.mode === 'cloud' && cloud ? cloud.sb : null });
+function emit() {
+  state.version += 1;
+  for (const l of [...listeners]) l();
+}
+export function setState(patch) {
+  Object.assign(state, patch);
+  emit();
+}
+function setData(patch) {
+  Object.assign(state, patch);
+  state.dataVersion += 1;
+  emit();
+}
+
+export function useStore() {
+  const [, force] = useReducer((x) => x + 1, 0);
+  const seen = state.version;
+  useEffect(() => {
+    listeners.add(force);
+    // State may have changed between render and subscription (e.g. during boot).
+    if (state.version !== seen) force();
+    return () => listeners.delete(force);
+  }, []);
+  return state;
+}
+
+export function today() {
+  const tz = state.profile && state.profile.settings && state.profile.settings.timezone;
+  return todayStr(tz || undefined);
+}
+
+let dcache = { key: null, value: null };
+export function getDerived() {
+  const t = today();
+  const key = `${state.dataVersion}|${t}|${state.periodOffset}`;
+  if (dcache.key !== key) {
+    const D = derive(state, t, state.periodOffset);
+    D.insights = generateInsights(D, state);
+    dcache = { key, value: D };
+  }
+  return dcache.value;
+}
+export function useDerived() {
+  useStore();
+  return getDerived();
+}
+
+const cmpTx = (a, b) => {
+  if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+  const t = String(b.time || '').localeCompare(String(a.time || ''));
+  if (t) return t;
+  return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+};
+const sortTx = (list) => list.sort(cmpTx);
+
+// ---------------------------------------------------------------- toasts & dialogs
+let toastSeq = 0;
+export function toast(message, opts = {}) {
+  const id = ++toastSeq;
+  const t = { id, message, tone: opts.tone || 'info', icon: opts.icon || null, action: opts.action || null };
+  setState({ toasts: [...state.toasts.slice(-2), t] });
+  setTimeout(() => dismissToast(id), opts.duration || 3800);
+  return id;
+}
+export function dismissToast(id) {
+  if (state.toasts.some((t) => t.id === id)) setState({ toasts: state.toasts.filter((t) => t.id !== id) });
+}
+export function confirmDialog(opts) {
+  return new Promise((resolve) => {
+    setState({ dialog: { ...opts, resolve: (v) => { setState({ dialog: null }); resolve(v); } } });
+  });
+}
+export const openModal = (type, props = {}) => setState({ modal: { type, props } });
+export const closeModal = () => setState({ modal: null });
+export const setPeriodOffset = (n) => setState({ periodOffset: Math.min(0, n) });
+
+// ---------------------------------------------------------------- boot & auth
+function cleanAuthHash() {
+  if (/access_token|error_description|type=recovery/.test(location.hash)) {
+    history.replaceState(null, '', location.pathname + location.search + '#/');
+  }
+}
+
+export async function boot() {
+  const cfg = window.__ARTHA_CONFIG__ || {};
+  const cloudEnabled = !!(cfg.supabaseUrl && cfg.supabaseAnonKey);
+  local = createLocalRepo();
+  setState({ cloudEnabled, config: cfg });
+  if (cloudEnabled) {
+    try {
+      cloud = await createCloudRepo(cfg);
+      cloud.onAuth((event, session) => {
+        if (event === 'PASSWORD_RECOVERY') setState({ recovery: true });
+        if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session && state.mode !== 'demo') enterCloud(session.user);
+        if (event === 'SIGNED_OUT' && state.mode === 'cloud') resetToAuth();
+      });
+      const session = await cloud.session();
+      cleanAuthHash();
+      if (session && localStorage.getItem('artha.mode') !== 'demo') return enterCloud(session.user);
+    } catch (e) {
+      console.error(e);
+      setState({ error: 'Could not connect to Supabase. Check SUPABASE_URL / SUPABASE_ANON_KEY.' });
+    }
+  }
+  if (new URLSearchParams(location.search).has('demo')) {
+    history.replaceState(null, '', location.pathname + (location.hash || '#/'));
+    return enterDemo();
+  }
+  if (localStorage.getItem('artha.mode') === 'demo' && local.hasData()) return enterDemo();
+  setState({ phase: 'auth' });
+}
+
+async function enterCloud(user) {
+  if (loadingFor === user.id || (state.mode === 'cloud' && state.user && state.user.id === user.id && state.phase === 'ready')) return;
+  loadingFor = user.id;
+  repo = cloud;
+  localStorage.removeItem('artha.mode');
+  setState({ phase: 'loading', mode: 'cloud', user });
+  try {
+    const data = await cloud.loadAll(user);
+    applyLoaded(data);
+    if (stopRealtime) stopRealtime();
+    stopRealtime = cloud.subscribe(onRealtime);
+  } catch (e) {
+    console.error(e);
+    setState({ phase: 'error', error: e.message || String(e) });
+  } finally {
+    loadingFor = null;
+  }
+}
+
+export async function enterDemo() {
+  repo = local;
+  await local.start();
+  localStorage.setItem('artha.mode', 'demo');
+  setState({ phase: 'loading', mode: 'demo', user: DEMO_USER });
+  applyLoaded(await local.loadAll());
+}
+
+function applyLoaded(data) {
+  const p = data.profile || {};
+  setCurrency(p.currency || 'INR', p.locale || undefined);
+  setData({ ...EMPTY, ...data, transactions: sortTx(data.transactions || []), phase: 'ready', error: null });
+  scheduleSnapshot();
+}
+
+function resetToAuth() {
+  if (stopRealtime) stopRealtime();
+  stopRealtime = null;
+  setData({ ...EMPTY, phase: 'auth', mode: null, user: null, modal: null, periodOffset: 0 });
+}
+
+export const auth = {
+  signIn: (email, password) => cloud.signIn(email, password),
+  signUp: (email, password, name) => cloud.signUp(email, password, name),
+  magicLink: (email) => cloud.magicLink(email),
+  resetPassword: (email) => cloud.resetPassword(email),
+  async updatePassword(password) {
+    await cloud.updatePassword(password);
+    setState({ recovery: false });
+    toast('Password updated', { tone: 'success' });
+  },
+};
+
+export async function signOut() {
+  if (state.mode === 'cloud' && cloud) {
+    await cloud.signOut();
+    resetToAuth();
+  } else {
+    localStorage.removeItem('artha.mode');
+    resetToAuth();
+  }
+}
+
+function onRealtime(table, payload) {
+  const { eventType } = payload;
+  const row = payload.new;
+  const old = payload.old;
+  if (table === 'transactions') {
+    if (eventType === 'INSERT') {
+      if (state.transactions.some((t) => t.id === row.id)) return;
+      setData({ transactions: sortTx([row, ...state.transactions]) });
+      if (row.source === 'sms') {
+        toast(`${row.type === 'income' ? 'Received' : 'Paid'} ${money(row.amount)} · ${row.merchant}`, { tone: 'info', icon: 'sms' });
+        budgetCheck(row);
+      }
+    } else if (eventType === 'UPDATE') {
+      setData({ transactions: sortTx(state.transactions.map((t) => (t.id === row.id ? { ...t, ...row } : t))) });
+    } else if (eventType === 'DELETE' && old && old.id) {
+      setData({ transactions: state.transactions.filter((t) => t.id !== old.id) });
+    }
+  } else if (table === 'accounts') {
+    if (eventType === 'INSERT' && !state.accounts.some((a) => a.id === row.id)) setData({ accounts: [...state.accounts, row] });
+    else if (eventType === 'UPDATE') setData({ accounts: state.accounts.map((a) => (a.id === row.id ? { ...a, ...row } : a)) });
+    else if (eventType === 'DELETE' && old && old.id) setData({ accounts: state.accounts.filter((a) => a.id !== old.id) });
+  }
+}
+
+// ---------------------------------------------------------------- helpers
+async function refreshAccounts() {
+  try {
+    const accounts = await repo.fetchAccounts();
+    setData({ accounts });
+    scheduleSnapshot();
+  } catch (e) {
+    console.warn(e);
+  }
+}
+
+const scheduleSnapshot = debounce(async () => {
+  if (!repo || state.phase !== 'ready') return;
+  const nw = netWorth(state.accounts);
+  const snap = { date: today(), assets: Math.round(nw.assets), liabilities: Math.round(nw.liabilities), net_worth: Math.round(nw.net) };
+  const others = state.snapshots.filter((s) => s.date !== snap.date);
+  const existing = state.snapshots.find((s) => s.date === snap.date);
+  if (existing && existing.net_worth === snap.net_worth && existing.assets === snap.assets) return;
+  setData({ snapshots: [...others, { id: (existing && existing.id) || uuid(), ...snap }].sort((a, b) => (a.date < b.date ? -1 : 1)) });
+  try { await repo.upsertSnapshot(snap); } catch (e) { console.warn('snapshot', e); }
+}, 1200);
+
+function fail(e, fallback = 'Something went wrong') {
+  console.error(e);
+  toast((e && e.message) || fallback, { tone: 'error', icon: 'error' });
+}
+
+/** Warn when a new expense crosses a budget threshold. Returns the message (if any). */
+export function budgetCheck(row) {
+  if (!row || row.type !== 'expense' || !row.category_id) return null;
+  const cat = state.categories.find((c) => c.id === row.category_id);
+  if (!cat) return null;
+  const t = today();
+  const p = periodFor(t, (state.profile && state.profile.month_start_day) || 1);
+  if (row.date < p.start || row.date > p.end) return null;
+  const parts = [];
+  let tone = 'warn';
+  const lim = Number(cat.monthly_limit) || 0;
+  if (lim > 0) {
+    const spent = summarize(inRange(state.transactions, p.start, p.end), byId(state.categories)).byCat.get(cat.id) || 0;
+    const before = spent - Number(row.amount);
+    const alertAt = (Number(cat.alert_at) || 80) / 100;
+    if (spent >= lim && before < lim) { parts.push(`${cat.name} budget exceeded: ${money(spent)} of ${money(lim)}`); tone = 'error'; }
+    else if (spent >= lim) { parts.push(`Over budget on ${cat.name}: ${money(spent)} of ${money(lim)} (${pct(spent / lim)})`); tone = 'error'; }
+    else if (spent >= lim * alertAt && before < lim * alertAt) parts.push(`Heads up: ${pct(spent / lim)} of your ${cat.name} budget is used`);
+  }
+  if (cat.is_restricted && cat.weekly_limit) {
+    const ws = startOfWeek(t);
+    const n = state.transactions.filter((x) => x.category_id === cat.id && x.type === 'expense' && x.date >= ws && x.date <= t).length;
+    if (n > cat.weekly_limit) { parts.push(`${n} payments this week (your limit is ${cat.weekly_limit})`); tone = 'error'; }
+  }
+  const msg = parts.length ? `${parts.join(' · ')}.` : null;
+  if (msg) toast(msg, { tone, icon: tone === 'error' ? 'error' : 'warning', duration: 7000 });
+  return msg;
+}
+
+// ---------------------------------------------------------------- transactions
+export async function addTransaction(draft, { silent = false } = {}) {
+  const row = stripPrivate({ id: uuid(), created_at: new Date().toISOString(), source: 'manual', affects_balance: true, tags: [], ...draft });
+  const prev = state.transactions;
+  setData({ transactions: sortTx([row, ...prev]) });
+  try {
+    await repo.insert('transactions', row);
+    if (row.affects_balance !== false && (row.account_id || row.to_account_id)) await refreshAccounts();
+    if (!silent) {
+      if (!budgetCheck(row)) toast(`${row.type === 'income' ? 'Income' : row.type === 'transfer' ? 'Transfer' : 'Expense'} of ${money(row.amount)} saved`, { tone: 'success', icon: 'check_circle' });
+    }
+    return row;
+  } catch (e) {
+    setData({ transactions: prev });
+    fail(e, 'Could not save transaction');
+    throw e;
+  }
+}
+
+/** Bulk import. Returns { inserted, skipped }. */
+export async function addTransactions(drafts) {
+  const rows = drafts.map((d) => stripPrivate({ id: uuid(), created_at: new Date().toISOString(), affects_balance: false, tags: [], ...d }));
+  const existingRefs = new Set(state.transactions.filter((t) => t.ref).map((t) => t.ref));
+  const fresh = rows.filter((r) => !r.ref || !existingRefs.has(r.ref));
+  try {
+    const inserted = await repo.insert('transactions', fresh, { ignoreDuplicateRefs: true });
+    const ids = new Set(inserted.map((r) => r.id));
+    setData({ transactions: sortTx([...fresh.filter((r) => ids.has(r.id)), ...state.transactions]) });
+    if (fresh.some((r) => r.affects_balance !== false)) await refreshAccounts();
+    return { inserted: inserted.length, skipped: rows.length - inserted.length };
+  } catch (e) {
+    fail(e, 'Import failed');
+    throw e;
+  }
+}
+
+export async function updateTransaction(id, patch, { silent = false } = {}) {
+  const prev = state.transactions;
+  const clean = stripPrivate(patch);
+  setData({ transactions: sortTx(prev.map((t) => (t.id === id ? { ...t, ...clean } : t))) });
+  try {
+    await repo.update('transactions', id, clean);
+    const touchesBalance = ['amount', 'type', 'account_id', 'to_account_id', 'affects_balance'].some((k) => k in clean);
+    if (touchesBalance) await refreshAccounts();
+    if (!silent) toast('Transaction updated', { tone: 'success', icon: 'check_circle' });
+  } catch (e) {
+    setData({ transactions: prev });
+    fail(e, 'Could not update');
+  }
+}
+
+export async function deleteTransaction(id) {
+  const row = state.transactions.find((t) => t.id === id);
+  if (!row) return;
+  const prev = state.transactions;
+  setData({ transactions: prev.filter((t) => t.id !== id) });
+  try {
+    await repo.remove('transactions', id);
+    if (row.affects_balance !== false) await refreshAccounts();
+    toast('Transaction deleted', {
+      icon: 'delete', duration: 6000,
+      action: { label: 'Undo', onClick: () => addTransaction(row, { silent: true }).then(() => toast('Restored', { tone: 'success' })) },
+    });
+  } catch (e) {
+    setData({ transactions: prev });
+    fail(e, 'Could not delete');
+  }
+}
+
+export async function deleteTransactions(ids) {
+  const set = new Set(ids);
+  const prev = state.transactions;
+  setData({ transactions: prev.filter((t) => !set.has(t.id)) });
+  try {
+    await repo.removeMany('transactions', ids);
+    await refreshAccounts();
+    toast(`Deleted ${ids.length} transactions`, { icon: 'delete' });
+  } catch (e) {
+    setData({ transactions: prev });
+    fail(e);
+  }
+}
+
+export async function bulkUpdateTransactions(changes, { message } = {}) {
+  if (!changes.length) return;
+  const map = new Map(changes.map((c) => [c.id, c]));
+  const prev = state.transactions;
+  setData({ transactions: prev.map((t) => (map.has(t.id) ? { ...t, ...map.get(t.id) } : t)) });
+  try {
+    await repo.updateMany('transactions', changes);
+    if (changes.some((c) => 'type' in c)) await refreshAccounts();
+    if (message) toast(message, { tone: 'success', icon: 'check_circle' });
+  } catch (e) {
+    setData({ transactions: prev });
+    fail(e);
+  }
+}
+
+// ---------------------------------------------------------------- categories & rules
+async function saveRow(table, row, { toastMsg } = {}) {
+  const list = state[table];
+  const isNew = !row.id || !list.some((r) => r.id === row.id);
+  const clean = stripPrivate({ ...row });
+  try {
+    if (isNew) {
+      const [saved] = await repo.insert(table, { id: uuid(), ...clean });
+      setData({ [table]: [...state[table], saved] });
+      if (toastMsg) toast(toastMsg, { tone: 'success', icon: 'check_circle' });
+      return saved;
+    }
+    const saved = await repo.update(table, row.id, clean);
+    setData({ [table]: state[table].map((r) => (r.id === row.id ? { ...r, ...saved } : r)) });
+    if (toastMsg) toast(toastMsg, { tone: 'success', icon: 'check_circle' });
+    return saved;
+  } catch (e) {
+    fail(e);
+    throw e;
+  }
+}
+
+async function removeRow(table, id, msg) {
+  const prev = state[table];
+  setData({ [table]: prev.filter((r) => r.id !== id) });
+  try {
+    await repo.remove(table, id);
+    if (msg) toast(msg, { icon: 'delete' });
+  } catch (e) {
+    setData({ [table]: prev });
+    fail(e);
+  }
+}
+
+export const saveCategory = (c) => saveRow('categories', { sort: state.categories.length, archived: false, ...c }, { toastMsg: 'Category saved' });
+export async function deleteCategory(id) {
+  await removeRow('categories', id, 'Category deleted');
+  setData({
+    transactions: state.transactions.map((t) => (t.category_id === id ? { ...t, category_id: null } : t)),
+    rules: state.rules.filter((r) => r.category_id !== id),
+  });
+}
+export const saveRule = (r) => saveRow('rules', { priority: 10, is_default: false, ...r }, { toastMsg: 'Rule saved' });
+export const deleteRule = (id) => removeRow('rules', id, 'Rule deleted');
+
+/** Remember "merchant → category" and optionally re-categorise past transactions. */
+export async function learnRule(merchant, categoryId, { applyToPast = true } = {}) {
+  const keyword = suggestKeyword(merchant);
+  if (!keyword) return;
+  const existing = state.rules.find((r) => !r.is_default && String(r.pattern).toLowerCase() === keyword);
+  if (existing) await saveRow('rules', { ...existing, category_id: categoryId });
+  else await saveRow('rules', { pattern: keyword, category_id: categoryId, priority: 10, is_default: false });
+  if (applyToPast) {
+    const changes = recategorize(state.transactions, state.rules, state.categories, { onlyUncategorized: false, merchant });
+    await bulkUpdateTransactions(changes);
+    toast(`Got it — "${merchant}" will always go to ${state.categories.find((c) => c.id === categoryId)?.name}${changes.length ? ` (${changes.length} updated)` : ''}`, { tone: 'success', icon: 'auto_awesome', duration: 5000 });
+  }
+}
+
+export async function applyRulesToUncategorized() {
+  const changes = recategorize(state.transactions, state.rules, state.categories, { onlyUncategorized: true });
+  await bulkUpdateTransactions(changes, { message: changes.length ? `Categorised ${changes.length} transactions` : undefined });
+  if (!changes.length) toast('No matches found — add a rule for these merchants', { icon: 'info' });
+  return changes.length;
+}
+
+// ---------------------------------------------------------------- accounts
+export async function saveAccount(a) {
+  const saved = await saveRow('accounts', { include_in_networth: true, archived: false, sort: state.accounts.length, ...a }, { toastMsg: 'Account saved' });
+  scheduleSnapshot();
+  return saved;
+}
+export async function deleteAccount(id) {
+  await removeRow('accounts', id, 'Account removed');
+  setData({
+    transactions: state.transactions.map((t) => ({ ...t, account_id: t.account_id === id ? null : t.account_id, to_account_id: t.to_account_id === id ? null : t.to_account_id })),
+  });
+  scheduleSnapshot();
+}
+export async function setAccountBalance(id, balance) {
+  await saveRow('accounts', { ...state.accounts.find((a) => a.id === id), balance }, { toastMsg: 'Balance updated' });
+  scheduleSnapshot();
+}
+
+// ---------------------------------------------------------------- goals
+export const saveGoal = (g) => saveRow('goals', { archived: false, saved_amount: 0, ...g }, { toastMsg: 'Goal saved' });
+export const deleteGoal = (id) => removeRow('goals', id, 'Goal deleted');
+export async function contributeGoal(id, amount) {
+  const g = state.goals.find((x) => x.id === id);
+  if (!g) return;
+  const saved_amount = Math.max(0, (Number(g.saved_amount) || 0) + Number(amount));
+  await saveRow('goals', { ...g, saved_amount });
+  const done = saved_amount >= Number(g.target_amount);
+  toast(done ? `🎉 "${g.name}" is fully funded!` : `${amount >= 0 ? 'Added' : 'Withdrew'} ${money(Math.abs(amount))} ${amount >= 0 ? 'to' : 'from'} ${g.name}`, { tone: 'success', icon: done ? 'celebration' : 'savings' });
+}
+
+// ---------------------------------------------------------------- bills
+export function saveBill(b) {
+  const next_due = b.next_due || (b.due_day ? nextMonthlyDate(Number(b.due_day), today()) : today());
+  return saveRow('bills', { frequency: 'monthly', active: true, autopay: false, ...b, next_due }, { toastMsg: 'Recurring payment saved' });
+}
+export const deleteBill = (id) => removeRow('bills', id, 'Recurring payment deleted');
+export async function markBillPaid(bill, { amount, accountId, date } = {}) {
+  const cat = state.categories.find((c) => c.id === bill.category_id);
+  const isTransfer = cat && cat.type === 'transfer';
+  await addTransaction({
+    date: date || today(), time: null, amount: Number(amount || bill.amount), type: isTransfer ? 'transfer' : 'expense',
+    category_id: bill.category_id || null, account_id: accountId || bill.account_id || null, to_account_id: null,
+    merchant: bill.name, note: 'Recurring payment', method: bill.autopay ? 'auto_debit' : 'upi', app: null, source: 'manual', affects_balance: true,
+  }, { silent: true });
+  await saveRow('bills', { ...bill, last_paid: date || today(), next_due: advanceByFrequency(bill.next_due || today(), bill.frequency, bill.due_day) });
+  toast(`${bill.name} marked as paid`, { tone: 'success', icon: 'check_circle' });
+}
+export async function skipBill(bill) {
+  await saveRow('bills', { ...bill, next_due: advanceByFrequency(bill.next_due || today(), bill.frequency, bill.due_day) });
+  toast(`Skipped ${bill.name} this time`, { icon: 'skip_next' });
+}
+
+// ---------------------------------------------------------------- profile & data
+export async function updateProfile(patch, { silent = false } = {}) {
+  try {
+    const profile = await repo.updateProfile(patch);
+    if ('currency' in patch || 'locale' in patch) setCurrency(profile.currency || 'INR', profile.locale || undefined);
+    setData({ profile: { ...state.profile, ...profile } });
+    if (!silent) toast('Settings saved', { tone: 'success', icon: 'check_circle' });
+  } catch (e) {
+    fail(e);
+  }
+}
+export async function updateSettings(patch) {
+  const settings = { ...((state.profile && state.profile.settings) || {}), ...patch };
+  await updateProfile({ settings }, { silent: true });
+}
+export async function regenerateToken() {
+  const token = await repo.regenerateToken();
+  setData({ profile: { ...state.profile, ingest_token: token } });
+  toast('New capture key generated — update your phone automation', { tone: 'success', icon: 'key' });
+}
+
+export function exportJSON() {
+  const data = { app: 'artha', version: 1, exported_at: new Date().toISOString() };
+  for (const k of Object.keys(EMPTY)) data[k] = state[k];
+  download(`artha-backup-${today()}.json`, JSON.stringify(data, null, 2), 'application/json');
+}
+export function exportCSV() {
+  const cats = byId(state.categories);
+  const accs = byId(state.accounts);
+  const esc = (v) => {
+    const s = v == null ? '' : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const head = ['Date', 'Time', 'Type', 'Amount', 'Merchant', 'Category', 'Account', 'To account', 'Method', 'App', 'Note', 'Source'];
+  const lines = [head.join(',')];
+  for (const t of state.transactions) {
+    lines.push([t.date, t.time, t.type, t.amount, t.merchant, cats.get(t.category_id)?.name, accs.get(t.account_id)?.name, accs.get(t.to_account_id)?.name, t.method, t.app, t.note, t.source].map(esc).join(','));
+  }
+  download(`artha-transactions-${today()}.csv`, lines.join('\n'), 'text/csv');
+}
+function download(name, content, type) {
+  const blob = new Blob([content], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+export async function importJSON(data) {
+  if (!data || data.app !== 'artha') throw new Error('This is not an Artha backup file');
+  await repo.replaceAll(data);
+  const fresh = await repo.loadAll(state.user);
+  applyLoaded(fresh);
+  toast('Backup restored', { tone: 'success', icon: 'cloud_done' });
+}
+export async function resetDemo() {
+  if (state.mode !== 'demo') return;
+  await local.reset();
+  applyLoaded(await local.loadAll());
+  toast('Demo data reset', { icon: 'refresh' });
+}
+export async function wipeAllData() {
+  if (state.mode === 'demo') {
+    await local.replaceAll({ ...EMPTY, categories: state.categories, rules: state.rules, profile: state.profile, accounts: [] });
+    applyLoaded(await local.loadAll());
+  } else {
+    await repo.replaceAll({ categories: state.categories, rules: state.rules, accounts: [], profile: null });
+    applyLoaded(await repo.loadAll(state.user));
+  }
+  toast('All transactions, accounts, goals and bills were deleted', { icon: 'delete_forever' });
+}
+
+/** Utility for pages: quick filters that need "yesterday" etc. */
+export const dayOffset = (n) => addDays(today(), n);

@@ -1,0 +1,283 @@
+// Live execution on Delta Exchange: maps engine actions to real orders.
+// Entry orders carry an exchange-side bracket (stop loss + final target), so protection
+// stays in place even if this worker goes offline. Intermediate targets are reduce-only limits.
+// Realized P&L comes from Delta's own fills (price, size, commission) once a position closes.
+import { MARKETS, roundToTick } from '../public/trade/js/core/markets.js';
+import { mergeRisk, entryRef } from '../public/trade/js/core/risk.js';
+
+const opposite = (side) => (side === 'long' ? 'sell' : 'buy');
+const dirOf = (side) => (side === 'long' ? 1 : -1);
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const cid = (plan, tag) => `ar${String(plan.id).replace(/-/g, '').slice(0, 14)}${tag}`.slice(0, 32);
+
+export function createLive(delta, { log = console, now = () => new Date() } = {}) {
+  const iso = () => now().toISOString();
+
+  async function ensureLeverage(m, lev) {
+    try {
+      await delta.post(`/v2/products/${m.productId}/orders/leverage`, { leverage: String(lev) });
+    } catch (e) {
+      log.warn(`[live] leverage ${m.symbol}: ${e.message}`);
+    }
+  }
+
+  /** Realized P&L of the position from Delta fills since it opened (reducing fills minus all commissions). */
+  async function realizedFromFills(plan) {
+    const m = MARKETS[plan.asset];
+    const since = Date.parse(plan.opened_at || plan.created_at || '') || 0;
+    let fills;
+    try {
+      fills = (await delta.get('/v2/fills', { product_ids: String(m.productId), start_time: String(Math.max(0, since - 120000) * 1000), page_size: 50 })) || [];
+    } catch (e) {
+      log.warn(`[live] fills ${m.symbol}: ${e.message}`);
+      return null;
+    }
+    const entry = Number(plan.entry_fill) || 0;
+    let gross = 0;
+    let fees = 0;
+    let closed = 0;
+    let notional = 0;
+    for (const f of fills) {
+      if (f.product_id != null && Number(f.product_id) !== Number(m.productId)) continue;
+      fees += Number(f.commission) || 0;
+      if (f.side === opposite(plan.side)) {
+        const size = Number(f.size) || 0;
+        gross += (Number(f.price) - entry) * dirOf(plan.side) * size * m.contractValue;
+        closed += size;
+        notional += Number(f.price) * size;
+      }
+    }
+    if (!closed || !(entry > 0)) return null;
+    return { pnl: r2(gross - fees), fees: r2(fees), closed, exit: notional / closed };
+  }
+
+  async function placePartialTargets(plan, riskSettings) {
+    const risk = mergeRisk(riskSettings);
+    const m = MARKETS[plan.asset];
+    const tps = plan.take_profits || [];
+    if (tps.length < 2 || (plan.orders && plan.orders.tps && plan.orders.tps.length)) return { plan, events: [] };
+    const ids = [];
+    const events = [];
+    for (let i = (Number(plan.tp_index) || 0); i < tps.length - 1; i++) {
+      const size = Math.floor((plan.size_contracts * (risk.tp_split[i] || 0)) / 100);
+      if (size < 1) continue;
+      try {
+        const o = await delta.post('/v2/orders', {
+          product_id: m.productId, product_symbol: m.symbol, size, side: opposite(plan.side), order_type: 'limit_order',
+          limit_price: String(roundToTick(tps[i], m.tick)), reduce_only: true, time_in_force: 'gtc', client_order_id: cid(plan, `t${i + 1}`),
+        });
+        ids.push(o.id);
+        events.push({ kind: 'order', message: `LIVE TP${i + 1}: reduce-only ${opposite(plan.side)} ${size} ${m.symbol} @ ${tps[i]}` });
+      } catch (e) {
+        events.push({ kind: 'error', message: `TP${i + 1} order failed: ${e.message}` });
+      }
+    }
+    return { plan: { ...plan, orders: { ...(plan.orders || {}), tps: ids } }, events };
+  }
+
+  async function execute(plan, price, riskSettings) {
+    const risk = mergeRisk(riskSettings);
+    const m = MARKETS[plan.asset];
+    if (!m) throw new Error(`No market for ${plan.asset}`);
+    if (!(plan.size_contracts >= 1)) throw new Error('Size is zero');
+    await ensureLeverage(m, plan.leverage || risk.default_leverage);
+    const body = {
+      product_id: m.productId,
+      product_symbol: m.symbol,
+      size: Math.floor(plan.size_contracts),
+      side: plan.side === 'long' ? 'buy' : 'sell',
+      client_order_id: cid(plan, 'e'),
+    };
+    if (plan.entry_type === 'market' || plan.entry_low == null) body.order_type = 'market_order';
+    else {
+      body.order_type = 'limit_order';
+      body.limit_price = String(roundToTick(entryRef(plan, price, risk.zone_entry), m.tick));
+      body.time_in_force = 'gtc';
+    }
+    if (plan.stop_loss) {
+      body.bracket_stop_loss_price = String(roundToTick(plan.stop_loss, m.tick));
+      body.bracket_stop_trigger_method = 'mark_price';
+    }
+    const tps = plan.take_profits || [];
+    if (tps.length) body.bracket_take_profit_price = String(roundToTick(tps[tps.length - 1], m.tick));
+    const order = await delta.post('/v2/orders', body);
+    const filled = Number(order.unfilled_size) === 0 && Number(order.average_fill_price) > 0;
+    const at = iso();
+    let next = {
+      ...plan,
+      status: filled ? 'open' : 'placed',
+      orders: { ...(plan.orders || {}), entry: order.id, entry_client_id: body.client_order_id },
+      entry_fill: filled ? Number(order.average_fill_price) : null,
+      remaining: Math.floor(plan.size_contracts),
+      opened_at: filled ? at : null,
+      fills: [...(plan.fills || []), ...(filled ? [{ type: 'entry', price: Number(order.average_fill_price), contracts: body.size, at }] : [])],
+      updated_at: at,
+    };
+    const events = [{ kind: 'order', message: `LIVE ${body.order_type === 'market_order' ? 'market' : 'limit'} ${body.side} ${body.size} ${m.symbol}${body.limit_price ? ` @ ${body.limit_price}` : ''} · SL ${body.bracket_stop_loss_price || '—'} · TP ${body.bracket_take_profit_price || '—'} (order ${order.id})` }];
+    if (filled) {
+      events.push({ kind: 'fill', message: `LIVE ${plan.side} ${m.symbol} filled at ${order.average_fill_price}` });
+      const tp = await placePartialTargets(next, riskSettings);
+      next = tp.plan;
+      events.push(...tp.events);
+    }
+    return { plan: next, events };
+  }
+
+  async function cancelOrders(plan, ids) {
+    const m = MARKETS[plan.asset];
+    for (const id of ids.filter(Boolean)) {
+      try { await delta.del('/v2/orders', { id, product_id: m.productId }); } catch (e) { log.warn(`[live] cancel ${id}: ${e.message}`); }
+    }
+  }
+
+  async function positionFor(plan) {
+    const m = MARKETS[plan.asset];
+    const res = await delta.get('/v2/positions', { product_id: m.productId });
+    const p = Array.isArray(res) ? res[0] : res;
+    return p && Number(p.size) ? p : null;
+  }
+
+  /** Mark a plan closed, booking realized P&L from Delta fills (or the estimate we already have). */
+  async function finalize(plan, reason, fallbackExit = null) {
+    const rz = await realizedFromFills(plan);
+    const before = Number(plan.realized_pnl) || 0;
+    const realized = rz ? rz.pnl : before;
+    return {
+      ...plan,
+      status: 'closed', remaining: 0, closed_at: iso(), close_reason: reason, updated_at: iso(),
+      exit_price: rz ? rz.exit : fallbackExit,
+      realized_pnl: realized,
+      fees: rz ? rz.fees : plan.fees,
+      fills: [...(plan.fills || []), { type: reason, price: rz ? rz.exit : fallbackExit, contracts: Number(plan.remaining) || null, pnl: r2(realized - before), at: iso() }],
+    };
+  }
+
+  async function close(plan, percent = 100, reason = 'manual_close', riskSettings) {
+    const risk = mergeRisk(riskSettings);
+    const m = MARKETS[plan.asset];
+    const pos = await positionFor(plan);
+    if (!pos) {
+      await cancelOrders(plan, (plan.orders && plan.orders.tps) || []);
+      return { plan: await finalize(plan, reason), events: [{ kind: 'close', message: `No open ${m.symbol} position on Delta — marked closed` }] };
+    }
+    const total = Math.abs(Number(pos.size));
+    const size = percent >= 100 ? total : Math.max(1, Math.floor((total * percent) / 100));
+    const o = await delta.post('/v2/orders', { product_id: m.productId, product_symbol: m.symbol, size, side: Number(pos.size) > 0 ? 'sell' : 'buy', order_type: 'market_order', reduce_only: true, client_order_id: cid(plan, `c${now().getTime() % 100000}`) });
+    const events = [{ kind: 'close', message: `LIVE close ${size}/${total} ${m.symbol} (${reason}) — order ${o.id}` }];
+    const px = Number(o.average_fill_price) || null;
+    if (size >= total) {
+      await cancelOrders(plan, (plan.orders && plan.orders.tps) || []);
+      return { plan: await finalize(plan, reason, px), events };
+    }
+    const est = px && plan.entry_fill ? (px - Number(plan.entry_fill)) * dirOf(plan.side) * size * m.contractValue - px * size * m.contractValue * risk.taker_fee : 0;
+    return {
+      plan: {
+        ...plan, remaining: total - size, updated_at: iso(),
+        realized_pnl: r2((Number(plan.realized_pnl) || 0) + est),
+        fills: [...(plan.fills || []), { type: reason, price: px, contracts: size, pnl: r2(est), at: iso() }],
+      },
+      events,
+    };
+  }
+
+  async function moveStop(plan, price) {
+    const m = MARKETS[plan.asset];
+    const stop = String(roundToTick(price, m.tick));
+    try {
+      await delta.put('/v2/orders/bracket', { id: plan.orders && plan.orders.entry, product_id: m.productId, product_symbol: m.symbol, bracket_stop_loss_price: stop, bracket_stop_trigger_method: 'mark_price' });
+    } catch (e) {
+      // Position-level bracket (after the entry filled)
+      await delta.post('/v2/orders/bracket', {
+        product_id: m.productId,
+        product_symbol: m.symbol,
+        stop_loss_order: { order_type: 'market_order', stop_price: stop },
+        bracket_stop_trigger_method: 'mark_price',
+      });
+    }
+    return { plan: { ...plan, stop_loss: Number(stop), updated_at: iso() }, events: [{ kind: 'modify', message: `LIVE stop for ${m.symbol} moved to ${stop}` }] };
+  }
+
+  async function apply(plan, action, price, riskSettings) {
+    switch (action.type) {
+      case 'execute': return execute(plan, price, riskSettings);
+      case 'cancel':
+        if (plan.status === 'open') return close(plan, 100, 'cancelled_by_author', riskSettings);
+        await cancelOrders(plan, [plan.orders && plan.orders.entry, ...((plan.orders && plan.orders.tps) || [])]);
+        return { plan: { ...plan, status: 'cancelled', closed_at: iso(), close_reason: action.reason || 'cancelled' }, events: [{ kind: 'cancel', message: `LIVE cancelled ${plan.side} ${plan.asset} (${action.reason || 'manual'})` }] };
+      case 'close': return close(plan, action.percent || 100, action.reason ? String(action.reason).toLowerCase().replace(/[^a-z]+/g, '_') : 'manual_close', riskSettings);
+      case 'move_sl': return moveStop(plan, action.price);
+      case 'set_tps': {
+        await cancelOrders(plan, (plan.orders && plan.orders.tps) || []);
+        const next = { ...plan, take_profits: action.prices, tp_index: 0, orders: { ...(plan.orders || {}), tps: [] } };
+        return placePartialTargets(next, riskSettings);
+      }
+      default: return { plan, events: [] };
+    }
+  }
+
+  /** Reconcile plans with exchange state. Returns { plans, state, events } */
+  async function sync(plans, riskSettings) {
+    const risk = mergeRisk(riskSettings);
+    const [positions, orders, wallet] = await Promise.all([
+      delta.get('/v2/positions/margined').catch(() => []),
+      delta.get('/v2/orders', { states: 'open,pending' }).catch(() => []),
+      delta.get('/v2/wallet/balances').catch(() => []),
+    ]);
+    const bySymbol = Object.fromEntries((positions || []).map((p) => [p.product_symbol || (p.product && p.product.symbol), p]));
+    const events = [];
+    const updated = [];
+    for (const plan of plans.filter((p) => p.mode === 'live' && (p.status === 'placed' || p.status === 'open'))) {
+      const m = MARKETS[plan.asset];
+      const pos = bySymbol[m.symbol];
+      const size = pos ? Number(pos.size) : 0;
+      if (plan.status === 'placed' && size && Math.sign(size) === dirOf(plan.side)) {
+        const at = iso();
+        let next = { ...plan, status: 'open', entry_fill: Number(pos.entry_price) || plan.entry_fill, remaining: Math.abs(size), opened_at: at, fills: [...(plan.fills || []), { type: 'entry', price: Number(pos.entry_price) || null, contracts: Math.abs(size), at }] };
+        events.push({ kind: 'fill', message: `LIVE ${plan.side} ${m.symbol} filled at ${pos.entry_price}` });
+        const tp = await placePartialTargets(next, riskSettings);
+        next = tp.plan;
+        events.push(...tp.events);
+        updated.push(next);
+      } else if (plan.status === 'open' && !size) {
+        await cancelOrders(plan, (plan.orders && plan.orders.tps) || []);
+        const done = await finalize(plan, plan.close_reason || 'exchange_closed');
+        updated.push(done);
+        events.push({ kind: 'close', message: `LIVE ${plan.side} ${m.symbol} closed on Delta (stop/target) · ${done.realized_pnl >= 0 ? '+' : ''}${Number(done.realized_pnl).toFixed(2)} USD` });
+      } else if (plan.status === 'open' && size && Math.abs(size) < Number(plan.remaining)) {
+        // A reduce-only target (or a manual trim on Delta) filled.
+        let next = { ...plan, remaining: Math.abs(size), tp_index: (Number(plan.tp_index) || 0) + 1, updated_at: iso() };
+        events.push({ kind: 'fill', message: `LIVE ${m.symbol} reduced to ${Math.abs(size)} contracts (target hit)` });
+        if (risk.breakeven_after_tp1 && (Number(plan.tp_index) || 0) === 0 && Number(plan.entry_fill) > 0) {
+          try {
+            const r = await moveStop(next, Number(plan.entry_fill));
+            next = r.plan;
+            events.push({ ...r.events[0], message: `${r.events[0].message} (breakeven after TP1)` });
+          } catch (e) {
+            events.push({ kind: 'error', message: `Breakeven stop failed: ${e.message}` });
+          }
+        }
+        updated.push(next);
+      }
+    }
+    const usd = (wallet || []).find((w) => /USD/.test(w.asset_symbol || '')) || (wallet || [])[0] || {};
+    const unrealized = (positions || []).reduce((a, p) => a + (Number(p.unrealized_pnl) || 0), 0);
+    return {
+      plans: updated,
+      events,
+      state: {
+        equity: Number(usd.balance) + (unrealized || 0) || Number(usd.balance) || 0,
+        available: Number(usd.available_balance) || null,
+        unrealized,
+        positions: (positions || []).map((p) => ({ symbol: p.product_symbol, size: Number(p.size), entry: Number(p.entry_price), liq: Number(p.liquidation_price) || null, margin: Number(p.margin) || null, upnl: Number(p.unrealized_pnl) || null })),
+        orders: (orders || []).map((o) => ({ id: o.id, symbol: o.product_symbol, side: o.side, size: o.size, type: o.order_type, stop: o.stop_order_type, price: o.limit_price || o.stop_price, state: o.state })),
+      },
+    };
+  }
+
+  async function killAll() {
+    try { await delta.del('/v2/orders/all', { cancel_limit_orders: true, cancel_stop_orders: true }); } catch (e) { log.warn(`[live] cancel all: ${e.message}`); }
+    try { await delta.post('/v2/positions/close_all', { close_all_portfolio: true, close_all_isolated: true }); } catch (e) { log.warn(`[live] close all: ${e.message}`); }
+  }
+
+  return { apply, sync, killAll, execute, close, moveStop, placePartialTargets, realizedFromFills };
+}

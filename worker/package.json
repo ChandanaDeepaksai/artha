@@ -1,0 +1,9 @@
+{
+  "name": "artha-trade-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Artha Trade bot: X signal analysis, risk engine and Delta Exchange execution. No dependencies.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node index.js" }
+}

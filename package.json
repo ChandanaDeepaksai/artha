@@ -1,0 +1,16 @@
+{
+  "name": "artha",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Artha — personal finance tracker (SMS auto-capture, smart categories, budgets with alerts, diet/cut-back mode, goals, net worth) plus Artha Trade, a Delta Exchange trading terminal with an X-signal autopilot.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "python3 -m http.server 8080 --directory public",
+    "dev:full": "npx vercel dev",
+    "test": "node tests/run-node.js",
+    "worker": "node worker/index.js"
+  }
+}

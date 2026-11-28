@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Running tests…</title>
+  <style>body { font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; margin: 16px; } pre { white-space: pre-wrap; }</style>
+  <script>
+    // Surface module load/syntax errors (a failed static import otherwise leaves "Running tests…").
+    window.addEventListener('error', (e) => {
+      const el = document.getElementById('results');
+      if (el && /Running tests/.test(el.textContent)) {
+        el.textContent = 'Runner crashed: ' + (e.message || 'a test module failed to load — open the browser console') +
+          (e.filename ? `\n  at ${e.filename}:${e.lineno}` : '');
+        document.title = 'FAIL crash';
+      }
+    });
+  </script>
+</head>
+<body>
+  <pre id="results">Running tests…</pre>
+  <!-- Serve the repo root (e.g. `python3 -m http.server 8765`) and open /tests/run.html, or run `node tests/run-node.js`. -->
+  <script type="module" onerror="document.getElementById('results').textContent = 'Runner crashed: could not load tests/all.js'">
+    import { run } from './all.js';
+    run().catch((e) => {
+      document.getElementById('results').textContent = 'Runner crashed: ' + ((e && e.stack) || e);
+      document.title = 'FAIL crash';
+    });
+  </script>
+</body>
+</html>

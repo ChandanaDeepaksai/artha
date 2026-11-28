@@ -1,0 +1,676 @@
+// The trading bot: watches X, analyses tweets, executes / manages trades (paper or live),
+// processes dashboard commands and keeps Supabase + Artha in sync. All I/O is injected so the
+// whole loop is testable with fakes.
+import { analyzeTweet, buildLlmRequest, mergeWithLlm } from '../public/trade/js/core/tweet-analyzer.js';
+import { onTweet, buildPlan, ACTIVE_STATUSES, describeAction } from '../public/trade/js/core/engine.js';
+import { paperStep, applyAction as paperApply, unrealizedPnl } from '../public/trade/js/core/paper.js';
+import { mergeRisk, checkPlan } from '../public/trade/js/core/risk.js';
+import { confluence as techConfluence } from '../public/trade/js/core/indicators.js';
+import { MARKETS } from '../public/trade/js/core/markets.js';
+import { planHedge, makeHedge, hedgeMark, closeHedge, hedgeNeedsClose, wantsHedge, hedgePnl, chainRows } from '../public/trade/js/core/hedge.js';
+import { priceMove, bigCandle, moveMessage, candleMessage, createCooldown, trimSamples, mergeAlerts, TF_SECONDS, levelHits, levelMessage, markTriggered } from '../public/trade/js/core/alerts.js';
+import { analyzeAll } from '../public/trade/js/core/news.js';
+import { createLive } from './live.js';
+
+export const WORKER_VERSION = '1.2.0';
+
+const PLAN_COLUMNS = ['id', 'source', 'author', 'tweet_id', 'asset', 'product_symbol', 'side', 'entry_type', 'entry_low', 'entry_high', 'stop_loss', 'take_profits', 'leverage', 'size_contracts', 'remaining', 'risk_usd', 'confidence', 'confluence', 'status', 'mode', 'blockers', 'orders', 'entry_fill', 'exit_price', 'tp_index', 'realized_pnl', 'fees', 'fills', 'pending_update', 'hedge', 'close_reason', 'notes', 'opened_at', 'closed_at', 'created_at', 'updated_at'];
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+export function createBot({ db, delta, x, llm, notify, userId, liveTrading = false, pollSeconds = 10, log = console, now = () => new Date(), appUrl = '', fetchImpl = (...a) => fetch(...a) }) {
+  const live = createLive(delta, { log, now });
+  let settings = null;
+  let plans = [];
+  const prices = {};
+  const statuses = {};
+  let sinceId = null;
+  const startTime = now().toISOString();
+  let liveState = null;
+  let realizedToday = 0;
+  const lastBar = {};
+  const timers = { poll: 0, sync: 0, prices: 0, plans: 0, equity: 0, hedges: 0, alerts: 0, news: 0 };
+  const samples = {};
+  const seenCandles = new Set();
+  const seenNews = new Set();
+  let newsPrimed = false;
+  let alertCool = null;
+  let alertCoolMin = null;
+  const chains = {}; // asset -> { at, rows } option-chain cache
+  let xBackoffUntil = 0;
+
+  const iso = () => now().toISOString();
+  const setStatus = (k, ok, message) => { statuses[k] = { ok, message: message || (ok ? 'OK' : 'Error'), at: iso() }; };
+  const pick = (p) => Object.fromEntries(PLAN_COLUMNS.filter((k) => k in p).map((k) => [k, p[k]]));
+
+  async function event(kind, message, data = null, planId = null) {
+    log.info(`[${kind}] ${message}`);
+    try {
+      await db.insert('trade_events', { user_id: userId, plan_id: planId, kind, message: String(message).slice(0, 1000), data });
+    } catch (e) {
+      log.warn(`event insert failed: ${e.message}`);
+    }
+  }
+
+  async function loadSettings() {
+    const rows = await db.select('trade_settings', { user_id: `eq.${userId}` });
+    settings = rows[0] || (await db.insert('trade_settings', { user_id: userId }));
+    settings.risk = mergeRisk(settings.risk);
+    return settings;
+  }
+  async function loadPlans() {
+    plans = await db.select('trade_plans', { user_id: `eq.${userId}`, status: `in.(${ACTIVE_STATUSES.join(',')})`, order: 'created_at.desc' });
+    return plans;
+  }
+  async function savePlan(plan) {
+    const saved = await db.insert('trade_plans', { ...pick(plan), user_id: userId, updated_at: iso() }, { upsert: true, onConflict: 'id' });
+    const row = saved || plan;
+    const i = plans.findIndex((p) => p.id === row.id);
+    if (ACTIVE_STATUSES.includes(row.status)) {
+      if (i >= 0) plans[i] = row;
+      else plans.unshift(row);
+    } else if (i >= 0) plans.splice(i, 1);
+    return row;
+  }
+
+  async function refreshPrices() {
+    try {
+      const t = await delta.tickers();
+      for (const [asset, row] of Object.entries(t)) prices[asset] = Number(row.mark_price) || Number(row.close) || prices[asset];
+      setStatus('market', true, 'Delta market data');
+    } catch (e) {
+      setStatus('market', false, e.message);
+    }
+  }
+
+  async function chainFor(asset, maxAgeMs = 30000) {
+    const c = chains[asset];
+    if (c && now().getTime() - c.at < maxAgeMs) return c.rows;
+    const rows = (await delta.optionChain(asset)) || [];
+    chains[asset] = { at: now().getTime(), rows };
+    return rows;
+  }
+  const hedgeOpenPnl = (p) => (p.hedge && p.hedge.status === 'open'
+    ? hedgePnl(p.hedge, hedgeMark(p.hedge, { chain: (chains[p.asset] || {}).rows, spot: prices[p.asset], nowMs: now().getTime() })) : 0);
+  const unrealizedPaper = () => plans.filter((p) => p.mode === 'paper' && p.status === 'open').reduce((a, p) => a + unrealizedPnl(p, prices[p.asset]) + hedgeOpenPnl(p), 0);
+  const equityNow = () => (settings.mode === 'live' && liveState ? liveState.equity : (Number(settings.paper_equity) || 0) + unrealizedPaper());
+
+  async function dailyPnl() {
+    const start = `${iso().slice(0, 10)}T00:00:00Z`;
+    const closed = await db.select('trade_plans', { user_id: `eq.${userId}`, mode: `eq.${settings.mode}`, closed_at: `gte.${start}`, select: 'realized_pnl' });
+    const partial = plans.filter((p) => p.mode === settings.mode && String(p.updated_at || '') >= start).reduce((a, p) => a + (Number(p.realized_pnl) || 0), 0);
+    realizedToday = closed.reduce((a, p) => a + (Number(p.realized_pnl) || 0), 0) + partial;
+    const unreal = settings.mode === 'live' ? (liveState ? liveState.unrealized : 0) : unrealizedPaper();
+    return realizedToday + unreal;
+  }
+
+  async function confluenceFor(asset, side) {
+    try {
+      const candles = await delta.candles(MARKETS[asset].symbol, '15m', 220);
+      return techConfluence(candles, side);
+    } catch {
+      return null;
+    }
+  }
+
+  function ctxFor(author, extra = {}) {
+    const mine = plans.filter((p) => !author || String(p.author || '').toLowerCase() === String(author).toLowerCase());
+    return {
+      author,
+      assets: settings.risk.allowed_assets,
+      prices: { ...prices },
+      openPlans: mine.map((p) => ({ id: p.id, symbol: p.asset, side: p.side, entry_low: p.entry_low, entry_high: p.entry_high, stop_loss: p.stop_loss, take_profits: p.take_profits, status: p.status, tweet_id: p.tweet_id, author: p.author, created_at: p.created_at })),
+      ...extra,
+    };
+  }
+
+  async function analyze(text, ctx) {
+    let a = analyzeTweet(text, ctx);
+    if (llm && llm.configured && a.kind !== 'irrelevant') {
+      try {
+        const out = await llm.json(buildLlmRequest(text, ctx));
+        a = mergeWithLlm(a, out, ctx);
+        setStatus('llm', true, `Using ${llm.model}`);
+      } catch (e) {
+        setStatus('llm', false, e.message);
+        a = { ...a, reasons: [...(a.reasons || []), `AI analyser unavailable (${e.message}) — rules-based result used`] };
+      }
+    }
+    return a;
+  }
+
+  async function handleTweet(t) {
+    const dup = await db.select('trade_tweets', { user_id: `eq.${userId}`, tweet_id: `eq.${t.id}`, select: 'id' });
+    if (dup.length) return null;
+    const analysis = await analyze(t.text, ctxFor(t.author, { inReplyToId: t.in_reply_to_id, quotedText: t.quoted_text }));
+    const ageMin = (now().getTime() - Date.parse(t.created_at || iso())) / 60000;
+    const tweet = { tweet_id: t.id, author: t.author, in_reply_to_id: t.in_reply_to_id };
+    let result;
+    if (ageMin > settings.risk.max_tweet_age_min) {
+      result = { decision: 'stale', actions: [], events: [{ kind: 'info', message: `@${t.author}: post is ${Math.round(ageMin)} min old — analysed, not traded` }] };
+    } else {
+      const conf = analysis.kind === 'trade_plan' && MARKETS[analysis.symbol] && analysis.side ? await confluenceFor(analysis.symbol, analysis.side) : null;
+      result = onTweet({ tweet, analysis, settings, plans, price: prices[analysis.symbol], equity: equityNow(), dailyPnl: await dailyPnl(), confluence: conf, now: iso() });
+    }
+    await db.insert('trade_tweets', {
+      user_id: userId, tweet_id: t.id, author: t.author, text: t.text, url: t.url, tweet_at: t.created_at,
+      in_reply_to_id: t.in_reply_to_id, conversation_id: t.conversation_id, analysis, decision: result.decision, plan_id: result.plan ? result.plan.id : null,
+    });
+    await event('tweet', `@${t.author}: ${String(t.text).slice(0, 200)}`, { tweet_id: t.id, decision: result.decision, summary: analysis.summary });
+    if (result.plan && ['plan_created', 'pending_approval', 'blocked'].includes(result.decision)) await savePlan(result.plan);
+    if (result.decision === 'update_pending' && result.plan) await savePlan({ ...result.plan, pending_update: result.pendingUpdate });
+    for (const e of result.events) await event(e.kind, e.message, e.data || null, result.plan ? result.plan.id : null);
+    for (const a of result.actions) await runAction(a);
+    await notifyDecision(t, analysis, result);
+    return result;
+  }
+
+  async function notifyDecision(t, analysis, result) {
+    if (!notify || !notify.configured || !settings.telegram_chat_id) return;
+    const head = { plan_created: '⚡ Executing', pending_approval: '🕒 Needs your approval', blocked: '⛔ Blocked by risk rules', update_applied: '✏️ Update applied', update_pending: '✏️ Update needs approval' }[result.decision];
+    if (!head) return;
+    const why = result.plan && result.plan.blockers && result.plan.blockers.length ? `\nWhy: ${result.plan.blockers.join('; ')}` : '';
+    try {
+      await notify.send(settings.telegram_chat_id, `${head} · ${String(settings.mode).toUpperCase()}\n@${t.author}: ${String(t.text).slice(0, 280)}\n→ ${analysis.summary}${why}`);
+      setStatus('telegram', true);
+    } catch (e) {
+      setStatus('telegram', false, e.message);
+    }
+  }
+
+  async function bumpPaperEquity(diff) {
+    if (!diff) return;
+    settings.paper_equity = round2((Number(settings.paper_equity) || 0) + diff);
+    await db.update('trade_settings', { user_id: `eq.${userId}` }, { paper_equity: settings.paper_equity });
+  }
+
+  async function runAction(action) {
+    let plan = plans.find((p) => p.id === action.planId);
+    if (!plan) plan = (await db.select('trade_plans', { id: `eq.${action.planId}`, user_id: `eq.${userId}` }))[0];
+    if (!plan) return null;
+    const price = prices[plan.asset];
+    let res;
+    try {
+      if (plan.mode === 'live') {
+        if (!liveTrading || !delta.authed) {
+          await event('risk', `Live trading is switched off on the worker (needs LIVE_TRADING=true and Delta keys) — "${describeAction(action, plan)}" was not sent`, null, plan.id);
+          return action.type === 'execute' ? savePlan({ ...plan, status: 'error', notes: 'Live trading disabled on the worker' }) : null;
+        }
+        res = await live.apply(plan, action, price, settings.risk);
+      } else {
+        if (!(price > 0) && action.type !== 'cancel') throw new Error(`No live price for ${plan.asset}`);
+        res = paperApply(plan, action, price, settings.risk, iso());
+      }
+    } catch (e) {
+      await event('error', `${describeAction(action, plan)} failed: ${e.message}`, { code: e.code || null }, plan.id);
+      if (action.type === 'execute') await savePlan({ ...plan, status: 'error', notes: String(e.message).slice(0, 300) });
+      return null;
+    }
+    const before = Number(plan.realized_pnl) || 0;
+    const saved = await savePlan({ ...res.plan, pending_update: null });
+    for (const e of res.events) await event(e.kind, e.message, e.data || null, plan.id);
+    if (plan.mode === 'paper') await bumpPaperEquity((Number(saved.realized_pnl) || 0) - before);
+    return afterSave(plan, saved);
+  }
+
+  // ---------------------------------------------------------------- options hedges
+  /** Buy a protective put (long) / call (short) for an open BTC/ETH position. */
+  async function attachHedge(plan, { force = false } = {}) {
+    let chain;
+    try { chain = await chainFor(plan.asset, 0); } catch (e) {
+      await event('error', `Hedge for ${plan.side} ${plan.asset} skipped — option chain unavailable: ${e.message}`, null, plan.id);
+      if (force) throw e;
+      return plan;
+    }
+    const res = planHedge(plan, chain, { hedgeSettings: settings.hedge, equity: equityNow(), nowMs: now().getTime(), force });
+    if (res.skip) {
+      await event('risk', `Hedge skipped for ${plan.side} ${plan.asset}: ${res.skip}`, null, plan.id);
+      if (force) throw new Error(res.skip);
+      return plan;
+    }
+    const sug = res.suggestion;
+    const row = chainRows(chain).find((r) => r.symbol === sug.symbol);
+    let fill = sug.premium;
+    let orderId = null;
+    if (plan.mode === 'live') {
+      if (!liveTrading || !delta.authed) {
+        const msg = 'Live hedge not sent — live trading is switched off on the worker';
+        await event('risk', msg, null, plan.id);
+        if (force) throw new Error(msg);
+        return plan;
+      }
+      const o = await delta.post('/v2/orders', { product_symbol: sug.symbol, size: sug.contracts, side: 'buy', order_type: 'market_order', client_order_id: `hdg${String(plan.id).replace(/-/g, '').slice(0, 12)}${Date.now().toString(36)}`.slice(0, 32) });
+      fill = Number(o && o.average_fill_price) || sug.premium;
+      orderId = o && o.id ? String(o.id) : null;
+    }
+    const hedge = makeHedge(sug, { asset: plan.asset, mode: plan.mode, now: iso(), fillPremium: fill, iv: row && row.iv, orderId });
+    const saved = await savePlan({ ...plan, hedge });
+    await event('order', `Hedge bought: ${hedge.contracts}× ${hedge.symbol} at ${hedge.entry_premium} (cost $${hedge.cost.toFixed(2)}) — ${sug.note}`, { hedge }, plan.id);
+    return saved;
+  }
+
+  /** Sell (or settle at expiry) a plan's hedge and book its P&L into the plan. */
+  async function settleHedge(plan, reason = 'position_closed') {
+    const h = plan.hedge;
+    if (!h || h.status !== 'open') return plan;
+    const expired = Date.parse(h.expiry) <= now().getTime();
+    let chain = null;
+    if (!expired) { try { chain = await chainFor(plan.asset, 0); } catch { /* fall back to model price */ } }
+    let exit = hedgeMark(h, { chain, spot: prices[plan.asset], nowMs: now().getTime() });
+    if (h.mode === 'live' && !expired) {
+      if (!liveTrading || !delta.authed) {
+        await event('risk', `Hedge ${h.symbol} could not be sold — live trading is off on the worker. Close it on Delta.`, null, plan.id);
+        return plan;
+      }
+      try {
+        const o = await delta.post('/v2/orders', { product_symbol: h.symbol, size: h.contracts, side: 'sell', order_type: 'market_order', reduce_only: true });
+        exit = Number(o && o.average_fill_price) || exit;
+      } catch (e) {
+        await event('error', `Selling hedge ${h.symbol} failed: ${e.message}`, null, plan.id);
+        return plan;
+      }
+    }
+    const { hedge, pnl } = closeHedge(h, exit, { now: iso(), reason: expired ? 'expired' : reason });
+    const saved = await savePlan({ ...plan, hedge, realized_pnl: round2((Number(plan.realized_pnl) || 0) + pnl), fills: [...(plan.fills || []), { type: 'hedge', price: hedge.exit_premium, contracts: h.contracts, pnl, at: iso() }] });
+    await event('close', `Hedge ${h.symbol} ${expired ? 'settled at expiry' : 'sold'} at ${hedge.exit_premium} (${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} USD)`, { hedge }, plan.id);
+    if (plan.mode === 'paper') await bumpPaperEquity(pnl);
+    return saved;
+  }
+
+  /** Lifecycle hook after any plan change: open a hedge on fill, close it when the position ends. */
+  async function afterSave(prev, saved) {
+    if (!saved) return saved;
+    let p = saved;
+    try {
+      if (wantsHedge(prev, p, settings.hedge)) p = await attachHedge(p);
+      if (hedgeNeedsClose(p, now().getTime())) p = await settleHedge(p, p.close_reason || 'position_closed');
+    } catch (e) {
+      await event('error', `Hedge handling failed: ${e.message}`, null, saved.id);
+    }
+    return p;
+  }
+
+  /** Safety net: hedges left open on plans that already ended (e.g. a failed sell). */
+  async function sweepHedges() {
+    const rows = await db.select('trade_plans', { user_id: `eq.${userId}`, 'hedge->>status': 'eq.open', status: `not.in.(${ACTIVE_STATUSES.join(',')})` });
+    for (const p of rows) await settleHedge(p, p.close_reason || 'position_closed');
+    for (const p of plans.filter((q) => hedgeNeedsClose(q, now().getTime()))) await settleHedge(p, 'expired');
+  }
+
+  // ---------------------------------------------------------------- alerts: sudden moves, big candles, news
+  async function sendAlert(kind, asset, direction, message, extra = {}) {
+    await event(kind === 'news' ? 'news' : 'alert', message, { kind, asset, direction, ...extra });
+    const a = mergeAlerts(settings.alerts);
+    if (!a.telegram || !notify || !notify.configured || !settings.telegram_chat_id) return;
+    const icon = kind === 'news' ? '📰' : kind === 'candle' ? '🕯️' : kind === 'level' ? '🔔' : direction === 'up' ? '🚀' : '🔻';
+    try {
+      await notify.send(settings.telegram_chat_id, `${icon} ${message}`);
+      setStatus('telegram', true);
+    } catch (e) {
+      setStatus('telegram', false, e.message);
+    }
+  }
+
+  function samplePrices() {
+    const t = now().getTime();
+    for (const [asset, p] of Object.entries(prices)) {
+      if (!(p > 0)) continue;
+      const arr = (samples[asset] ||= []);
+      arr.push({ t, p });
+      trimSamples(arr, t, 130);
+    }
+  }
+
+  /** Your price alerts (set in the app): checked on every price refresh, fired once, recorded, sent to Telegram. */
+  async function levelsTick() {
+    const hits = levelHits(mergeAlerts(settings.alerts).levels, prices);
+    if (!hits.length) return;
+    const at = now().toISOString();
+    // Re-read the row so an alert added in the app a moment ago isn't overwritten.
+    const fresh = (await db.select('trade_settings', { user_id: `eq.${userId}` }))[0] || settings;
+    const alerts = { ...mergeAlerts(fresh.alerts) };
+    alerts.levels = markTriggered(alerts.levels, hits.map((h) => h.level.id), at);
+    await db.update('trade_settings', { user_id: `eq.${userId}` }, { alerts });
+    settings.alerts = alerts;
+    for (const { level, price } of hits) {
+      await sendAlert('level', level.asset, level.dir === 'below' ? 'down' : 'up', levelMessage(level, price), { title: `level:${level.id}`, levelId: level.id, price });
+    }
+  }
+
+  async function alertsTick() {
+    const a = mergeAlerts(settings.alerts);
+    if (!a.enabled) return;
+    if (a.cooldown_min !== alertCoolMin) { alertCoolMin = a.cooldown_min; alertCool = createCooldown(alertCoolMin); }
+    const t = now().getTime();
+    for (const asset of Object.keys(samples)) {
+      const mv = priceMove(samples[asset], { windowMin: a.move_window_min, pct: a.move_pct, now: t });
+      if (mv && alertCool(`${asset}:move:${mv.direction}`, t)) await sendAlert('move', asset, mv.direction, moveMessage(asset, mv), mv);
+    }
+    const nowSec = Math.floor(t / 1000);
+    for (const asset of settings.risk.allowed_assets.filter((k) => MARKETS[k])) {
+      for (const tf of a.timeframes || []) {
+        const tfSec = TF_SECONDS[tf];
+        if (!tfSec) continue;
+        try {
+          const bc = bigCandle(await delta.candles(MARKETS[asset].symbol, tf, 40), { atrMult: a.big_candle_atr, minPct: a.big_candle_min_pct, tfSec, nowSec });
+          if (!bc) continue;
+          const key = `${asset}:${tf}:${bc.time}`;
+          if (seenCandles.has(key)) continue;
+          seenCandles.add(key);
+          if (nowSec - (bc.time + tfSec) > tfSec) continue;
+          await sendAlert('candle', asset, bc.direction, candleMessage(asset, tf, bc), { tf });
+        } catch (e) {
+          log.warn(`big-candle check ${asset} ${tf}: ${e.message}`);
+        }
+      }
+    }
+  }
+
+  /** High-impact headlines from your deployed site's /api/news (set APP_URL on the worker). */
+  async function newsTick() {
+    const a = mergeAlerts(settings.alerts);
+    if (!appUrl || !a.enabled || !a.news) return;
+    try {
+      const r = await fetchImpl(`${String(appUrl).replace(/\/+$/, '')}/api/news`, { headers: { accept: 'application/json' } });
+      if (!r.ok) throw new Error(`news ${r.status}`);
+      const items = analyzeAll((await r.json()).items || []);
+      const fresh = items.filter((n) => !seenNews.has(n.id));
+      for (const n of items) seenNews.add(n.id);
+      setStatus('news', true, `${items.length} headlines`);
+      if (!newsPrimed) { newsPrimed = true; return; }
+      for (const n of fresh.filter((k) => k.impact === 'high' && now().getTime() - Date.parse(k.published || 0) < 45 * 60000).slice(0, 3)) {
+        const assets = (n.assets || []).filter((k) => settings.risk.allowed_assets.includes(k));
+        await sendAlert('news', assets[0] || 'Market', n.sentimentLabel === 'bullish' ? 'up' : n.sentimentLabel === 'bearish' ? 'down' : 'flat', `${n.title} — ${n.effect || n.source}`, { title: n.title, link: n.link });
+      }
+    } catch (e) {
+      setStatus('news', false, e.message);
+    }
+  }
+
+  async function pollTweets() {
+    if (!x || !x.configured) { setStatus('x', false, 'X_BEARER_TOKEN not set on the worker'); return; }
+    if (Date.now() < xBackoffUntil) return;
+    const handles = (settings.sources || []).filter((s) => s.enabled !== false).map((s) => s.handle);
+    if (!handles.length) { setStatus('x', false, 'No sources enabled'); return; }
+    try {
+      const { tweets, newestId } = await x.recentFromUsers(handles, sinceId ? { sinceId } : { startTime });
+      for (const t of tweets) await handleTweet(t);
+      if (newestId) sinceId = newestId;
+      setStatus('x', true, `Watching ${handles.map((h) => `@${h}`).join(', ')}`);
+    } catch (e) {
+      setStatus('x', false, e.message);
+      if (e.retryAt) xBackoffUntil = e.retryAt;
+    }
+  }
+
+  async function paperTick() {
+    for (const p of plans.filter((q) => q.mode === 'paper' && (q.status === 'placed' || q.status === 'open'))) {
+      const m = MARKETS[p.asset];
+      const since = lastBar[p.id] || Math.floor(Date.parse(p.opened_at || p.created_at) / 1000);
+      let bar = null;
+      try {
+        const candles = (await delta.candles(m.symbol, '1m', 0, since - 60)).filter((c) => c.time + 60 > since);
+        if (candles.length) bar = { high: Math.max(...candles.map((c) => c.high)), low: Math.min(...candles.map((c) => c.low)), close: candles[candles.length - 1].close };
+      } catch { /* fall back to the ticker */ }
+      const px = prices[p.asset];
+      if (px) bar = bar ? { high: Math.max(bar.high, px), low: Math.min(bar.low, px), close: px } : { high: px, low: px, close: px };
+      if (!bar) continue;
+      lastBar[p.id] = Math.floor(now().getTime() / 1000);
+      const before = Number(p.realized_pnl) || 0;
+      const { plan, events } = paperStep(p, bar, settings.risk, iso());
+      if (JSON.stringify(plan) !== JSON.stringify(p)) {
+        const saved = await savePlan(plan);
+        for (const e of events) await event(e.kind, e.message, e.data || null, p.id);
+        await bumpPaperEquity((Number(saved.realized_pnl) || 0) - before);
+        await afterSave(p, saved);
+      }
+    }
+  }
+
+  async function liveTick() {
+    if (!delta.authed) { setStatus('delta', false, 'Delta API key/secret not set on the worker'); return; }
+    try {
+      const res = await live.sync(plans, settings.risk);
+      liveState = res.state;
+      for (const p of res.plans) {
+        const prev = plans.find((q) => q.id === p.id);
+        await afterSave(prev, await savePlan(p));
+      }
+      for (const e of res.events) await event(e.kind, e.message);
+      setStatus('delta', true, `${delta.env === 'testnet' ? 'Demo' : 'Live'} account connected${liveTrading ? '' : ' (orders disabled: LIVE_TRADING≠true)'}`);
+    } catch (e) {
+      setStatus('delta', false, /ip_not_whitelisted/.test(e.message) ? `This server's IP is not whitelisted for your Delta API key ${e.context ? JSON.stringify(e.context) : ''}` : e.message);
+    }
+  }
+
+  async function expirePending() {
+    for (const p of plans.filter((q) => q.status === 'pending_approval')) {
+      if ((now().getTime() - Date.parse(p.created_at)) / 60000 > settings.risk.entry_timeout_min) {
+        await savePlan({ ...p, status: 'expired', close_reason: 'approval_timeout', closed_at: iso() });
+        await event('cancel', `Approval for ${p.side} ${p.asset} expired`, null, p.id);
+      }
+    }
+  }
+
+  async function killSwitch(reason) {
+    settings.kill_switch = true;
+    await db.update('trade_settings', { user_id: `eq.${userId}` }, { kill_switch: true });
+    await event('risk', `KILL SWITCH — ${reason}`);
+    for (const p of [...plans]) {
+      if (p.status === 'pending_approval' || p.status === 'approved') await savePlan({ ...p, status: 'cancelled', close_reason: 'kill_switch', closed_at: iso() });
+      else if (p.status === 'placed' || p.status === 'open') await runAction({ type: p.status === 'open' ? 'close' : 'cancel', planId: p.id, percent: 100, reason: 'kill_switch' });
+    }
+    if (settings.mode === 'live' && liveTrading && delta.authed) await live.killAll();
+    if (notify && notify.configured && settings.telegram_chat_id) await notify.send(settings.telegram_chat_id, `🛑 Artha Trade kill switch: ${reason}`).catch(() => {});
+  }
+
+  async function riskMonitor() {
+    if (settings.kill_switch) return;
+    const eq = equityNow();
+    const pnl = await dailyPnl();
+    if (eq > 0 && pnl <= -(eq * settings.risk.max_daily_loss_pct) / 100) await killSwitch(`daily loss limit hit (${pnl.toFixed(2)} USD)`);
+  }
+
+  async function writeState() {
+    const paperPositions = plans.filter((p) => p.mode === 'paper' && p.status === 'open').map((p) => ({
+      symbol: MARKETS[p.asset].symbol, size: (p.side === 'long' ? 1 : -1) * Number(p.remaining), entry: Number(p.entry_fill), upnl: round2(unrealizedPnl(p, prices[p.asset])), plan_id: p.id, paper: true,
+    }));
+    const isLive = settings.mode === 'live' && liveState;
+    await db.insert('trade_state', {
+      user_id: userId, heartbeat_at: iso(), worker_version: WORKER_VERSION, mode: settings.mode,
+      equity: round2(equityNow()), available: isLive ? liveState.available : null,
+      unrealized: round2(isLive ? liveState.unrealized : unrealizedPaper()), realized_today: round2(realizedToday),
+      positions: isLive ? [...liveState.positions, ...paperPositions] : paperPositions, orders: isLive ? liveState.orders : [],
+      statuses: { ...statuses, prices: { ...prices }, live_enabled: !!(liveTrading && delta.authed), delta_env: delta.env },
+      x_since_id: sinceId, updated_at: iso(),
+    }, { upsert: true, onConflict: 'user_id' });
+  }
+
+  async function equitySnapshot() {
+    await db.insert('trade_equity', { user_id: userId, date: iso().slice(0, 10), mode: settings.mode, equity: round2(equityNow()), realized: round2(realizedToday), unrealized: round2(settings.mode === 'live' && liveState ? liveState.unrealized : unrealizedPaper()) }, { upsert: true, onConflict: 'user_id,date,mode' });
+  }
+
+  async function syncArtha() {
+    if (!settings.sync_to_artha || settings.mode !== 'live' || !liveState) return;
+    const inr = Math.round(liveState.equity * (Number(settings.fx_usd_inr) || 88));
+    try {
+      if (settings.artha_account_id) {
+        const rows = await db.update('accounts', { id: `eq.${settings.artha_account_id}`, user_id: `eq.${userId}` }, { balance: inr });
+        if (rows && rows.length) { setStatus('artha', true, 'Net worth synced'); return; }
+      }
+      const acc = await db.insert('accounts', { user_id: userId, name: 'Delta Exchange (trading)', type: 'investment', subtype: 'Crypto', institution: 'Delta Exchange', balance: inr, include_in_networth: true, sort: 99 });
+      settings.artha_account_id = acc.id;
+      await db.update('trade_settings', { user_id: `eq.${userId}` }, { artha_account_id: acc.id });
+      setStatus('artha', true, 'Net worth synced');
+    } catch (e) {
+      setStatus('artha', false, e.message);
+    }
+  }
+
+  async function testConnections() {
+    const out = {};
+    try { await delta.tickers(); out.market = 'ok'; } catch (e) { out.market = e.message; }
+    if (delta.authed) { try { await delta.get('/v2/wallet/balances'); out.delta = 'ok'; } catch (e) { out.delta = e.message; } } else out.delta = 'not configured';
+    if (x && x.configured) {
+      try { await x.recentFromUsers([(settings.sources[0] || {}).handle || 'x'], { startTime: new Date(Date.now() - 120000).toISOString() }); out.x = 'ok'; } catch (e) { out.x = e.message; }
+    } else out.x = 'not configured';
+    if (llm && llm.configured) { try { await llm.json({ system: 'Reply with {"ok":true}.', user: 'ping', schema: { type: 'object' } }); out.llm = 'ok'; } catch (e) { out.llm = e.message; } } else out.llm = 'not configured';
+    if (notify && notify.configured && settings.telegram_chat_id) { try { await notify.send(settings.telegram_chat_id, '✅ Artha Trade worker connected'); out.telegram = 'ok'; } catch (e) { out.telegram = e.message; } } else out.telegram = 'not configured';
+    return out;
+  }
+
+  async function handleCommand(type, p) {
+    switch (type) {
+      case 'reload_settings': await loadSettings(); return { ok: true };
+      case 'place_order': {
+        const analysis = {
+          kind: 'trade_plan', symbol: p.asset, side: p.side,
+          entry: p.entry_type === 'market' ? { type: 'market', low: null, high: null } : { type: p.entry_type || 'limit', low: Number(p.entry_low), high: Number(p.entry_high || p.entry_low) },
+          stopLoss: p.stop_loss ? Number(p.stop_loss) : null, takeProfits: (p.take_profits || []).map(Number).filter(Boolean), leverage: Number(p.leverage) || null, confidence: 1, summary: 'Manual order',
+        };
+        const s2 = p.risk_pct ? { ...settings, risk: { ...settings.risk, risk_pct: Number(p.risk_pct) } } : settings;
+        const { plan, sizing } = buildPlan(analysis, { settings: s2, price: prices[p.asset], equity: equityNow(), source: 'manual', now: iso() });
+        if (Number(p.size_contracts) >= 1) plan.size_contracts = plan.remaining = Math.floor(Number(p.size_contracts));
+        const check = checkPlan(plan, { settings, price: prices[p.asset], openPlans: plans, dailyPnl: await dailyPnl(), equity: equityNow(), sizing: { ...sizing, contracts: plan.size_contracts } });
+        if (!check.ok && !p.force) throw new Error(check.blockers.join('; '));
+        plan.status = 'approved';
+        plan.notes = check.warnings.join(' · ') || null;
+        await savePlan(plan);
+        await event('command', `Manual ${plan.side} ${plan.asset}: ${plan.size_contracts} contracts`, null, plan.id);
+        const saved = await runAction({ type: 'execute', planId: plan.id });
+        return { planId: plan.id, status: saved ? saved.status : 'error' };
+      }
+      case 'approve_plan': {
+        const plan = plans.find((q) => q.id === p.planId);
+        if (!plan || plan.status !== 'pending_approval') throw new Error('This plan is no longer awaiting approval');
+        const check = checkPlan(plan, { settings, price: prices[plan.asset], openPlans: plans, dailyPnl: await dailyPnl(), equity: equityNow() });
+        if (!check.ok && !p.force) throw new Error(check.blockers.join('; '));
+        await savePlan({ ...plan, status: 'approved', mode: settings.mode });
+        const saved = await runAction({ type: 'execute', planId: plan.id });
+        return { status: saved ? saved.status : 'error' };
+      }
+      case 'reject_plan': {
+        const plan = plans.find((q) => q.id === p.planId);
+        if (plan) await savePlan({ ...plan, status: 'rejected', close_reason: 'rejected', closed_at: iso() });
+        return { ok: true };
+      }
+      case 'apply_update': {
+        const plan = plans.find((q) => q.id === p.planId);
+        if (!plan || !plan.pending_update) throw new Error('No pending update for this plan');
+        await runAction(plan.pending_update);
+        return { ok: true };
+      }
+      case 'dismiss_update': {
+        const plan = plans.find((q) => q.id === p.planId);
+        if (plan) await savePlan({ ...plan, pending_update: null });
+        return { ok: true };
+      }
+      case 'cancel_plan': await runAction({ type: 'cancel', planId: p.planId, reason: 'manual' }); return { ok: true };
+      case 'close_plan': await runAction({ type: 'close', planId: p.planId, percent: Number(p.percent) || 100, reason: 'manual_close' }); return { ok: true };
+      case 'move_sl': await runAction({ type: 'move_sl', planId: p.planId, price: Number(p.price), reason: 'manual' }); return { ok: true };
+      case 'set_tps': await runAction({ type: 'set_tps', planId: p.planId, prices: (p.prices || []).map(Number), reason: 'manual' }); return { ok: true };
+      case 'kill_switch':
+        if (p.on === false) {
+          settings.kill_switch = false;
+          await db.update('trade_settings', { user_id: `eq.${userId}` }, { kill_switch: false });
+          await event('risk', 'Kill switch released');
+          return { ok: true };
+        }
+        await killSwitch('manual');
+        return { ok: true };
+      case 'analyze_text': {
+        const a = await analyze(String(p.text || ''), ctxFor(p.author || null));
+        const conf = a.kind === 'trade_plan' && MARKETS[a.symbol] && a.side ? await confluenceFor(a.symbol, a.side) : null;
+        return { analysis: a, confluence: conf };
+      }
+      case 'reset_paper': {
+        for (const q of plans.filter((r) => r.mode === 'paper')) await savePlan({ ...q, status: 'cancelled', close_reason: 'paper_reset', closed_at: iso() });
+        const eq = Number(p.equity) || 10000;
+        settings.paper_equity = eq;
+        await db.update('trade_settings', { user_id: `eq.${userId}` }, { paper_equity: eq, paper_start_equity: eq });
+        await event('info', `Paper account reset to $${eq}`);
+        return { ok: true };
+      }
+      case 'test_connections': return testConnections();
+      case 'simulate_post': {
+        if (settings.mode === 'live') throw new Error('Simulated posts only run in paper mode');
+        const author = String(p.author || ((settings.sources || [])[0] || {}).handle || 'sim').replace(/^@/, '');
+        const r = await handleTweet({ id: `sim-${now().getTime()}`, author, text: String(p.text || ''), created_at: iso(), url: null, in_reply_to_id: null });
+        return { decision: r ? r.decision : 'duplicate', planId: r && r.plan ? r.plan.id : null };
+      }
+      case 'hedge_quote': {
+        const plan = plans.find((q) => q.id === p.planId);
+        if (!plan) throw new Error('Plan not found');
+        const res = planHedge(plan, await chainFor(plan.asset, 15000), { hedgeSettings: settings.hedge, equity: equityNow(), nowMs: now().getTime(), force: true });
+        if (res.skip) throw new Error(res.skip);
+        return { suggestion: res.suggestion };
+      }
+      case 'add_hedge': {
+        const plan = plans.find((q) => q.id === p.planId);
+        if (!plan || plan.status !== 'open') throw new Error('Hedges can only be added to open positions');
+        if (plan.hedge && plan.hedge.status === 'open') throw new Error('This position is already hedged');
+        const saved = await attachHedge(plan, { force: true });
+        return { hedge: saved.hedge };
+      }
+      case 'close_hedge': {
+        const plan = plans.find((q) => q.id === p.planId);
+        if (!plan || !plan.hedge || plan.hedge.status !== 'open') throw new Error('No open hedge on this plan');
+        const saved = await settleHedge(plan, 'manual');
+        return { hedge: saved.hedge };
+      }
+      default: throw new Error(`Unknown command "${type}"`);
+    }
+  }
+
+  async function processCommands() {
+    const cmds = await db.select('trade_commands', { user_id: `eq.${userId}`, status: 'eq.pending', order: 'created_at.asc', limit: 10 });
+    for (const c of cmds) {
+      await db.update('trade_commands', { id: `eq.${c.id}` }, { status: 'running' });
+      try {
+        const result = await handleCommand(c.type, c.payload || {});
+        await db.update('trade_commands', { id: `eq.${c.id}` }, { status: 'done', result: result || {}, completed_at: iso() });
+      } catch (e) {
+        await db.update('trade_commands', { id: `eq.${c.id}` }, { status: 'error', result: { error: e.message }, completed_at: iso() });
+        await event('error', `${c.type.replace(/_/g, ' ')} failed: ${e.message}`);
+      }
+    }
+  }
+
+  async function start() {
+    await loadSettings();
+    const st = (await db.select('trade_state', { user_id: `eq.${userId}` }))[0];
+    if (st && st.x_since_id) sinceId = st.x_since_id;
+    try { await delta.refreshProducts(); } catch (e) { log.warn(`product refresh failed: ${e.message}`); }
+    await loadPlans();
+    await refreshPrices();
+    await event('info', `Worker ${WORKER_VERSION} started · ${settings.mode} mode · bot ${settings.bot_enabled ? 'ON' : 'off'} · live orders ${liveTrading && delta.authed ? 'ENABLED' : 'disabled'} (${delta.env})`);
+  }
+
+  async function tick() {
+    const t = now().getTime();
+    await loadSettings();
+    if (t - timers.plans > 30000) { timers.plans = t; await loadPlans(); }
+    await processCommands();
+    if (t - timers.prices > 2500) {
+      timers.prices = t;
+      await refreshPrices();
+      samplePrices();
+      try { await levelsTick(); } catch (e) { log.warn(`price alerts failed: ${e.message}`); }
+    }
+    if (t - timers.alerts >= 60000) { timers.alerts = t; try { await alertsTick(); } catch (e) { log.warn(`alerts failed: ${e.message}`); } }
+    if (t - timers.news >= 5 * 60000) { timers.news = t; await newsTick(); }
+    if (settings.bot_enabled && t - timers.poll >= pollSeconds * 1000) { timers.poll = t; await pollTweets(); }
+    if (!settings.bot_enabled) setStatus('x', !!(x && x.configured), x && x.configured ? 'Bot paused — not reading tweets' : 'X_BEARER_TOKEN not set on the worker');
+    if (t - timers.sync >= 5000) {
+      timers.sync = t;
+      if (settings.mode === 'live') await liveTick();
+      await paperTick();
+      await expirePending();
+      await riskMonitor();
+    }
+    await writeState();
+    if (t - timers.hedges >= 60000) { timers.hedges = t; try { await sweepHedges(); } catch (e) { log.warn(`hedge sweep failed: ${e.message}`); } }
+    if (t - timers.equity >= 60000) { timers.equity = t; await equitySnapshot(); await syncArtha(); }
+  }
+
+  return { start, tick, handleTweet, handleCommand, processCommands, runAction, pollTweets, paperTick, attachHedge, settleHedge, alertsTick, levelsTick, newsTick, samplePrices, state: () => ({ settings, plans, prices, statuses, sinceId }) };
+}

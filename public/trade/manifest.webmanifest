@@ -1,0 +1,23 @@
+{
+  "name": "Artha Trade — Crypto futures terminal",
+  "short_name": "Artha Trade",
+  "description": "Delta Exchange futures terminal: live charts, signals, price alerts, autopilot, markets and backtests.",
+  "id": "./",
+  "start_url": "./#/",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0a0d14",
+  "theme_color": "#0a0d14",
+  "icons": [
+    { "src": "../icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "../icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "../icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "../icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Markets", "url": "./#/markets" },
+    { "name": "Signals", "url": "./#/signals" },
+    { "name": "Performance", "url": "./#/performance" }
+  ]
+}

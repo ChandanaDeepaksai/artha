@@ -1,0 +1,49 @@
+// Browser test runner. Add more suites to `suites` (each: { name, tests: [{ name, fn }] }).
+import smsParserSuite from './sms-parser.test.js';
+import coreSuite from './core.test.js';
+import ingestSuite from './ingest.test.js';
+import tradeAnalyzerSuite from './trade-analyzer.test.js';
+import tradeIndicatorsSuite from './trade-indicators.test.js';
+import tradeCoreSuite from './trade-core.test.js';
+import tradeWorkerSuite from './trade-worker.test.js';
+import tradeLiveSuite from './trade-live.test.js';
+import tradeAlertsSuite from './trade-alerts.test.js';
+import assistantSuite from './assistant.test.js';
+import newsSuite from './news.test.js';
+import tradeTimingSuite from './trade-timing.test.js';
+import tradeScreenerSuite from './trade-screener.test.js';
+import tradeBacktestSuite from './trade-backtest.test.js';
+import plannerSuite from './planner.test.js';
+import reportsSuite from './reports.test.js';
+
+export const suites = [smsParserSuite, coreSuite, ingestSuite, tradeAnalyzerSuite, tradeIndicatorsSuite, tradeCoreSuite, tradeWorkerSuite, tradeLiveSuite, tradeAlertsSuite, assistantSuite, newsSuite, tradeTimingSuite, tradeScreenerSuite, tradeBacktestSuite, plannerSuite, reportsSuite];
+
+export async function run(list = suites) {
+  const t0 = Date.now();
+  const lines = [];
+  const failures = [];
+  let total = 0;
+  for (const suite of list) {
+    lines.push(`# ${suite.name} (${suite.tests.length})`);
+    for (const t of suite.tests) {
+      total++;
+      try {
+        await t.fn();
+        lines.push(`  ok   ${t.name}`);
+      } catch (e) {
+        const msg = (e && e.message) || String(e);
+        failures.push(`${suite.name} › ${t.name}\n      ${msg}`);
+        lines.push(`  FAIL ${t.name}\n      ${msg}`);
+      }
+    }
+  }
+  const failed = failures.length;
+  const summary = `${failed ? 'FAIL' : 'PASS'}: ${total - failed}/${total} passed, ${failed} failed (${Date.now() - t0} ms)`;
+  const text = [summary, ...(failed ? ['', 'Failures:', ...failures.map((f) => '  ' + f)] : []), '', ...lines].join('\n');
+  if (typeof document !== 'undefined') {
+    const el = document.getElementById('results');
+    if (el) el.textContent = text;
+    document.title = failed ? `FAIL ${failed}/${total}` : `PASS ${total}`;
+  }
+  return { total, failed, text };
+}

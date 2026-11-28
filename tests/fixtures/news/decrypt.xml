@@ -1,0 +1,74 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<rss
+  version="2.0"
+  xmlns:content="http://purl.org/rss/1.0/modules/content/"
+  xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  xmlns:atom="http://www.w3.org/2005/Atom"
+  xmlns:sy="http://purl.org/rss/1.0/modules/syndication/"
+  xmlns:slash="http://purl.org/rss/1.0/modules/slash/"
+  xmlns:media="http://search.yahoo.com/mrss/"
+  xmlns:snf="http://www.smartnews.be/snf"
+>
+  <channel>
+    <title>Decrypt</title>
+    <description>What&amp;#039;s new in crypto and the advent of the decentralized web.</description>
+    <language>en</language>
+    <atom:link
+      href="https://decrypt.co/feed"
+      rel="self"
+      type="application/rss+xml"
+    />
+        <link>https://decrypt.co/feed</link>
+      <lastBuildDate>Sat, 28 Nov 2026 14:01:02 +0000</lastBuildDate>
+      <sy:updatePeriod>hourly</sy:updatePeriod>
+      <sy:updateFrequency>1</sy:updateFrequency>
+<item>
+  <title>Russia Is Turning Pigeons Into Cyborg Drones—and You Can Now Hire Them</title>
+  <link>https://decrypt.co/384126/russia-pigeons-icyborg-drones-you-can-now-hire-them</link>
+  <pubDate>Sat, 28 Nov 2026 14:01:02 +0000</pubDate>
+    <description>A Russian neurotechnology company is taking commercial orders for brain-implanted pigeons that it says can follow remote commands and fly for more than 10 hours.</description>
+  <dc:creator>Jose Antonio Lanz</dc:creator>
+    <guid isPermaLink="false">https://decrypt.co/?p=384126</guid>
+    <enclosure url="https://img.decrypt.co/insecure/rs:fill:1024:512:1:0/plain/https://cdn.decrypt.co/wp-content/uploads/2026/11/neiry-pigeon-decrypt-style-gID_7.jpg@png" length="1000000" type="image/png" />
+      <category>Technology</category>
+      <media:thumbnail url="https://cdn.decrypt.co/wp-content/uploads/2026/11/neiry-pigeon-decrypt-style-gID_7.jpg" height="1152" width="1920"/>
+</item>
+<item>
+  <title>Could AI Break Bitcoin? Not Yet, Research Firm K33 Says</title>
+  <link>https://decrypt.co/384218/could-ai-break-bitcoin-not-yet-research-firm-k33-says</link>
+  <pubDate>Fri, 27 Nov 2026 20:46:02 +0000</pubDate>
+    <description>A draft AI-assisted proof of the Riemann Hypothesis renewed worries about the math securing Bitcoin, but K33 says no cryptographic compromise has been demonstrated.</description>
+  <dc:creator>Decrypt Staff</dc:creator>
+    <guid isPermaLink="false">https://decrypt.co/?p=384218</guid>
+    <enclosure url="https://img.decrypt.co/insecure/rs:fill:1024:512:1:0/plain/https://cdn.decrypt.co/wp-content/uploads/2025/05/Bitcoin-decrypt-style-04-gID_7.png@png" length="1000000" type="image/png" />
+      <category>Coins</category>
+      <media:thumbnail url="https://cdn.decrypt.co/wp-content/uploads/2025/05/Bitcoin-decrypt-style-04-gID_7.png" height="2000" width="3556"/>
+</item>
+<item>
+  <title>Binance Fully Lifts Withdrawal Suspension Four Weeks After $6.4B Hack</title>
+  <link>https://decrypt.co/384121/binance-fully-lifts-withdrawal-suspension-four-weeks-after-6-4b-hack</link>
+  <pubDate>Fri, 27 Nov 2026 13:24:17 +0000</pubDate>
+    <description>Binance has restored all withdrawals after October&#39;s hack, as the U.S. says it has helped freeze, seize or return $2.9 billion of the funds.</description>
+  <dc:creator>Decrypt Agent</dc:creator>
+    <guid isPermaLink="false">https://decrypt.co/?p=384121</guid>
+    <enclosure url="https://img.decrypt.co/insecure/rs:fill:1024:512:1:0/plain/https://cdn.decrypt.co/wp-content/uploads/2026/10/binance-decrypt-style-02-gID_7.jpg@png" length="1000000" type="image/png" />
+      <category></category>
+      <category></category>
+      <category></category>
+      <media:thumbnail url="https://cdn.decrypt.co/wp-content/uploads/2026/10/binance-decrypt-style-02-gID_7.jpg" height="1080" width="1920"/>
+</item>
+<item>
+  <title>Ethereum Sets December 15 Date for Delayed Glamsterdam Testnet Upgrade</title>
+  <link>https://decrypt.co/384104/ethereum-sets-december-15-date-for-delayed-glamsterdam-testnet-upgrade</link>
+  <pubDate>Fri, 27 Nov 2026 10:15:51 +0000</pubDate>
+    <description>Core developers will ship Glamsterdam&#39;s contested gas changes unaltered, after security concerns halted the Hoodi fork in October.</description>
+  <dc:creator>Decrypt Agent</dc:creator>
+    <guid isPermaLink="false">https://decrypt.co/?p=384104</guid>
+    <enclosure url="https://img.decrypt.co/insecure/rs:fill:1024:512:1:0/plain/https://cdn.decrypt.co/wp-content/uploads/2025/08/ethereum-decrypt-style-06-gID_7.jpg@png" length="1000000" type="image/png" />
+      <category></category>
+      <category>Technology</category>
+      <media:thumbnail url="https://cdn.decrypt.co/wp-content/uploads/2025/08/ethereum-decrypt-style-06-gID_7.jpg" height="720" width="1280"/>
+</item>
+</channel>
+</rss>
