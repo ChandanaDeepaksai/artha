@@ -36,4 +36,10 @@ export function createLlm({ baseUrl, apiKey, model, fetchImpl = (...a) => fetch(
 
 export function parseJsonLoose(s) {
   if (s && typeof s === 'object') return s;
-  const str = String(s || '').trim().replace(/^
+  const str = String(s || '').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  try { return JSON.parse(str); } catch { /* try to extract */ }
+  const a = str.indexOf('{');
+  const b = str.lastIndexOf('}');
+  if (a >= 0 && b > a) return JSON.parse(str.slice(a, b + 1));
+  throw new Error('LLM returned no JSON');
+}

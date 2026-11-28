@@ -982,4 +982,170 @@ export function buildLlmRequest(text, ctx = {}) {
 
 function parseLlm(llm) {
   if (typeof llm === 'string') {
-    const s = llm.trim().replace(/^
+    const s = llm.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    for (const cand of [s, (/\{[\s\S]*\}/.exec(s) || [])[0]]) {
+      if (!cand) continue;
+      try {
+        const v = JSON.parse(cand);
+        if (isObj(v)) return v;
+      } catch (_) { /* try the next candidate */ }
+    }
+    return null;
+  }
+  return isObj(llm) ? llm : null;
+}
+
+/**
+ * Combine the deterministic result with an LLM answer (object or JSON string; null/garbage tolerated).
+ * LLM fields win when present and plausible; validation, issues, summary and confidence are recomputed.
+ */
+export function mergeWithLlm(deterministic, llm, ctx = {}) {
+  const c = isObj(ctx) ? ctx : {};
+  try {
+    return merge(deterministic, llm, c);
+  } catch (e) {
+    const out = { ...baseResult(), ...(isObj(deterministic) ? deterministic : {}) };
+    out.reasons = [...(Array.isArray(out.reasons) ? out.reasons : []), `merge failed: ${(e && e.message) || e}`];
+    return out;
+  }
+}
+
+function merge(det0, llm, ctx) {
+  const det = isObj(det0) ? det0 : analyzeTweet('', ctx);
+  const out = JSON.parse(JSON.stringify({ ...baseResult(), ...det }));
+  if (!KINDS.includes(out.kind)) out.kind = 'commentary';
+  out.issues = Array.isArray(out.issues) ? out.issues.filter((i) => typeof i === 'string') : [];
+  out.reasons = Array.isArray(out.reasons) ? out.reasons : [];
+  out.takeProfits = Array.isArray(out.takeProfits) ? out.takeProfits : [];
+  out.sentimentBySymbol = isObj(out.sentimentBySymbol) ? out.sentimentBySymbol : {};
+  if (!isNum(out.sentiment)) out.sentiment = 0;
+  const L = parseLlm(llm);
+  if (!L) {
+    out.reasons.push('LLM result unavailable — deterministic only');
+    return out;
+  }
+  const assets = ctxAssets(ctx);
+  const disagree = [];
+  const lk = KINDS.includes(L.kind) ? L.kind : null;
+  const ls = typeof L.symbol === 'string' ? resolveAsset(L.symbol) || (/^[A-Za-z]{2,10}$/.test(L.symbol.trim()) ? upper(L.symbol) : null) : null;
+  const lside = L.side === 'long' || L.side === 'short' ? L.side : null;
+  if (lk && lk !== out.kind) disagree.push(`kind (${out.kind} vs ${lk})`);
+  if (lside && out.side && lside !== out.side) disagree.push(`side (${out.side} vs ${lside})`);
+  if (ls && out.symbol && ls !== out.symbol) disagree.push(`symbol (${out.symbol} vs ${ls})`);
+
+  let kind = lk || out.kind;
+  const symbol = ls || out.symbol;
+  const side = lside || out.side;
+  if (kind === 'trade_plan' && (!symbol || !side)) kind = out.kind === 'trade_plan' ? 'commentary' : out.kind;
+  const detUpdate = isObj(out.update) ? out.update : null;
+  const lu = isObj(L.update) && UPDATE_ACTIONS.includes(L.update.action) ? L.update : null;
+  if (kind === 'update' && !lu && !detUpdate) kind = out.kind === 'update' ? 'commentary' : out.kind;
+  out.kind = kind;
+  out.symbol = symbol || null;
+  out.supported = !!out.symbol && assets.includes(out.symbol);
+  const price = ctxPrice(ctx, out.symbol);
+  const detEntry = isObj(out.entry) ? posNum(out.entry.low) || posNum(out.entry.high) : null;
+  const ref = price || detEntry;
+  const [minR, maxR] = price ? [0.5, 1.5] : [0.2, 5];
+  let rejected = 0;
+  const plausible = (v) => {
+    const n = posNum(v);
+    return n == null || (ref && (n < ref * minR || n > ref * maxR)) ? null : n;
+  };
+
+  if (kind === 'trade_plan') {
+    out.side = side;
+    out.update = null;
+    if (isObj(L.entry) && ['market', 'limit', 'zone'].includes(L.entry.type)) {
+      let lo = plausible(L.entry.low);
+      let hi = plausible(L.entry.high);
+      if ((L.entry.low != null && lo == null) || (L.entry.high != null && hi == null)) { rejected++; out.reasons.push('LLM entry implausible — kept deterministic entry'); }
+      else {
+        if (lo == null) lo = hi;
+        if (hi == null) hi = lo;
+        if (lo != null && lo > hi) [lo, hi] = [hi, lo];
+        if (L.entry.type === 'market' || lo != null) out.entry = { type: L.entry.type === 'market' ? 'market' : lo === hi ? 'limit' : 'zone', low: lo, high: hi };
+      }
+    }
+    if (!isObj(out.entry)) out.entry = { type: 'market', low: null, high: null };
+    if (L.stopLoss != null) {
+      const v = plausible(L.stopLoss);
+      if (v != null) out.stopLoss = v;
+      else { rejected++; out.reasons.push('LLM stop loss implausible — kept deterministic stop'); }
+    }
+    if (Array.isArray(L.takeProfits) && L.takeProfits.length) {
+      const v = L.takeProfits.map(plausible).filter((x) => x != null);
+      if (v.length === L.takeProfits.length) out.takeProfits = uniq(v);
+      else { rejected++; out.reasons.push('LLM targets implausible — kept deterministic targets'); }
+    }
+    const lev = posNum(L.leverage);
+    if (lev != null && lev <= 200) out.leverage = lev;
+    if (typeof L.timeframe === 'string' && L.timeframe.trim() && L.timeframe.trim().length <= 12) out.timeframe = L.timeframe.trim();
+    out.takeProfits = out.takeProfits.filter((v) => posNum(v) != null);
+    if (out.side === 'long') out.takeProfits.sort((a, b) => a - b);
+    else if (out.side === 'short') out.takeProfits.sort((a, b) => b - a);
+  } else if (kind === 'update') {
+    const openIds = new Set(openPlansOf(Array.isArray(ctx.openPlans) ? ctx.openPlans : []).map((p) => String(p.id)));
+    const ltid = lu && lu.targetPlanId != null && openIds.has(String(lu.targetPlanId)) ? String(lu.targetPlanId) : null;
+    if (lu && detUpdate && lu.action !== detUpdate.action) disagree.push(`update action (${detUpdate.action} vs ${lu.action})`);
+    if (ltid && detUpdate && detUpdate.targetPlanId && ltid !== detUpdate.targetPlanId) disagree.push('target plan');
+    const action = lu ? lu.action : detUpdate.action;
+    const value = lu && lu.value != null ? plausible(lu.value) : null;
+    out.update = {
+      action,
+      value: value != null ? value : detUpdate ? detUpdate.value : null,
+      percent: lu && isNum(lu.percent) ? clamp(lu.percent, 0, 100) : detUpdate ? detUpdate.percent : null,
+      targetPlanId: (detUpdate && detUpdate.targetPlanId) || ltid,
+    };
+    const plan = out.update.targetPlanId ? openPlansOf(ctx.openPlans || []).find((p) => String(p.id) === out.update.targetPlanId) : null;
+    if (plan) {
+      if (!out.symbol) { out.symbol = upper(plan.symbol) || null; out.supported = !!out.symbol && assets.includes(out.symbol); }
+      if (plan.side === 'long' || plan.side === 'short') out.side = plan.side;
+    }
+    out.entry = null;
+    out.stopLoss = null;
+    out.takeProfits = [];
+    out.leverage = null;
+  } else {
+    Object.assign(out, { side: null, entry: null, stopLoss: null, takeProfits: [], leverage: null, timeframe: null, update: null });
+  }
+
+  if (isNum(L.sentiment)) {
+    out.sentiment = round(clamp(L.sentiment, -1, 1), 3);
+    const keys = Object.keys(out.sentimentBySymbol);
+    if (out.symbol && (!keys.length || (keys.length === 1 && keys[0] === out.symbol))) out.sentimentBySymbol = { [out.symbol]: out.sentiment };
+  }
+
+  // issues: keep the text-level ones that still apply, recompute validation
+  const isValidation = (i) => VALIDATION_ISSUES.includes(i);
+  const updateIssue = (i) => i === ISSUES.TARGET || i === ISSUES.NO_PLAN || i === ISSUES.MULTI_ACTION;
+  const keep = out.issues.filter((i) => !isValidation(i) && i !== ISSUES.UNSUPPORTED && i !== ISSUES.DISAGREE);
+  let issues = [];
+  if (kind === 'trade_plan') {
+    issues = [...keep.filter((i) => !updateIssue(i)), ...validatePlan(out, price)];
+    if (out.symbol && !out.supported) issues.push(ISSUES.UNSUPPORTED);
+  } else if (kind === 'update') {
+    issues = keep.filter(updateIssue);
+    if (out.update.targetPlanId) issues = issues.filter((i) => i !== ISSUES.TARGET && i !== ISSUES.NO_PLAN);
+    else if (!issues.includes(ISSUES.TARGET) && !issues.includes(ISSUES.NO_PLAN)) issues.push(openIds(ctx).length ? ISSUES.TARGET : ISSUES.NO_PLAN);
+    if (out.symbol && !out.supported) issues.push(ISSUES.UNSUPPORTED);
+  }
+  if (disagree.length) {
+    issues.push(ISSUES.DISAGREE);
+    out.reasons.push(`analyzers disagree on ${disagree.join(', ')}`);
+  }
+  out.issues = uniq(issues);
+
+  const dc = isNum(det.confidence) ? clamp(det.confidence, 0, 1) : 0.5;
+  const lc = isNum(L.confidence) ? clamp(L.confidence, 0, 1) : null;
+  let conf = lc == null ? dc : (dc + lc) / 2;
+  if (disagree.length) conf = Math.min(conf, 0.5) - 0.1 * disagree.length;
+  else if (rejected) conf = Math.min(conf, dc) - 0.1 * rejected;
+  else if (lc != null && lk === det.kind) conf += 0.1;
+  out.confidence = round(clamp(conf, 0, 1), 2);
+  out.reasons.push('merged with LLM');
+  out.summary = summarize(out);
+  return out;
+}
+
+const openIds = (ctx) => openPlansOf(Array.isArray(ctx.openPlans) ? ctx.openPlans : []).map((p) => String(p.id));

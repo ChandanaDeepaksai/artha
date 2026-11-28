@@ -24,31 +24,57 @@ parts = [
 written = []
 problems = []
 
+def iter_sections(text):
+    """Yield (heading, content) pairs using CommonMark-safe fence tracking."""
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        if not lines[i].startswith("## "):
+            i += 1
+            continue
+        rel = lines[i][3:].strip()
+        i += 1
+        # Find the opening code fence before the next top-level heading.
+        open_match = None
+        while i < len(lines) and not lines[i].startswith("## "):
+            m = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", lines[i])
+            if m and not (m.group(1).startswith("`") and "`" in m.group(2)):
+                open_match = m
+                i += 1
+                break
+            i += 1
+        if open_match is None:
+            yield rel, None, "no fence"
+            continue
+        fence_char = open_match.group(1)[0]
+        fence_len = len(open_match.group(1))
+        close_re = re.compile(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$")
+        lang = open_match.group(2).strip()
+        body_lines = []
+        closed = False
+        while i < len(lines):
+            if close_re.match(lines[i]):
+                closed = True
+                i += 1
+                break
+            body_lines.append(lines[i])
+            i += 1
+        if not closed:
+            yield rel, None, "no close"
+            continue
+        yield rel, ("\n".join(body_lines) + "\n", lang), None
+
+
 for name in parts:
     text = (src_dir / name).read_text(encoding="utf-8")
-    chunks = re.split(r"(?m)^## ", text)
-    for chunk in chunks[1:]:
-        rel = chunk.splitlines()[0].strip()
+    for rel, payload, err in iter_sections(text):
         if not rel or " " in rel or rel.startswith("|") or ".." in rel.split("/"):
             problems.append(f"skip heading {rel!r} in {name}")
             continue
-        body = chunk.split("\n", 1)[1] if "\n" in chunk else ""
-        lines = body.splitlines()
-        open_i = next((i for i, line in enumerate(lines) if line.startswith("```")), None)
-        if open_i is None:
-            problems.append(f"no fence {rel} in {name}")
+        if err:
+            problems.append(f"{err} {rel} in {name}")
             continue
-        opener = lines[open_i]
-        tick = len(opener) - len(opener.lstrip("`"))
-        lang = opener[tick:].strip()
-        close_i = next(
-            (i for i in range(open_i + 1, len(lines)) if lines[i].strip() == "`" * tick),
-            None,
-        )
-        if close_i is None:
-            problems.append(f"no close {rel} in {name}")
-            continue
-        content = "\n".join(lines[open_i + 1 : close_i]) + "\n"
+        content, lang = payload
         dest = (out / rel).resolve()
         if out.resolve() not in dest.parents and dest != out.resolve():
             problems.append(f"escape {rel}")
@@ -56,10 +82,13 @@ for name in parts:
         dest.parent.mkdir(parents=True, exist_ok=True)
         if rel.endswith(".png"):
             raw = base64.b64decode(re.sub(r"\s+", "", content))
-            dest.write_bytes(raw)
+            if not dest.exists() or dest.read_bytes() != raw:
+                dest.write_bytes(raw)
             written.append((rel, len(raw), "png"))
         else:
-            dest.write_bytes(content.encode("utf-8"))
+            raw = content.encode("utf-8")
+            if not dest.exists() or dest.read_bytes() != raw:
+                dest.write_bytes(raw)
             written.append((rel, content.count("\n"), lang or "plain"))
 
 print(f"WROTE {len(written)}")

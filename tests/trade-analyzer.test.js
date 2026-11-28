@@ -506,4 +506,44 @@ tests.push(
   { name: 'mergeWithLlm: fills missing fields from a fenced JSON string', fn: () => {
     const det = A('Long BTC here', { prices: PRICES });
     hasIssue(det, ISSUES.NO_SL);
-    const llm = '
+    const llm = '```json\n{"kind":"trade_plan","symbol":"BTC","side":"long","entry":{"type":"market","low":null,"high":null},"stopLoss":93500,"takeProfits":[99000,97000],"leverage":5,"timeframe":"1h","update":null,"sentiment":0.7,"confidence":0.9,"summary":"x"}\n```';
+    const m = mergeWithLlm(det, llm, { prices: PRICES });
+    eq(m.stopLoss, 93500); eq(m.takeProfits, [97000, 99000]); eq(m.leverage, 5); eq(m.timeframe, '1h'); eq(m.issues, []);
+    near(m.sentiment, 0.7, 1e-9); ok(m.confidence > det.confidence, 'agreement raises confidence');
+    eq(m.summary, 'LONG BTC @ market · SL 93,500 · TP 97,000 / 99,000 · 5x · 1h');
+  } },
+  { name: 'mergeWithLlm: kind disagreement lowers confidence and is an issue', fn: () => {
+    const det = A('Long BTC here, SL 93.5k, TP 97k / 99k');
+    const m = mergeWithLlm(det, { kind: 'commentary', symbol: 'BTC', side: null, sentiment: 0.4, confidence: 0.9 }, { prices: PRICES });
+    eq(m.kind, 'commentary'); hasIssue(m, ISSUES.DISAGREE); ok(m.confidence <= 0.5, `confidence ${m.confidence}`);
+    eq(m.entry, null); eq(m.stopLoss, null); eq(m.takeProfits, []);
+  } },
+  { name: 'mergeWithLlm: side disagreement is an issue', fn: () => {
+    const det = A('Long BTC 95k SL 94k TP 97k');
+    const m = mergeWithLlm(det, { kind: 'trade_plan', symbol: 'BTC', side: 'short', confidence: 0.8 }, { prices: PRICES });
+    hasIssue(m, ISSUES.DISAGREE); ok(m.confidence < det.confidence, 'lower'); ok(m.issues.length >= 2, 'validation re-run flags the flipped side');
+  } },
+  { name: 'mergeWithLlm: implausible LLM numbers are rejected', fn: () => {
+    const det = A('Long BTC 95k SL 94k TP 97k');
+    const m = mergeWithLlm(det, { kind: 'trade_plan', symbol: 'BTC', side: 'long', entry: { type: 'limit', low: 9.5, high: 9.5 }, stopLoss: 9, takeProfits: [10], confidence: 0.95 }, { prices: PRICES });
+    entry(m, 'limit', 95000, 95000); eq(m.stopLoss, 94000); eq(m.takeProfits, [97000]); ok(m.confidence <= det.confidence, 'not raised');
+  } },
+  { name: 'mergeWithLlm: LLM plan without symbol or side is not accepted', fn: () => {
+    const det = A('BTC looking strong today');
+    const m = mergeWithLlm(det, { kind: 'trade_plan', symbol: null, side: null, confidence: 0.9 }, { prices: PRICES });
+    eq(m.kind, 'commentary'); hasIssue(m, ISSUES.DISAGREE);
+  } },
+  { name: 'mergeWithLlm: update target ids are validated against open plans', fn: () => {
+    const ctx = { prices: PRICES, openPlans: PLANS, author: 'Aleks_LUNAtic' };
+    const det = A('Cancel that', ctx);
+    hasIssue(det, ISSUES.TARGET);
+    const bad = mergeWithLlm(det, { kind: 'update', update: { action: 'cancel', value: null, percent: null, targetPlanId: 'zzz' }, confidence: 0.9 }, ctx);
+    eq(bad.update.targetPlanId, null); hasIssue(bad, ISSUES.TARGET);
+    const good = mergeWithLlm(det, { kind: 'update', update: { action: 'cancel', value: null, percent: null, targetPlanId: 'c' }, confidence: 0.9 }, ctx);
+    eq(good.update.targetPlanId, 'c'); eq(good.issues, []); eq(good.symbol, 'BTC'); eq(good.summary, 'UPDATE BTC: cancel order (plan c)');
+    const other = mergeWithLlm(det, { kind: 'update', update: { action: 'close', value: null, percent: null, targetPlanId: 'c' } }, ctx);
+    hasIssue(other, ISSUES.DISAGREE);
+  } },
+);
+
+export default { name: 'trade-analyzer', tests };
