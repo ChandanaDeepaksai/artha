@@ -366,5 +366,6 @@ export function derive(state, today, periodOffset = 0) {
     upcoming: upcomingBills(state.bills, today, 14),
     health: healthScore({ avg, budgets, nw, cards }),
     uncategorized: txs.filter((t) => !t.category_id && t.type !== 'transfer').length,
+    unlinkedAccounts: txs.filter((t) => !t.account_id && !t.to_account_id && t.affects_balance !== false).length,
   };
 }

@@ -96,7 +96,7 @@ function Brief({ news }) {
   return html`<${Panel} title="AI market brief" icon="auto_awesome" action=${news.briefAt ? html`<span class="xs muted">${timeAgo(news.briefAt)} ago</span>` : ''}>
     <div class="panel-body brief">
       ${text ? html`${intro.map((l) => html`<p>${strip(l)}</p>`)}${items.length ? html`<ul>${items.map((l) => html`<li>${strip(l)}</li>`)}</ul>` : ''}`
-        : html`<p class="muted">Add an AI key (<code>LLM_API_KEY</code>) in your Vercel settings to get a 5-minute AI summary of what the news means for BTC, ETH, XRP and SOL. The rule-based effect is shown on every headline meanwhile.</p>`}
+        : html`<p class="muted">AI news summaries aren't switched on for this site yet. Meanwhile, every headline shows its likely effect on BTC, ETH, XRP and SOL.</p>`}
       <p class="xs faint mt-8">Not financial advice — headlines move fast and can be wrong.</p>
     </div>
   <//>`;

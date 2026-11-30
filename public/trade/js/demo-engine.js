@@ -61,8 +61,8 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
     settings: {
       user_id: 'demo', bot_enabled: true, mode: 'paper', auto_execute: true, kill_switch: false, fx_usd_inr: 88, sync_to_artha: true,
       sources: [
-        { handle: 'demo_alpha', enabled: true, auto: true, weight: 1, note: 'stands in for @Aleks_LUNAtic' },
-        { handle: 'demo_beta', enabled: true, auto: false, weight: 1, note: 'stands in for @blockchainedbb' },
+        { handle: 'demo_alpha', enabled: true, auto: true, weight: 1, note: 'sample account · auto-trades' },
+        { handle: 'demo_beta', enabled: true, auto: false, weight: 1, note: 'sample account · asks first' },
       ],
       risk: { ...DEFAULT_RISK, max_positions: 4, min_confidence: 0.6 },
       hedge: { enabled: true, budget_pct: 0.75, strike: 'stop' },
@@ -143,8 +143,8 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
       statuses: {
         x: { ok: true, message: 'Demo feed — sample posts from fictional accounts' },
         market: { ok: Object.keys(px).length > 0, message: 'Delta Exchange public market data' },
-        delta: { ok: null, message: 'Paper trading — connect the worker for live orders' },
-        llm: { ok: null, message: 'Rules-based analyser — add an AI key on the worker for deeper reads' },
+        delta: { ok: null, message: 'Paper trading in the demo — no real orders' },
+        llm: { ok: null, message: 'Rules-based analyser in the demo' },
       },
     };
   }

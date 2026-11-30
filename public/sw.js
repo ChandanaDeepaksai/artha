@@ -1,6 +1,7 @@
 // Artha service worker: network-first with an offline fallback to the last good copy.
-const CACHE = 'artha-v2';
+const CACHE = 'artha-v3';
 const SHELL = ['./', './index.html', './css/app.css', './js/main.js', './manifest.webmanifest', './icons/icon.svg'];
+const SUB_APPS = ['trade', 'health', 'split', 'tax', 'vault', 'focus', 'travel', 'home'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -14,10 +15,30 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// PWA share target (manifest "share_target"): a screenshot or text shared to the installed app from another
+// app is kept for the Deals page, which reads it and then deletes it.
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  if (req.method !== 'POST' || url.origin !== self.location.origin || !url.pathname.endsWith('/share-target/')) return;
+  event.respondWith((async () => {
+    try {
+      const form = await req.formData();
+      const cache = await caches.open('artha-share');
+      const file = form.get('file');
+      if (file && typeof file === 'object' && file.size) await cache.put('/share-target/file', new Response(file, { headers: { 'Content-Type': file.type || 'image/png' } }));
+      const text = { title: String(form.get('title') || ''), text: String(form.get('text') || ''), url: String(form.get('url') || '') };
+      if (text.title || text.text || text.url) await cache.put('/share-target/text', new Response(JSON.stringify(text), { headers: { 'Content-Type': 'application/json' } }));
+    } catch { /* nothing usable was shared */ }
+    return Response.redirect(new URL('./#/deals?shared=web', self.registration.scope).href, 303);
+  })());
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  const url = new URL(req.url);
+  // Never cache API calls or broker-login returns (/connect/?code=… carries a one-time code).
+  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/connect/')) return;
   event.respondWith(
     fetch(req)
       .then((res) => {
@@ -27,6 +48,13 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req).then((hit) => hit || caches.match(url.pathname.startsWith('/health/') ? './health/index.html' : './index.html'))),
+      .catch(async () => {
+        const hit = await caches.match(req, { ignoreSearch: req.mode === 'navigate' });
+        if (hit) return hit;
+        // Offline and this exact page wasn't cached: open the right app's last good shell.
+        const sub = SUB_APPS.find((s) => url.pathname === `/${s}` || url.pathname.startsWith(`/${s}/`));
+        if (sub) return (await caches.match(`./${sub}/`, { ignoreSearch: true })) || caches.match('./index.html');
+        return caches.match('./index.html');
+      }),
   );
 });

@@ -1,5 +1,5 @@
 // Import transactions: paste SMS, Android SMS backup (XML) or bank statement (CSV).
-import { html, useState, useMemo, useRef, cx } from '../lib/ui.js';
+import { html, useState, useMemo, useRef, useEffect, cx } from '../lib/ui.js';
 import { Modal, Button, Icon, Field, Segmented, Toggle, Badge } from './common.js';
 import { AccountSelect } from './tx-modal.js';
 import { useStore, closeModal, addTransactions, toast } from '../data/store.js';
@@ -25,7 +25,7 @@ function readFile(file) {
   });
 }
 
-export function ImportModal({ tab: initialTab = 'sms' }) {
+export function ImportModal({ tab: initialTab = 'sms', messages = null, title = 'Import transactions' }) {
   const s = useStore();
   const settings = (s.profile && s.profile.settings) || {};
   const [tab, setTab] = useState(initialTab);
@@ -38,6 +38,7 @@ export function ImportModal({ tab: initialTab = 'sms' }) {
   const [affects, setAffects] = useState(false);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
+  const [textErr, setTextErr] = useState('');
   const fileRef = useRef(null);
 
   const existingRefs = useMemo(() => new Set(s.transactions.map((t) => t.ref).filter(Boolean)), [s.transactions]);
@@ -59,7 +60,7 @@ export function ImportModal({ tab: initialTab = 'sms' }) {
       if (!p) { ignored++; continue; }
       out.push(buildTransaction(p, {
         rules: s.rules, categories: s.categories, accounts: s.accounts,
-        defaultUpiApp: s.profile && s.profile.default_upi_app, raw: m.text, source: 'sms',
+        defaultUpiApp: s.profile && s.profile.default_upi_app, raw: m.text, source: 'import',
       }));
     }
     const marked = markDuplicates(out);
@@ -68,7 +69,16 @@ export function ImportModal({ tab: initialTab = 'sms' }) {
     setStage('preview');
   }
 
+  // Messages handed over by the Android app ("Import past bank SMS") go straight to the preview.
+  useEffect(() => {
+    if (Array.isArray(messages) && messages.length) {
+      setTab('backup');
+      parseMessages(messages.map((m) => ({ text: String(m.text || ''), sender: m.sender || undefined, receivedAt: Number(m.date || m.receivedAt) || undefined })));
+    }
+  }, []);
+
   function parsePasted() {
+    if (!text.trim()) { setTextErr('Paste at least one bank or card SMS'); return; }
     parseMessages(splitMessages(text).map((t) => ({ text: t })));
   }
 
@@ -130,16 +140,17 @@ export function ImportModal({ tab: initialTab = 'sms' }) {
     : stage === 'map'
       ? html`<${Button} variant="ghost" onClick=${() => { setCsv(null); setStage('input'); }}>Back<//><${Button} icon="visibility" onClick=${previewCsv}>Preview<//>`
       : tab === 'sms'
-        ? html`<${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="auto_awesome" disabled=${!text.trim()} onClick=${parsePasted}>Read messages<//>`
+        ? html`<${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="auto_awesome" onClick=${parsePasted}>Read messages<//>`
         : html`<${Button} variant="ghost" onClick=${closeModal}>Cancel<//>`;
 
-  return html`<${Modal} title="Import transactions" size="wide" onClose=${closeModal} footer=${footer}>
+  return html`<${Modal} title=${title} size="wide" onClose=${closeModal} footer=${footer}>
     ${stage === 'input' && html`<div class="col gap-16">
       <${Segmented} options=${TABS} value=${tab} onChange=${(v) => setTab(v)} label="Import source" />
       ${tab === 'sms' && html`<div class="col gap-8">
         <p class="muted small">Paste one or many bank / credit-card SMS (separate messages with a blank line). Artha reads the amount, merchant, account, date and UPI reference, skips OTPs, requests and reminders, and auto-categorises everything.</p>
-        <textarea id="import-sms" class="textarea mono" rows="9" value=${text} onInput=${(e) => setText(e.currentTarget.value)}
+        <textarea id="import-sms" class="textarea mono" rows="9" aria-invalid=${!!textErr} aria-label="Bank SMS" value=${text} onInput=${(e) => { setText(e.currentTarget.value); setTextErr(''); }}
           placeholder=${'Sent Rs.450.00 From HDFC Bank A/C *4521 To SWIGGY On 26/11/26 Ref 633012345678\n\nSpent Rs.1,299 On HDFC Bank Card 7788 At BIGTREE ENTERTAINMENT On 2026-11-22:19:05:44'}></textarea>
+        ${textErr && html`<span class="field-error" role="alert">${textErr}</span>`}
       </div>`}
       ${(tab === 'backup' || tab === 'csv') && html`<div class="col gap-12">
         <div class=${cx('drop', drag && 'on')} onClick=${() => fileRef.current && fileRef.current.click()}

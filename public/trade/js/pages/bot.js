@@ -87,6 +87,7 @@ export default function Bot() {
   const base = editable(st);
   const [draft, setDraft] = useState(() => clone(base));
   const [saving, setSaving] = useState(false);
+  const [srcErr, setSrcErr] = useState({});
   const dirty = JSON.stringify(draft) !== JSON.stringify(base);
   useEffect(() => { if (!dirty) setDraft(clone(base)); }, [JSON.stringify(base)]);
   const statuses = (s.wstate && s.wstate.statuses) || {};
@@ -103,10 +104,10 @@ export default function Bot() {
   async function setMode(mode) {
     if (mode === st.mode) return;
     if (mode === 'paper') return now({ mode: 'paper' }, 'Back to paper trading');
-    if (demo) { toast('The demo trades on paper only — connect your worker for live trading', { tone: 'warn' }); return; }
+    if (demo) { toast('The demo trades on paper only — live trading needs the autopilot server (see Setup)', { tone: 'warn' }); return; }
     const ok = await confirmT({
       title: 'Switch to LIVE trading?',
-      body: 'From now on, approved plans send REAL orders to Delta Exchange with real money. The worker must also run with LIVE_TRADING=true and valid API keys, or nothing is sent. Test on Delta’s demo account (DELTA_ENV=testnet) first.',
+      body: 'From now on, approved plans send REAL orders to Delta Exchange with real money (only if the autopilot server is set up for live trading with your Delta API keys). Practise on Delta’s demo account first.',
       confirmLabel: 'Go live', danger: true, requireText: 'LIVE',
     });
     if (ok) now({ mode: 'live' }, 'Live mode on — approved plans will hit Delta');
@@ -117,9 +118,12 @@ export default function Bot() {
     try { await runCommand('kill_switch', { on }, { success: on ? 'Kill switch on — everything closed' : 'Kill switch released' }); } catch { /* toast */ }
   }
   async function save() {
-    const sources = draft.sources.map((x) => ({ ...x, handle: String(x.handle || '').trim().replace(/^@/, '').replace(/^https?:\/\/(x|twitter)\.com\//i, '').split(/[/?#]/)[0] })).filter((x) => x.handle);
-    const bad = sources.find((x) => !/^[A-Za-z0-9_]{1,15}$/.test(x.handle));
-    if (bad) { toast(`“${bad.handle}” isn't a valid X handle`, { tone: 'bad' }); return; }
+    const clean = (h) => String(h || '').trim().replace(/^@/, '').replace(/^https?:\/\/(x|twitter)\.com\//i, '').split(/[/?#]/)[0];
+    const errs = {};
+    draft.sources.forEach((x, i) => { const h = clean(x.handle); if (h && !/^[A-Za-z0-9_]{1,15}$/.test(h)) errs[i] = 'Use only letters, numbers or _ (up to 15), e.g. @tradername'; });
+    setSrcErr(errs);
+    if (Object.keys(errs).length) return;
+    const sources = draft.sources.map((x) => ({ ...x, handle: clean(x.handle) })).filter((x) => x.handle);
     const risk = { ...draft.risk };
     for (const g of GROUPS) for (const f of g.fields) if (f.type === 'num') risk[f.key] = Math.min(f.max ?? Infinity, Math.max(f.min ?? 0, Number(risk[f.key]) || 0));
     if (!risk.allowed_assets.length) { toast('Pick at least one tradable asset', { tone: 'bad' }); return; }
@@ -140,22 +144,23 @@ export default function Bot() {
       <div class="s7 stack">
         <${Panel} title="Controls" icon="smart_toy">
           <div class="panel-body pilot">
-            <div class="pilot-row"><div><b>Read posts & manage trades</b><span class="xs muted">${demo ? 'Demo feed with sample posts' : 'The worker checks your sources on X every few seconds'}</span></div><${Toggle} checked=${st.bot_enabled} onChange=${(v) => now({ bot_enabled: v }, v ? 'Autopilot is watching' : 'Autopilot paused')} /></div>
+            <div class="pilot-row"><div><b>Read posts & manage trades</b><span class="xs muted">${demo ? 'Demo feed with sample posts' : 'Artha checks your X sources every few seconds'}</span></div><${Toggle} checked=${st.bot_enabled} onChange=${(v) => now({ bot_enabled: v }, v ? 'Autopilot is watching' : 'Autopilot paused')} /></div>
             <div class="pilot-row"><div><b>Execution</b><span class="xs muted">Auto-execute plans that pass every risk check, or ask you first</span></div><${Seg} options=${[{ value: true, label: 'Auto-execute', icon: 'bolt' }, { value: false, label: 'Ask me first', icon: 'pan_tool' }]} value=${!!st.auto_execute} onChange=${(v) => now({ auto_execute: v }, v ? 'Plans will execute automatically' : 'Plans will wait for your approval')} /></div>
             <div class="pilot-row"><div><b>Trading mode</b><span class="xs muted">Paper = live prices, simulated fills. Live = real orders on Delta.</span></div><${Seg} class="modes" options=${[{ value: 'paper', label: 'Paper', class: 'm-paper' }, { value: 'live', label: 'Live', class: 'm-live' }]} value=${st.mode || 'paper'} onChange=${setMode} /></div>
             <div class="pilot-row"><div><b>Kill switch</b><span class="xs muted">Closes everything and blocks new trades until released</span></div><button class=${`kill ${st.kill_switch ? 'on' : ''}`} onClick=${kill}><${Icon} name="power_settings_new" />${st.kill_switch ? 'HALTED — release' : 'KILL ALL'}</button></div>
           </div>
           <div class="panel-body" style="padding-top:0">
             ${st.mode === 'live'
-              ? html`<div class=${`callout ${liveReady ? 'bad' : 'warn'}`}><${Icon} name=${liveReady ? 'local_fire_department' : 'lock'} /><span>${liveReady ? `LIVE: the worker is connected to Delta (${statuses.delta_env || 'prod'}) and will send real orders.` : 'Live mode is selected, but the worker is not allowed to send orders (needs LIVE_TRADING=true and Delta API keys). Nothing real will be placed.'}</span></div>`
+              ? html`<div class=${`callout ${liveReady ? 'bad' : 'warn'}`}><${Icon} name=${liveReady ? 'local_fire_department' : 'lock'} /><span>${liveReady ? `LIVE: the autopilot is connected to Delta (${statuses.delta_env === 'testnet' ? 'demo account' : 'real account'}) and will send real orders.` : 'Live mode is selected, but live trading isn\u2019t enabled on the autopilot server yet (see Setup → Advanced). Nothing real will be placed.'}</span></div>`
               : html`<div class="callout gold"><${Icon} name="verified_user" /><span>Paper mode — every decision is simulated against live Delta prices. Run it for a few weeks and check Performance before going live.</span></div>`}
           </div>
         <//>
         <${Panel} title="How every post is handled" icon="account_tree"><div class="panel-body"><${Flow} /></div><//>
         <${Panel} title="Sources on X" icon="group" action=${html`<${Button} size="xs" icon="add" onClick=${() => setDraft((d) => ({ ...d, sources: [...d.sources, { handle: '', enabled: true, auto: false, weight: 1 }] }))}>Add<//>`}>
           <div class="panel-body col gap-8">
+            ${draft.sources.length === 0 && html`<p class="small text2">No accounts yet. Tap <b>Add</b> and type the X handle of each trader whose posts you want Artha to read.</p>`}
             ${draft.sources.map((x, i) => html`<div class="src-edit" key=${i}>
-              <div class="ig grow"><span class="prefix">@</span><input class="input mono" value=${x.handle} placeholder="handle" onInput=${(e) => setSrc(i, { handle: e.currentTarget.value })} aria-label="X handle" /></div>
+              <div class="grow col gap-4"><div class="ig"><span class="prefix">@</span><input class="input mono" value=${x.handle} placeholder="handle" aria-invalid=${!!srcErr[i]} onInput=${(e) => { setSrc(i, { handle: e.currentTarget.value }); if (srcErr[i]) setSrcErr((m) => ({ ...m, [i]: '' })); }} aria-label="X handle" /></div>${srcErr[i] && html`<span class="field-error" role="alert">${srcErr[i]}</span>`}</div>
               <${Toggle} checked=${x.enabled !== false} onChange=${(v) => setSrc(i, { enabled: v })} label="Read" />
               <${Toggle} checked=${x.auto !== false} onChange=${(v) => setSrc(i, { auto: v })} label="Auto-trade" />
               <button class="icon-btn" title="Remove" onClick=${() => setDraft((d) => ({ ...d, sources: d.sources.filter((_, j) => j !== i) }))}><${Icon} name="delete" /></button>
@@ -186,13 +191,13 @@ export default function Bot() {
               <${Toggle} checked=${draft.alerts.news} onChange=${(v) => setAlert('news', v)} label="High-impact news" />
               <${Toggle} checked=${draft.alerts.sound} onChange=${(v) => setAlert('sound', v)} label="Sound" />
               <${Toggle} checked=${draft.alerts.browser} onChange=${async (v) => { if (v) { try { await requestNotifications(); } catch (e) { toast(e.message, { tone: 'bad' }); return; } } setAlert('browser', v); }} label="Browser notifications" />
-              <${Toggle} checked=${draft.alerts.telegram} onChange=${(v) => setAlert('telegram', v)} label="Telegram (24/7 via worker)" />
+              <${Toggle} checked=${draft.alerts.telegram} onChange=${(v) => setAlert('telegram', v)} label="Telegram (24/7)" />
             </div>
             <div class="pa-section">
               <div class="row gap-8" style="justify-content:space-between"><b class="small">Your price alerts</b><${Button} size="xs" icon="add_alert" onClick=${() => openPriceAlert(s.selected)}>Add<//></div>
               <${PriceAlertList} />
             </div>
-            <p class="xs muted">The website alerts you while it is open (toast, sound, system notification). The worker watches the same rules around the clock and sends them to Telegram — even when your laptop is closed.</p>
+            <p class="xs muted">The website alerts you while it is open (toast, sound, system notification). The autopilot server watches the same rules around the clock and sends them to Telegram — even when your laptop is closed.</p>
           </div>
         <//>
       </div>

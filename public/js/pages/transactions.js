@@ -97,6 +97,15 @@ export function Transactions() {
   const anyFilter = q || type !== 'all' || category || account || method;
 
   return html`<div class="page">
+    ${(D.uncategorized > 0 || D.unlinkedAccounts > 0) && html`<div class="triage-strip" data-test="tx-triage-strip">
+      <${Icon} name="auto_awesome" />
+      <span class="grow"><b>Needs review:</b> ${[
+        D.uncategorized > 0 ? `${plural(D.uncategorized, 'uncategorised transaction')}` : '',
+        D.unlinkedAccounts > 0 ? `${plural(D.unlinkedAccounts, 'missing account')}` : '',
+      ].filter(Boolean).join(' · ')}.</span>
+      ${D.uncategorized > 0 && category !== 'none' && html`<${Button} variant="ghost" size="sm" onClick=${() => setQuery({ category: 'none', range: 'all' })}>Filter<//>`}
+      <${Button} size="sm" icon="bolt" onClick=${() => openModal('review')}>Quick review (${D.uncategorized + D.unlinkedAccounts})<//>
+    </div>`}
     <${Card} class="pad-0" style="padding:18px 18px 8px">
       <div class="toolbar">
         <div class="input-group search">

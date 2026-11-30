@@ -5,7 +5,7 @@ import { uuid, randomToken } from '../lib/util.js';
 import { todayStr } from '../lib/dates.js';
 import { applyBalanceEffect } from './balance.js';
 
-const KEY = 'artha.demo.v2';
+const KEY = 'artha.demo.v3';
 const TABLES = ['accounts', 'categories', 'rules', 'transactions', 'goals', 'bills', 'snapshots'];
 export const DEMO_USER = { id: 'demo', email: 'demo@artha.local' };
 

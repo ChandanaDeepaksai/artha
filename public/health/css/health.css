@@ -1,35 +1,89 @@
-/* Artha Health shell and shared widget styles */
-.h-app { display: flex; height: 100vh; overflow: hidden; background: var(--bg); color: var(--ink); }
-.h-sidebar { width: 220px; border-right: 1px solid var(--line); padding: 16px 8px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
-.h-sidebar-group { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 12px 12px 4px; }
-.h-sidebar-link { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; cursor: pointer; text-decoration: none; color: var(--ink); font-size: 13.5px; font-weight: 500; }
-.h-sidebar-link.active, .h-sidebar-link:hover { background: var(--surface, rgba(0, 0, 0, 0.05)); font-weight: 600; }
-.h-main { flex: 1; overflow-y: auto; }
-.h-page { max-width: 760px; margin: 0 auto; padding: 24px 20px 80px; }
-.h-rings { display: flex; gap: 20px; justify-content: center; flex-wrap: wrap; padding: 16px 0; }
-.h-ring { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.h-ring svg { transform: rotate(-90deg); }
-.h-ring-label { font-size: 12px; color: var(--muted, #667); font-weight: 600; }
-.h-ring-val { font-size: 13px; font-weight: 700; }
-.h-stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 16px; }
-.h-stat { background: var(--card, #fff); border: 1px solid var(--line); border-radius: var(--radius, 12px); padding: 14px 16px; }
-.h-stat-label { font-size: 11.5px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
-.h-stat-val { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; margin-top: 4px; }
-.h-stat-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-.h-progress { height: 8px; border-radius: 99px; background: var(--line); overflow: visible; position: relative; }
-.h-progress-bar { height: 100%; border-radius: 99px; background: var(--accent, #16a34a); transition: width 0.3s; }
-.h-progress-min { position: absolute; top: -3px; bottom: -3px; width: 3px; background: var(--ink); border-radius: 2px; }
-.h-macro-bar { display: flex; height: 8px; border-radius: 99px; overflow: hidden; gap: 2px; }
-.h-macro-p { background: #3b82f6; }
-.h-macro-c { background: #f59e0b; }
-.h-macro-f { background: #ef4444; }
-.h-card { background: var(--card, #fff); border: 1px solid var(--line); border-radius: var(--radius, 12px); padding: 18px 20px; margin-bottom: 16px; }
-.h-card-title { font-size: 16px; font-weight: 800; letter-spacing: -0.01em; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
-.h-nudge { background: var(--accent-bg, #f0fdf4); border: 1px solid var(--accent-line, #bbf7d0); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
-.h-coach-tip { background: var(--surface, #fafafa); border-left: 3px solid var(--accent, #16a34a); padding: 10px 14px; border-radius: 0 10px 10px 0; font-size: 13.5px; color: var(--muted); margin-bottom: 8px; }
-.h-disclaimer { font-size: 11.5px; color: var(--muted); text-align: center; padding: 16px 0 8px; border-top: 1px solid var(--line); margin-top: 24px; }
+/* ==========================================================================
+   Artha Health — shell & shared widgets (on top of Artha's design system in ../css/app.css)
+   ========================================================================== */
+.h-app .main { padding-bottom: 40px; }
+.h-disclaimer { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 26px auto 0; max-width: 760px; text-align: center; font-size: 12px; color: var(--faint); }
+.h-disclaimer .ms { color: var(--brand-300); }
+.h-sheet-row { border: 0; background: none; width: 100%; text-align: left; color: var(--ink); font: inherit; }
+
+/* sign-in / onboarding */
+.h-auth { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); padding: 32px 18px; }
+.h-auth-card { width: min(420px, 100%); display: flex; flex-direction: column; gap: 16px; padding: 28px; }
+.h-auth-card .brand { padding: 0; }
+.h-onboard { min-height: 100vh; position: relative; z-index: 1; padding: 28px 18px 60px; }
+
+/* stat tiles */
+.h-stat { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--line); min-width: 0; }
+.h-stat .label { font-size: 11.5px; }
+.h-stat-icon { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; background: var(--brand-tint); color: var(--brand); }
+.h-stat-icon .ms { font-size: 18px; }
+.h-stat-value { font-family: var(--font-display); font-size: 26px; line-height: 1.1; font-weight: 560; letter-spacing: -0.02em; }
+.h-stat-sub { font-size: 12px; color: var(--muted); }
+.h-stat.pos .h-stat-value { color: var(--pos); }
+.h-stat.neg .h-stat-value { color: var(--neg); }
+.h-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+
+/* progress bars */
+.h-progress { display: flex; flex-direction: column; gap: 6px; }
+.h-bar { position: relative; height: 8px; border-radius: 99px; background: #edebe5; }
+.h-bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--brand-400); transition: width 0.6s var(--ease); max-width: 100%; }
+.h-bar.done > i { background: var(--pos); }
+.h-bar.over > i { background: var(--neg); }
+.h-bar.low > i { background: var(--warn); }
+.h-bar-min { position: absolute; top: -4px; bottom: -4px; width: 2px; border-radius: 2px; background: rgba(21, 23, 26, 0.5); transform: translateX(-1px); }
+.h-macros { display: grid; gap: 12px; }
+.h-macros.compact { gap: 10px; }
+
+/* Today */
+.h-today-hero { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.h-ring-tile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 10px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-xs); text-align: center; }
+.h-ring-tile .v { font-family: var(--font-display); font-size: 21px; font-weight: 560; }
+.h-ring-tile .l { font-size: 11.5px; color: var(--muted); }
+.h-ring-tile b.small { font-size: 12.5px; }
+.h-ring-in b { font-size: 14px; font-weight: 650; color: var(--ink-2); }
+.h-ring-in .ms { font-size: 24px; color: var(--pos); }
+.h-ring-text { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; }
+.h-ring-text .v { font-size: 20px; line-height: 1.15; }
+.h-ring-tile .btn { margin-top: auto; }
+
+/* coach tips */
+.h-coach-tips { display: grid; gap: 6px; }
+.h-coach-tip { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface-2); font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; transition: background 0.15s; }
+.h-coach-tip:hover { background: var(--brand-tint); }
+.h-coach-tip > .grow { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.h-coach-tip > .ms:first-child { color: var(--brand); font-size: 20px; }
+.h-coach-tip.warn > .ms:first-child { color: var(--warn); }
+.h-nudge { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: var(--r-lg); background: var(--brand-tint); color: var(--brand-600); }
+.h-nudge .ms { font-size: 22px; margin-top: 1px; }
+.h-nudge.gold { background: var(--gold-tint); color: #6a5016; }
+.h-nudge .btn { margin-top: 8px; }
+
+/* Connections */
+.h-conn { display: flex; gap: 14px; align-items: flex-start; }
+.h-conn-icon { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; flex-shrink: 0; color: #fff; }
+.h-conn-icon .ms { font-size: 24px; }
+.h-steps { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 9px; color: var(--ink-2); font-size: 13.5px; line-height: 1.45; }
+.h-steps li { display: flex; gap: 10px; align-items: flex-start; }
+.h-step-n { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; background: var(--brand-tint); color: var(--brand); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.h-steps code { font-size: 12px; background: var(--bg-2); padding: 1px 5px; border-radius: 6px; }
+.h-conn-card a:not(.btn), .h-reminder-sum a { color: var(--brand); font-weight: 600; }
+.h-code { display: block; padding: 10px 12px; border-radius: 12px; background: var(--bg-2); font-size: 12.5px; word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.h-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.h-kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 13px; }
+.h-kv dt { color: var(--muted); }
+.h-kv dd { margin: 0; font-weight: 600; }
+
 @media (max-width: 760px) {
-  .h-sidebar { display: none; }
-  .h-stat-grid { grid-template-columns: 1fr; }
-  .h-rings { gap: 12px; }
+  .h-today-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .h-auth-card { padding: 22px; }
 }
+
+/* Numbers in Inter with tabular figures, like Artha and Artha Trade (titles and dish names stay in Fraunces).
+   `body` raises specificity so these win over nutrition.css / training.css, which load after this file. */
+body .h-stat-value, body .h-ring-tile .v, body .nu-gap-v, body .nu-psum-t b, body .nu-pattern-n, body .f-mini-stats b, body .wk-mini-stats b,
+body .wk-big, body .bd-tdee, body .bd-kg-field input, body .bd-kg-field span, body .bd-today-kg, body .md-adh-big b, body .ac-water-big,
+body .rp-range b, body .rp-tile-v {
+  font-family: var(--font-num); font-variation-settings: normal; font-weight: 650; letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1, "lnum" 1;
+}
+body .bd-kg-field span { font-weight: 500; }

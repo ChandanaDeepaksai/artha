@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Artha</string>
+
+    <!-- Notifications -->
+    <string name="notif_title">Artha</string>
+    <string name="notif_title_alert">Artha · Budget alert</string>
+    <string name="channel_captures">Captured transactions</string>
+    <string name="channel_captures_desc">A quiet note each time Artha records a transaction from a bank SMS</string>
+    <string name="channel_alerts">Budget alerts</string>
+    <string name="channel_alerts_desc">Heads-up when a captured transaction takes a budget near or over its limit</string>
+    <string name="channel_coupons">Saved coupons</string>
+    <string name="channel_coupons_desc">A quiet note when Artha saves a coupon from a brand SMS (only if you turned on coupons from brand SMS)</string>
+    <string name="notif_coupon">Coupon saved: %1$s</string>
+    <string name="notif_coupon_code">Coupon saved: %1$s · code %2$s</string>
+
+    <!-- Offline / load error screen -->
+    <string name="error_title">Can\'t reach Artha</string>
+    <string name="error_offline">You\'re offline</string>
+    <string name="error_body">Check your internet connection and try again.</string>
+    <string name="retry">Try again</string>
+
+    <!-- Toasts -->
+    <string name="export_on_web">Export is available on the website</string>
+    <string name="download_started">Downloading…</string>
+    <string name="download_failed">Couldn\'t start the download</string>
+    <string name="no_file_picker">No app available to pick a file</string>
+    <string name="open_failed">No app found to open this link</string>
+
+    <!-- Deals: sharing a screenshot or text into Artha from another app -->
+    <string name="share_label">Artha Deals</string>
+    <string name="share_failed">Couldn\'t open that image</string>
+    <string name="share_too_large">That image is too large to share. Try a smaller screenshot.</string>
+    <string name="share_empty">There was nothing to share</string>
+
+    <!-- Artha Health: phone reminders -->
+    <string name="channel_meds">Medicines</string>
+    <string name="channel_meds_desc">Medicine reminders from Artha Health, with Taken, Snooze and Skip</string>
+    <string name="channel_health">Health reminders</string>
+    <string name="channel_health_desc">Water, workout and weigh-in reminders from Artha Health</string>
+    <string name="action_taken">Taken</string>
+    <string name="action_snooze">Snooze 10 min</string>
+    <string name="action_skip">Skip</string>
+    <string name="reminder_med_default">Time for your medicine</string>
+    <string name="reminder_water_default">Time for a glass of water</string>
+    <string name="reminder_workout_default">Time for your workout</string>
+    <string name="reminder_weigh_default">Time to weigh in</string>
+    <string name="reminder_dose_at">Dose at %1$s</string>
+    <string name="reminder_snoozed">Snoozed</string>
+    <string name="reminder_public_med">Medicine reminder</string>
+    <string name="reminder_public_health">Health reminder</string>
+
+    <!-- Artha Health: privacy rationale shown from Health Connect -->
+    <string name="health_privacy_title">Artha Health and your data</string>
+    <string name="health_privacy_read">With your permission, Artha reads steps, distance, calories, heart rate, sleep, weight, body fat, water and workouts from Health Connect (where Samsung Health, Google Fit, Fitbit and other apps keep them). It reads only while you have Artha open, never in the background, and it never writes to Health Connect.</string>
+    <string name="health_privacy_where">The data is summarised per day on this phone and sent only to your own Artha site, the account you sign in to, where only you can see it. Artha doesn\'t sell it, show ads or share it with anyone else.</string>
+    <string name="health_privacy_never">Nothing is read until you connect Health Connect on Artha\'s Health page, and you choose which kinds of data to allow.</string>
+    <string name="health_privacy_reminders">Medicine, water, workout and weigh-in reminders are kept on this phone and work offline. When you tap Taken or Skip, Artha records the dose on your own site.</string>
+    <string name="health_privacy_control">You can turn access off at any time in Health Connect → App permissions → Artha, and Artha stops reading straight away.</string>
+    <string name="health_privacy_medical">Artha is not a medical device and doesn\'t give medical advice.</string>
+    <string name="health_privacy_done">Done</string>
+</resources>

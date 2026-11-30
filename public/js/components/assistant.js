@@ -97,18 +97,19 @@ async function streamChat({ endpoint, app, messages, context, token, onDelta, si
 function whyOffline(e) {
   if (!e) return '';
   if (e.status === 401) return 'Sign in to use the AI assistant.';
-  if (e.status === 503) return 'No AI key is set on the server (LLM_API_KEY).';
+  if (e.status === 503) return 'The online AI isn\u2019t switched on for this site yet — answering from your data on this device.';
   if (e.status === 429) return 'AI rate limit reached — try again in a few minutes.';
-  if (e.status === 404 || e.status === 405) return 'The AI service runs as a Vercel function — deploy to enable it.';
+  if (e.status === 404 || e.status === 405) return 'The online AI isn\u2019t available here — answering from your data on this device.';
   return '';
 }
 
 // ------------------------------------------------------------------ component
 /**
- * props: app ('artha'|'trade'), title, endpoint, getContext() → object, getSuggestions() → [{ title, body, tone, prompt }],
- * getToken() → Promise<string|null>
+ * props: app ('artha'|'trade'|'health'), title, endpoint, getContext() → object, getSuggestions() → [{ title, body, tone, prompt }],
+ * getToken() → Promise<string|null>; optional: localAnswerFn(question, context) (offline brain), prompts, placeholder, intro,
+ * subtitle, fine (the small print).
  */
-export function Assistant({ app, title = 'Artha AI', endpoint, getContext, getSuggestions, getToken }) {
+export function Assistant({ app, title = 'Artha AI', endpoint, getContext, getSuggestions, getToken, localAnswerFn, prompts: promptList, placeholder, intro, subtitle, fine }) {
   const storeKey = `artha.ai.${app}.v1`;
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState(() => { try { return JSON.parse(sessionStorage.getItem(storeKey) || '[]'); } catch { return []; } });
@@ -159,7 +160,7 @@ export function Assistant({ app, title = 'Artha AI', endpoint, getContext, getSu
     } catch (e) {
       if (e.name === 'AbortError') put(`${partial}${partial ? ' …' : '_Stopped._'}`, { mode: 'ai' });
       else if (partial) put(`${partial}\n\n_The connection dropped — answer may be incomplete._`, { mode: 'ai' });
-      else put(safe(() => localAnswer(question, context), 'Sorry — I could not answer that.'), { mode: 'offline', note: whyOffline(e) });
+      else put(safe(() => (localAnswerFn || localAnswer)(question, context), 'Sorry — I could not answer that.'), { mode: 'offline', note: whyOffline(e) });
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -168,7 +169,7 @@ export function Assistant({ app, title = 'Artha AI', endpoint, getContext, getSu
   }
 
   const suggestions = open && !msgs.length ? (safe(getSuggestions, []) || []).slice(0, 4) : [];
-  const prompts = (QUICK_PROMPTS && QUICK_PROMPTS[app]) || [];
+  const prompts = promptList || (QUICK_PROMPTS && QUICK_PROMPTS[app]) || [];
   const onKeyDown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(); } };
 
   return html`<${Fragment}>
@@ -176,14 +177,14 @@ export function Assistant({ app, title = 'Artha AI', endpoint, getContext, getSu
     ${open && html`<section class="ai-panel" role="dialog" aria-label=${title}>
       <header class="ai-head">
         <span class="ai-logo"><${Ico} name="auto_awesome" /></span>
-        <div class="ai-title"><b>${title}</b><span>${busy ? 'Thinking…' : 'Ask about your money, markets or the app'}</span></div>
+        <div class="ai-title"><b>${title}</b><span>${busy ? 'Thinking…' : subtitle || 'Ask about your money, markets or the app'}</span></div>
         ${msgs.length > 0 && html`<button class="ai-icon" onClick=${() => { if (abortRef.current) abortRef.current.abort(); setMsgs([]); }} title="New chat" aria-label="New chat"><${Ico} name="edit_square" /></button>`}
         <button class="ai-icon" onClick=${() => setOpen(false)} title="Close" aria-label="Close assistant"><${Ico} name="close" /></button>
       </header>
       <div class="ai-body" ref=${listRef}>
         ${!msgs.length && html`<div class="ai-welcome">
           <h4>How can I help?</h4>
-          <p>I can see a summary of your ${app === 'trade' ? 'positions, P&L, signals, news and indicators' : 'spending, budgets, goals and net worth'} and answer in plain English.</p>
+          <p>${intro || `I can see a summary of your ${app === 'trade' ? 'positions, P&L, signals, news and indicators' : 'spending, budgets, goals and net worth'} and answer in plain English.`}</p>
           ${suggestions.length > 0 && html`<div class="ai-section">Suggestions for you</div>
             <div class="ai-sugs">${suggestions.map((s, i) => html`<button class=${`ai-sug ${s.tone || ''}`} key=${i} onClick=${() => ask(s.prompt || s.title)}>
               <b>${s.title}</b>${s.body && html`<span>${s.body}</span>`}<em>Ask about this →</em>
@@ -203,14 +204,14 @@ export function Assistant({ app, title = 'Artha AI', endpoint, getContext, getSu
       </div>
       <footer class="ai-foot">
         <div class="ai-compose">
-          <textarea ref=${taRef} rows="1" placeholder=${app === 'trade' ? 'Ask about a trade, a coin or the news…' : 'Ask about your spending, budgets, goals…'} value=${input}
+          <textarea ref=${taRef} rows="1" placeholder=${placeholder || (app === 'trade' ? 'Ask about a trade, a coin or the news…' : 'Ask about your spending, budgets, goals…')} value=${input}
             onInput=${(e) => { setInput(e.currentTarget.value); e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = `${Math.min(140, e.currentTarget.scrollHeight)}px`; }}
             onKeyDown=${onKeyDown} aria-label="Message"></textarea>
           ${busy
             ? html`<button class="ai-send stop" onClick=${() => abortRef.current && abortRef.current.abort()} title="Stop" aria-label="Stop"><${Ico} name="stop" /></button>`
             : html`<button class="ai-send" onClick=${() => ask()} disabled=${!input.trim()} title="Send (Enter)" aria-label="Send"><${Ico} name="arrow_upward" /></button>`}
         </div>
-        <p class="ai-fine">AI can be wrong — double-check numbers. ${app === 'trade' ? 'Not financial advice.' : ''} Your question and a summary of your data go to your own AI provider.</p>
+        <p class="ai-fine">${fine || `AI can be wrong — double-check numbers. ${app === 'trade' ? 'Not financial advice.' : ''} Your question and a summary of your data go to your own AI provider.`}</p>
       </footer>
     </section>`}
   <//>`;

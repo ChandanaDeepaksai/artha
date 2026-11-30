@@ -1,10 +1,12 @@
+// Artha Health entry point.
 import { html, render } from '../../js/lib/ui.js';
 import { App } from './app.js';
-import { boot } from './store.js';
+import { bootHealth } from './store.js';
 
-render(html`<${App} />`, document.getElementById('root'));
-boot();
+render(html`<${App} />`, document.getElementById('app'));
+bootHealth();
 
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('../sw.js').catch(() => {});
+// Installable as its own app ("Artha Health"); the shared service worker keeps the shell available offline.
+if ('serviceWorker' in navigator && window.isSecureContext && location.hostname !== 'localhost') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('../sw.js', { scope: '../' }).catch(() => {}));
 }

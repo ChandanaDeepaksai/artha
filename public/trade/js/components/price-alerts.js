@@ -41,18 +41,17 @@ export function PriceAlertModal({ asset: a0, price: p0 }) {
   const pick = (a) => { setAsset(a); const p = prices()[a]; if (p > 0) setPrice(String(roundFor(a, p))); };
 
   return html`<${Modal} title="Price alert" onClose=${closePriceAlert} footer=${html`<${Button} variant="ghost" onClick=${closePriceAlert}>Cancel<//><${Button} variant="primary" icon="notifications_active" loading=${busy} onClick=${save}>Set alert<//>`}>
-    <form class="col gap-12" onSubmit=${(e) => { e.preventDefault(); save(); }}>
-      <${Seg} block options=${ASSETS.map((a) => ({ value: a, label: a }))} value=${asset} onChange=${pick} />
-      <${Field} label=${`Alert me when ${asset} reaches`}>
-        <div class="ig"><input ref=${input} class="input mono" type="number" step="any" min="0" inputmode="decimal" value=${price} onInput=${(e) => setPrice(e.currentTarget.value)} aria-label="Alert price" /><span class="suffix">USD</span></div>
+    <form class="col gap-12" noValidate onSubmit=${(e) => { e.preventDefault(); save(); }}>
+      <${Seg} block options=${ASSETS.map((a) => ({ value: a, label: a }))} value=${asset} onChange=${(v) => { pick(v); setErr(null); }} />
+      <${Field} label=${`Alert me when ${asset} reaches`} htmlFor="pa-price" error=${err}>
+        <div class="ig"><input id="pa-price" ref=${input} class="input mono" type="number" step="any" min="0" inputmode="decimal" aria-invalid=${!!err} value=${price} onInput=${(e) => { setPrice(e.currentTarget.value); setErr(null); }} aria-label="Alert price" /><span class="suffix">USD</span></div>
       <//>
-      ${now > 0 && html`<div class="row wrap gap-6">${STEPS.map((st) => html`<button type="button" class="chip" key=${st} onClick=${() => setPrice(String(roundFor(asset, now * (1 + st / 100))))}>${st > 0 ? '+' : '−'}${Math.abs(st)}%</button>`)}</div>`}
+      ${now > 0 && html`<div class="row wrap gap-6">${STEPS.map((st) => html`<button type="button" class="chip" key=${st} onClick=${() => { setPrice(String(roundFor(asset, now * (1 + st / 100)))); setErr(null); }}>${st > 0 ? '+' : '−'}${Math.abs(st)}%</button>`)}</div>`}
       <p class="small text2">${now > 0
         ? html`${asset} is at <b class="num">${fmtPrice(asset, now)}</b>${dist != null ? html` — this fires when it ${up ? 'rises' : 'falls'} to <b class="num">${fmtPrice(asset, target)}</b> (<span class=${up ? 'up' : 'down'}>${dist >= 0 ? '+' : '−'}${Math.abs(dist * 100).toFixed(2)}%</span>).` : '.'}`
         : 'Waiting for the live price…'}</p>
       <${Field} label="Note (optional)"><input class="input" maxlength="80" placeholder="e.g. range high — check the 1h close" value=${note} onInput=${(e) => setNote(e.currentTarget.value)} /><//>
-      ${err && html`<div class="callout bad"><${Icon} name="error" /><span>${err}</span></div>`}
-      <p class="xs muted">You get a toast and a chime here (plus a browser notification if you enabled it), and a Telegram message from the worker — even with this tab closed. Each alert fires once.</p>
+      <p class="xs muted">You get a toast and a chime here (plus a browser notification if you enabled it), and alerts on Telegram when enabled. Each alert fires once.</p>
       <button type="submit" class="hidden" aria-hidden="true" tabindex="-1"></button>
     </form>
   <//>`;

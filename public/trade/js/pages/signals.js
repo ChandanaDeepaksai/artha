@@ -127,8 +127,10 @@ function Playground() {
   const [res, setRes] = useState(null);
   const [conf, setConf] = useState(null);
   const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
   const live = s.settings && s.settings.mode === 'live';
   async function analyze() {
+    if (!text.trim()) { setErr('Paste or type a post first'); return; }
     setBusy('a');
     setConf(null);
     try {
@@ -143,6 +145,7 @@ function Playground() {
     } catch { /* toast shown */ } finally { setBusy(''); }
   }
   async function simulate() {
+    if (!text.trim()) { setErr('Paste or type a post first'); return; }
     setBusy('s');
     try {
       const r = await runCommand('simulate_post', { text, author });
@@ -159,13 +162,14 @@ function Playground() {
   ];
   return html`<${Panel} title="Test the analyser" icon="science">
     <div class="panel-body col gap-10">
-      <textarea class="textarea" rows="4" placeholder="Paste or type any post — trade plans, SL moves, cancels…" value=${text} onInput=${(e) => setText(e.currentTarget.value)}></textarea>
-      <div class="row wrap gap-6">${examples.map((x) => html`<button class="chip" onClick=${() => setText(x)}>${x.split('\n')[0]}</button>`)}</div>
+      <textarea class="textarea" rows="4" aria-label="Post text" aria-invalid=${!!err} placeholder="Paste or type any post — trade plans, SL moves, cancels…" value=${text} onInput=${(e) => { setText(e.currentTarget.value); setErr(''); }}></textarea>
+      ${err && html`<span class="field-error" role="alert">${err}</span>`}
+      <div class="row wrap gap-6">${examples.map((x) => html`<button class="chip" onClick=${() => { setText(x); setErr(''); }}>${x.split('\n')[0]}</button>`)}</div>
       <div class="row gap-8">
-        <select class="select" style="max-width:170px" value=${author} onChange=${(e) => setAuthor(e.currentTarget.value)} aria-label="Author">${srcs.map((h) => html`<option value=${h}>@${h}</option>`)}</select>
+        <select class="select" style="max-width:170px" value=${author} onChange=${(e) => setAuthor(e.currentTarget.value)} aria-label="Author">${srcs.length ? srcs.map((h) => html`<option value=${h}>@${h}</option>`) : html`<option value="">Any author</option>`}</select>
         <span class="grow"></span>
-        <${Button} size="sm" icon="psychology" loading=${busy === 'a'} disabled=${!text.trim()} onClick=${analyze}>Analyse<//>
-        <${Button} size="sm" variant="primary" icon="play_arrow" loading=${busy === 's'} disabled=${!text.trim() || live} title=${live ? 'Switch to paper mode to simulate' : 'Feed it to the bot as if it was just posted (paper only)'} onClick=${simulate}>Simulate<//>
+        <${Button} size="sm" icon="psychology" loading=${busy === 'a'} onClick=${analyze}>Analyse<//>
+        <${Button} size="sm" variant="primary" icon="play_arrow" loading=${busy === 's'} disabled=${live} title=${live ? 'Switch to paper mode to simulate' : 'Feed it to the bot as if it was just posted (paper only)'} onClick=${simulate}>Simulate<//>
       </div>
       ${res && res.analysis && html`<${AnalysisBox} a=${res.analysis} conf=${conf} />`}
       <p class="xs faint">“Simulate” runs the full pipeline — analysis, risk checks, paper execution — so you can rehearse how the bot reacts. It is disabled in live mode.</p>
@@ -182,7 +186,7 @@ export default function Signals() {
   const authors = [...new Set(s.tweets.map((t) => t.author))];
   const list = s.tweets.filter((t) => (kind === 'all' || (t.analysis && t.analysis.kind === kind)) && (who === 'all' || t.author === who));
   const xs = s.wstate && s.wstate.statuses && s.wstate.statuses.x;
-  const feedLabel = s.mode === 'demo' ? 'Sample feed · a post every ~45s' : xs ? xs.message : 'Waiting for the worker';
+  const feedLabel = s.mode === 'demo' ? 'Sample feed · a post every ~45s' : xs ? xs.message : 'Waiting for the autopilot server';
   return html`<div>
     <div class="page-head">
       <div><h1 class="page-title">Signals</h1><p class="page-sub">Every post from your sources, read the moment it lands — and what the bot decided.</p></div>

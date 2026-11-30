@@ -1,0 +1,125 @@
+/* Artha Trade — Terminal extras: order book & trades, key levels & volume profile, key-level chips on the chart.
+   Theme tokens only (trade.css), so the light and dark themes both work. */
+
+/* ------------------------------------------------------------------ shared */
+.ob .panel-head, .kl .panel-head { flex-wrap: wrap; row-gap: 8px; }
+
+/* ------------------------------------------------------------------ order book & trades */
+.ob-body { display: flex; flex-direction: column; gap: 12px; }
+.ob-bal { display: flex; flex-direction: column; gap: 6px; }
+.ob-bal-txt { font-size: 13px; }
+.ob-bal-txt b { font-weight: 650; }
+.ob-gauge { position: relative; display: flex; height: 8px; border-radius: 8px; overflow: hidden; background: var(--fill-3); }
+.ob-gauge i { display: block; height: 100%; }
+.ob-gauge i.b { background: var(--up); transition: width 0.4s var(--ease); }
+.ob-gauge i.s { flex: 1; background: var(--down); }
+.ob-gauge::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--panel); opacity: 0.9; }
+
+.ob-flow { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 11px; background: var(--fill-1); border: 1px solid var(--line); }
+.ob-flow-row { display: grid; grid-template-columns: 38px minmax(0, 1fr); column-gap: 8px; align-items: baseline; font-size: 12px; }
+.ob-flow-row .label { font-size: 10px; letter-spacing: 0.06em; }
+.ob-flow-v { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ob-flow-v b { font-weight: 700; }
+.ob-flow-note { grid-column: 2; font-size: 10.5px; color: var(--faint); line-height: 1.3; }
+
+.ob-tabs button { height: 26px; font-size: 12px; }
+
+.ob-ladder, .ob-tape { display: flex; flex-direction: column; }
+.ob-cols, .ob-row, .ob-trade { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; padding: 0 6px; }
+.ob-cols { padding-bottom: 4px; font-size: 10px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); cursor: help; }
+.ob-cols span:not(:first-child), .ob-row > span:not(:first-child), .ob-trade > span:not(:first-child) { text-align: right; }
+.ob-side { display: flex; flex-direction: column; }
+.ob-row { position: relative; width: 100%; height: 20px; border: 0; border-radius: 4px; background: none; color: var(--text-2); font: inherit; font-size: 12px; text-align: left; font-variant-numeric: tabular-nums; }
+button.ob-row { cursor: pointer; }
+button.ob-row:hover { background: var(--fill-2); }
+button.ob-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ob-row::before { content: ""; position: absolute; top: 1px; bottom: 1px; right: 0; width: var(--w, 0%); border-radius: 3px; pointer-events: none; transition: width 0.3s var(--ease); }
+.ob-row.ask::before { background: var(--down-tint); }
+.ob-row.bid::before { background: var(--up-tint); }
+.ob-row > span { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-row.ask .p, .ob-trade.sell .p { color: var(--down-text); font-weight: 600; }
+.ob-row.bid .p, .ob-trade.buy .p { color: var(--up-text); font-weight: 600; }
+.ob-row.wall > span:nth-child(2) { color: var(--text); font-weight: 700; }
+.ob-mid { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 3px 0; padding: 6px 6px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.ob-mid > b { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+.ob-mid .xs b { color: var(--text-2); font-weight: 650; }
+
+.ob-walls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ob-wall { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 8px 10px; border-radius: 11px; background: var(--fill-1); border: 1px solid var(--line); cursor: help; }
+.ob-wall .label { font-size: 10px; }
+.ob-wall.bid .label { color: var(--up-text); }
+.ob-wall.ask .label { color: var(--down-text); }
+.ob-wall b { font-size: 13.5px; font-weight: 700; }
+.ob-wall .xs { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.ob-trade { height: 20px; border-radius: 4px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-2); animation: rise 0.25s var(--ease); }
+.ob-trade > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-trade .t { color: var(--muted); }
+.ob-trade.big { background: var(--fill-2); }
+.ob-trade.big > span:nth-child(2) { color: var(--text); font-weight: 700; }
+.ob-empty { padding: 12px 6px; }
+
+/* ------------------------------------------------------------------ key levels */
+.kl-actions .toggle { gap: 7px; }
+.kl-actions .toggle .tl { font-size: 12.5px; white-space: nowrap; }
+.kl-body { display: flex; flex-direction: column; gap: 12px; }
+.kl-near { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.kl-near-cell { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 8px 10px; border-radius: 11px; background: var(--fill-1); border: 1px solid var(--line); }
+.kl-near-cell .label { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; }
+.kl-near-cell .label .ms { font-size: 14px; color: var(--accent); }
+.kl-near-cell b { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kl-near-cell .num { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kl-near-cell em { font-style: normal; font-size: 11px; color: var(--muted); }
+.kl-list { display: flex; flex-direction: column; }
+.kl-row { display: grid; grid-template-columns: 8px auto minmax(0, 1fr) auto 54px; gap: 8px; align-items: center; height: 26px; padding: 0 4px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.kl-row:last-child { border-bottom: 0; }
+.kl-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.kl-row.g-day .kl-dot { background: var(--info); }
+.kl-row.g-pivot .kl-dot { background: var(--violet); }
+.kl-row.g-volume .kl-dot { background: var(--gold); }
+.kl-lab { font-size: 12px; font-weight: 700; white-space: nowrap; }
+.kl-name { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kl-px { font-weight: 650; text-align: right; }
+.kl-dist { font-size: 11.5px; color: var(--muted); text-align: right; }
+.kl-now { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 3px 0; padding: 4px 8px; border-radius: 8px; background: var(--accent-tint); color: var(--accent-text); font-size: 11.5px; font-weight: 650; }
+.kl-now b { font-size: 13px; font-weight: 700; }
+.kl-more { align-self: flex-start; margin-top: -6px; }
+.kl-note { line-height: 1.45; }
+
+/* ------------------------------------------------------------------ volume profile */
+.vp { display: flex; flex-direction: column; gap: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.vp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: help; }
+.vp-head .label { display: inline-flex; align-items: center; gap: 5px; }
+.vp-head .label .ms { font-size: 15px; color: var(--accent); }
+.vp-box { position: relative; min-height: 40px; }
+.vp-svg { display: block; overflow: visible; }
+.vp-svg rect.out { fill: var(--fill-3); }
+.vp-svg rect.va { fill: color-mix(in srgb, var(--gold) 36%, transparent); }
+.vp-svg rect.poc { fill: var(--gold); }
+.vp-mark line { stroke-width: 1; stroke-dasharray: 3 3; }
+.vp-mark path { fill: none; stroke-width: 1; }
+.vp-mark text { font-size: 10.5px; font-weight: 600; fill: var(--text-2); font-variant-numeric: tabular-nums; }
+.vp-mark.va line, .vp-mark.va path { stroke: color-mix(in srgb, var(--gold) 75%, transparent); }
+.vp-mark.poc line, .vp-mark.poc path { stroke: var(--gold); }
+.vp-mark.poc text { fill: var(--gold-text); font-weight: 700; }
+.vp-mark.now line, .vp-mark.now path { stroke: var(--text); opacity: 0.55; }
+.vp-mark.now text { fill: var(--text); font-weight: 700; }
+.vp-foot { line-height: 1.45; }
+.vp-foot b { color: var(--text-2); font-weight: 650; }
+
+/* ------------------------------------------------------------------ key levels on the chart */
+.kl-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 12px 6px; }
+.kl-chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 6px; border: 1px solid var(--line); background: var(--fill-1); color: var(--text-2); font-size: 11px; font-weight: 650; white-space: nowrap; }
+.kl-chip i { width: 12px; height: 0; border-top: 2px dashed var(--c, var(--muted)); }
+.kl-chip-off { display: inline-grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.kl-chip-off:hover { background: var(--fill-2); color: var(--text); }
+
+/* ------------------------------------------------------------------ responsive */
+@media (max-width: 1200px) and (min-width: 761px) {
+  /* One column: keep the book, tape and level list at a readable width. */
+  .ob-ladder, .ob-tape, .ob-walls, .kl-list { max-width: 560px; }
+}
+@media (max-width: 400px) {
+  .kl-row { grid-template-columns: 8px auto minmax(0, 1fr) auto 50px; gap: 6px; }
+  .ob-flow-row { font-size: 11.5px; }
+}

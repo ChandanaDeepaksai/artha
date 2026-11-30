@@ -1,8 +1,7 @@
-// Budgets, diet / cut-back tracker and budget suggestions.
-import { html } from '../lib/ui.js';
-import { Card, Icon, Button, Bar, CatIcon, Badge, Empty, CardLink } from '../components/common.js';
+// Budgets, user-selected cut-back watchlists and budget suggestions.
+import { html, useState } from '../lib/ui.js';
+import { Card, Icon, Button, Bar, CatIcon, Badge, Empty } from '../components/common.js';
 import { useStore, useDerived, openModal, saveCategory, confirmDialog, toast, updateSettings } from '../data/store.js';
-import { navigate } from '../lib/router.js';
 import { money, pct, plural } from '../lib/format.js';
 import { fmtDayMonth, dayShort } from '../lib/dates.js';
 import { summarize, inRange } from '../core/analytics.js';
@@ -16,13 +15,13 @@ function stateText(b, cur) {
   return html`<span>${money(b.remaining)} left · ${money(b.perDay)}/day</span>`;
 }
 
-function DietCard({ cat, stats, budget, D }) {
+function WatchlistCard({ cat, stats, budget, D }) {
   const wl = stats.weekLimit || 0;
   const tips = [];
-  if (stats.late > 0) tips.push(`${stats.late} late-night order${stats.late > 1 ? 's' : ''} — set a "kitchen closes at 10" rule.`);
-  if (stats.monthCount > 0) tips.push(`Average order ${money(stats.avgOrder)} — a home-cooked meal costs about a third.`);
-  if (stats.weekend > stats.monthCount / 2 && stats.monthCount > 2) tips.push('Most orders happen on weekends — try meal-prep on Friday.');
-  return html`<${Card} class="diet-card span-6" title=${cat.name} sub="Cut-back mode · diet tracker"
+  if (stats.late > 0) tips.push(`${stats.late} late-night payment${stats.late > 1 ? 's' : ''} — try a cool-off rule after 10 pm.`);
+  if (stats.monthCount > 0) tips.push(`Average payment ${money(stats.avgOrder)} — trimming impulse spends here keeps your target safe.`);
+  if (stats.weekend > stats.monthCount / 2 && stats.monthCount > 2) tips.push('Most spends here happen on weekends — try planning weekend limits ahead.');
+  return html`<${Card} class="diet-card span-6" title=${cat.name} sub="Cut-back watchlist · streaks & weekly cap"
     action=${html`<${Button} variant="ghost" size="sm" icon="tune" onClick=${() => openModal('category', { cat })}>Limits<//>`}>
     <div class="row gap-24 wrap" style="align-items:flex-end">
       <div>
@@ -30,7 +29,7 @@ function DietCard({ cat, stats, budget, D }) {
         <div class="flame num mt-4"><${Icon} name="local_fire_department" />${stats.streak ?? 0}<span class="small muted" style="font-family:var(--font-sans);letter-spacing:0;font-weight:500">${stats.streak === 1 ? 'day' : 'days'}</span></div>
       </div>
       <div><span class="label">Best streak</span><div class="stat"><div class="value num" style="font-size:24px">${stats.bestStreak}d</div></div></div>
-      <div><span class="label">This period</span><div class="stat"><div class="value num" style="font-size:24px">${stats.monthCount}<span class="small muted" style="font-family:var(--font-sans)"> orders</span></div></div></div>
+      <div><span class="label">This period</span><div class="stat"><div class="value num" style="font-size:24px">${stats.monthCount}<span class="small muted" style="font-family:var(--font-sans)"> txns</span></div></div></div>
       <div><span class="label">Spent</span><div class="stat"><div class=${`value num ${budget && budget.state === 'over' ? 'neg' : ''}`} style="font-size:24px">${money(stats.monthSpend, { compact: true })}</div></div></div>
     </div>
     ${wl > 0 && html`<div class="mt-20">
@@ -42,8 +41,8 @@ function DietCard({ cat, stats, budget, D }) {
       <${Bar} value=${budget.pct} state=${budget.state} marker=${D.progress.isCurrent ? budget.expectedPct : null} thick />
     </div>`}
     <div class="mt-16">
-      <div class="row between xs muted mb-8"><span>Clean days this period: <b class="ink">${stats.cleanDays}/${stats.days.length}</b></span><span class="row gap-8"><span class="row gap-4"><i style="width:10px;height:10px;border-radius:3px;background:#e4f2eb;display:inline-block"></i>clean</span><span class="row gap-4"><i style="width:10px;height:10px;border-radius:3px;background:#e0734f;display:inline-block"></i>ordered</span></span></div>
-      <div class="dots">${stats.days.map((d) => html`<i class=${`${d.count >= 2 ? 'hit2' : d.count ? 'hit' : ''} ${d.date === D.today ? 'today' : ''}`} title=${`${dayShort(d.date)} ${fmtDayMonth(d.date)}: ${d.count ? plural(d.count, 'order') : 'clean'}`}></i>`)}</div>
+      <div class="row between xs muted mb-8"><span>Zero-spend days this period: <b class="ink">${stats.cleanDays}/${stats.days.length}</b></span><span class="row gap-8"><span class="row gap-4"><i style="width:10px;height:10px;border-radius:3px;background:#e4f2eb;display:inline-block"></i>clean</span><span class="row gap-4"><i style="width:10px;height:10px;border-radius:3px;background:#e0734f;display:inline-block"></i>spent</span></span></div>
+      <div class="dots">${stats.days.map((d) => html`<i class=${`${d.count >= 2 ? 'hit2' : d.count ? 'hit' : ''} ${d.date === D.today ? 'today' : ''}`} title=${`${dayShort(d.date)} ${fmtDayMonth(d.date)}: ${d.count ? plural(d.count, 'payment') : 'clean'}`}></i>`)}</div>
     </div>
     ${tips.length > 0 && html`<div class="callout brand mt-16"><${Icon} name="tips_and_updates" /><span>${tips[0]}</span></div>`}
   <//>`;
@@ -56,6 +55,10 @@ export function Budgets() {
   const t = D.totals;
   const budgeted = new Set(D.budgets.map((b) => b.cat.id));
   const unbudgeted = D.breakdown.filter((r) => r.cat && r.cat.type === 'expense' && !budgeted.has(r.cat.id));
+  const watchable = s.categories.filter((c) => c.type === 'expense' && !c.archived && !c.is_restricted);
+  // Suggest the user's own biggest discretionary ("want") spend this period — different for everyone.
+  const suggested = D.breakdown.find((r) => r.cat && r.cat.bucket === 'wants' && watchable.some((c) => c.id === r.cat.id));
+  const [pickWatch, setPickWatch] = useState((suggested && suggested.cat.id) || (watchable[0] && watchable[0].id) || '');
 
   // 3-period average per category for suggestions
   const avgFor = (catId) => {
@@ -118,17 +121,22 @@ export function Budgets() {
         <p class="muted small mt-8">${cur ? `${money(t.left)} remains across your budgets for the next ${plural(t.daysLeft, 'day')}. Stay under this daily number and every budget lands on target.` : 'Money you did not spend from your budgets in that period.'}</p>
       <//>
 
-      ${D.restricted.map(({ cat, stats }) => html`<${DietCard} cat=${cat} stats=${stats} budget=${D.budgets.find((b) => b.cat.id === cat.id)} D=${D} />`)}
-      ${D.restricted.length === 0 && html`<${Card} class="span-6 diet-card" title="Diet & cut-back mode" sub="Restrict a habit, track streaks">
-        <p class="muted small">Turn on cut-back mode for any category — like food delivery while you're on a diet — to get weekly order limits, clean-day streaks, late-night alerts and stricter warnings.</p>
-        <div class="mt-12"><${Button} variant="soft" icon="no_food" onClick=${() => { const c = s.categories.find((x) => x.key === 'eating_out') || s.categories.find((x) => x.type === 'expense'); if (c) openModal('category', { cat: { ...c, is_restricted: true } }); }}>Enable for Eating Out<//></div>
+      ${D.restricted.map(({ cat, stats }) => html`<${WatchlistCard} cat=${cat} stats=${stats} budget=${D.budgets.find((b) => b.cat.id === cat.id)} D=${D} />`)}
+      ${D.restricted.length === 0 && html`<${Card} class="span-6 diet-card" title="Cut-back watchlist" sub="Pick any category to limit and track streaks">
+        <p class="muted small">Choose any habit you want to curb — such as Shopping, Dining Out, Subscriptions, or Ride-hailing — to get weekly transaction caps, clean-day streaks and smart alerts.${suggested ? html` <b>${suggested.cat.name}</b> is your biggest discretionary spend this month.` : ''}</p>
+        ${watchable.length > 0 && html`<div class="row gap-8 mt-12">
+          <select class="select" style="flex:1;min-width:0" aria-label="Category to watch" value=${pickWatch} onChange=${(e) => setPickWatch(e.currentTarget.value)}>
+            ${watchable.map((c) => html`<option value=${c.id}>${c.name}</option>`)}
+          </select>
+          <${Button} variant="soft" icon="track_changes" onClick=${() => { const c = watchable.find((x) => x.id === pickWatch) || watchable[0]; if (c) openModal('category', { cat: { ...c, is_restricted: true } }); }}>Watch category<//>
+        </div>`}
       <//>`}
-      ${D.restricted.length % 2 === 1 && html`<${Card} class="span-6" title="How cut-back mode helps">
+      ${(D.restricted.length % 2 === 1 || D.restricted.length === 0) && html`<${Card} class="span-6" title="How cut-back watchlists help">
         <div class="col gap-12 small">
-          <div class="row start gap-12"><${CatIcon} icon="local_fire_department" color="#E2734F" size="sm" /><span><b>Streaks</b> count the days since your last order — the longer the chain, the stronger the habit.</span></div>
-          <div class="row start gap-12"><${CatIcon} icon="event_repeat" color="#5B6CDB" size="sm" /><span><b>Weekly limits</b> cap how many orders you allow yourself. Artha warns the moment you cross it — even from an SMS.</span></div>
-          <div class="row start gap-12"><${CatIcon} icon="bedtime" color="#3B5BA5" size="sm" /><span><b>Late-night & weekend patterns</b> show exactly when the cravings hit, so you can plan around them.</span></div>
-          <div class="row start gap-12"><${CatIcon} icon="nutrition" color="#3F9B68" size="sm" /><span><b>Food mix</b> compares groceries vs eating out — cooking at home is cheaper and healthier.</span></div>
+          <div class="row start gap-12"><${CatIcon} icon="local_fire_department" color="#E2734F" size="sm" /><span><b>Streaks</b> count the days since your last spend in this category — helping build steadier habits.</span></div>
+          <div class="row start gap-12"><${CatIcon} icon="event_repeat" color="#5B6CDB" size="sm" /><span><b>Weekly caps</b> limit how many payments you allow per week, with an instant alert if crossed.</span></div>
+          <div class="row start gap-12"><${CatIcon} icon="bedtime" color="#3B5BA5" size="sm" /><span><b>Time patterns</b> highlight late-night or weekend spikes so you can catch impulse buys early.</span></div>
+          <div class="row start gap-12"><${CatIcon} icon="tune" color="#3F9B68" size="sm" /><span><b>Tailored to you</b> — turn it on or off for any expense category whenever your priorities shift.</span></div>
         </div>
       <//>`}
 
@@ -138,7 +146,7 @@ export function Budgets() {
             <${CatIcon} cat=${b.cat} />
             <div style="min-width:0">
               <div class="b-top">
-                <span class="b-name"><span class="truncate">${b.cat.name}</span>${b.cat.is_restricted && html`<${Badge} tone="gold" icon="no_food">Cut-back<//>`}</span>
+                <span class="b-name"><span class="truncate">${b.cat.name}</span>${b.cat.is_restricted && html`<${Badge} tone="gold" icon="track_changes">Watchlist<//>`}</span>
                 <span class="b-amt num"><b>${money(b.spent)}</b> / ${money(b.limit)}</span>
               </div>
               <${Bar} value=${b.pct} state=${b.state} marker=${cur ? b.expectedPct : null} />

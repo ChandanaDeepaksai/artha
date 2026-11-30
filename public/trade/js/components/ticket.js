@@ -12,8 +12,9 @@ export function Ticket({ asset, atr, preset }) {
   const px = prices()[asset];
   const [f, setF] = useState({ side: 'long', type: 'market', entry: '', entry2: '', sl: '', tp1: '', tp2: '', tp3: '', riskPct: risk.risk_pct, leverage: risk.default_leverage });
   const [busy, setBusy] = useState(false);
+  const [tried, setTried] = useState(false);
   const set = (p) => setF((x) => ({ ...x, ...p }));
-  useEffect(() => { set({ entry: '', entry2: '', sl: '', tp1: '', tp2: '', tp3: '' }); }, [asset]);
+  useEffect(() => { set({ entry: '', entry2: '', sl: '', tp1: '', tp2: '', tp3: '' }); setTried(false); }, [asset]);
   useEffect(() => { if (preset) set(preset); }, [preset]);
 
   const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(/,/g, '')));
@@ -40,7 +41,25 @@ export function Ticket({ asset, atr, preset }) {
     set({ sl: String(roundToTick(slp, m.tick)), tp1: String(roundToTick(e + dir * R * 1.5, m.tick)), tp2: String(roundToTick(e + dir * R * 3, m.tick)), tp3: '' });
   }
 
+  // Inline field errors (shown in red under each box). Empty required fields only complain after a submit attempt.
+  function fieldErrors(force) {
+    const bad = (v) => v !== '' && v != null && !(Number(String(v).replace(/,/g, '')) > 0);
+    const e = {};
+    if (f.type !== 'market') {
+      if (f.entry === '') { if (force) e.entry = f.type === 'zone' ? 'Enter where the zone starts' : 'Enter your limit price'; } else if (bad(f.entry)) e.entry = 'Enter a valid price';
+    }
+    if (f.type === 'zone') {
+      if (f.entry2 === '') { if (force) e.entry2 = 'Enter where the zone ends'; } else if (bad(f.entry2)) e.entry2 = 'Enter a valid price';
+    }
+    if (f.sl === '') { if (force && risk.require_sl) e.sl = 'Enter a stop loss — or tap Smart levels'; } else if (bad(f.sl)) e.sl = 'Enter a valid price';
+    for (const k of ['tp1', 'tp2', 'tp3']) if (bad(f[k])) e[k] = 'Enter a valid price';
+    return e;
+  }
+  const errs = fieldErrors(tried);
+
   async function submit() {
+    setTried(true);
+    if (Object.keys(fieldErrors(true)).length || !check.ok) return;
     const live = s.settings && s.settings.mode === 'live';
     const ok = await confirmT({
       title: `${live ? 'LIVE' : 'Paper'} ${f.side.toUpperCase()} ${m.symbol}`,
@@ -66,14 +85,14 @@ export function Ticket({ asset, atr, preset }) {
       </div>
       <${Seg} block options=${[{ value: 'market', label: 'Market' }, { value: 'limit', label: 'Limit' }, { value: 'zone', label: 'Zone' }]} value=${f.type} onChange=${(v) => set({ type: v })} />
       ${f.type !== 'market' && html`<div class=${f.type === 'zone' ? 'form2' : ''}>
-        <${Field} label=${f.type === 'zone' ? 'Zone from' : 'Limit price'}><input class="input mono" inputmode="decimal" placeholder=${P(px)} value=${f.entry} onInput=${(e) => set({ entry: e.currentTarget.value })} /><//>
-        ${f.type === 'zone' && html`<${Field} label="Zone to"><input class="input mono" inputmode="decimal" value=${f.entry2} onInput=${(e) => set({ entry2: e.currentTarget.value })} /><//>`}
+        <${Field} label=${f.type === 'zone' ? 'Zone from' : 'Limit price'} htmlFor="tk-entry" error=${errs.entry}><input id="tk-entry" class="input mono" inputmode="decimal" aria-invalid=${!!errs.entry} placeholder=${P(px)} value=${f.entry} onInput=${(e) => set({ entry: e.currentTarget.value })} /><//>
+        ${f.type === 'zone' && html`<${Field} label="Zone to" htmlFor="tk-entry2" error=${errs.entry2}><input id="tk-entry2" class="input mono" inputmode="decimal" aria-invalid=${!!errs.entry2} value=${f.entry2} onInput=${(e) => set({ entry2: e.currentTarget.value })} /><//>`}
       </div>`}
       <div class="form2">
-        <${Field} label="Stop loss"><input class="input mono" inputmode="decimal" value=${f.sl} onInput=${(e) => set({ sl: e.currentTarget.value })} placeholder="required" /><//>
-        <${Field} label="Take profit 1"><input class="input mono" inputmode="decimal" value=${f.tp1} onInput=${(e) => set({ tp1: e.currentTarget.value })} /><//>
-        <${Field} label="Take profit 2"><input class="input mono" inputmode="decimal" value=${f.tp2} onInput=${(e) => set({ tp2: e.currentTarget.value })} /><//>
-        <${Field} label="Take profit 3"><input class="input mono" inputmode="decimal" value=${f.tp3} onInput=${(e) => set({ tp3: e.currentTarget.value })} /><//>
+        <${Field} label="Stop loss" htmlFor="tk-sl" error=${errs.sl}><input id="tk-sl" class="input mono" inputmode="decimal" aria-invalid=${!!errs.sl} value=${f.sl} onInput=${(e) => set({ sl: e.currentTarget.value })} placeholder="Required" /><//>
+        <${Field} label="Take profit 1" htmlFor="tk-tp1" error=${errs.tp1}><input id="tk-tp1" class="input mono" inputmode="decimal" aria-invalid=${!!errs.tp1} value=${f.tp1} onInput=${(e) => set({ tp1: e.currentTarget.value })} /><//>
+        <${Field} label="Take profit 2" htmlFor="tk-tp2" error=${errs.tp2}><input id="tk-tp2" class="input mono" inputmode="decimal" aria-invalid=${!!errs.tp2} value=${f.tp2} onInput=${(e) => set({ tp2: e.currentTarget.value })} /><//>
+        <${Field} label="Take profit 3" htmlFor="tk-tp3" error=${errs.tp3}><input id="tk-tp3" class="input mono" inputmode="decimal" aria-invalid=${!!errs.tp3} value=${f.tp3} onInput=${(e) => set({ tp3: e.currentTarget.value })} /><//>
       </div>
       <button class="btn btn-ghost btn-sm" onClick=${autoLevels}><${Icon} name="auto_awesome" />Smart levels (1.5× ATR stop, 1.5R / 3R targets)</button>
       <div class="form2">
@@ -90,11 +109,11 @@ export function Ticket({ asset, atr, preset }) {
         <div><span>Entry ≈</span><b>${P(ref)}</b></div>
         <div><span>Liq. ≈</span><b class="text2">${P(liq)}</b></div>
       </div>
-      ${!plan.stop_loss && risk.require_sl ? html`<div class="callout info"><${Icon} name="shield" /><span>Set a stop loss — or tap Smart levels. Every order needs one.</span></div>`
+      ${!plan.stop_loss && risk.require_sl ? (!tried && html`<p class="xs muted">Every order needs a stop loss — type one or tap Smart levels.</p>`)
         : check.blockers.length > 0 && html`<div class="callout bad"><${Icon} name="block" /><span>${check.blockers[0]}</span></div>`}
       ${check.blockers.length === 0 && check.warnings.length > 0 && html`<div class="callout warn"><${Icon} name="warning" /><span>${check.warnings[0]}</span></div>`}
       ${m.options && plan.stop_loss && html`<div class="callout gold"><${Icon} name="shield" /><span>Hedge idea: a ${f.side === 'long' ? 'put' : 'call'} near ${P(plan.stop_loss)} caps gap risk beyond your stop — build it in <a href="#/options">Options</a>.</span></div>`}
-      <${Button} variant=${f.side === 'long' ? 'up' : 'down'} size="lg" block loading=${busy} disabled=${!check.ok || !px} onClick=${submit}>
+      <${Button} variant=${f.side === 'long' ? 'up' : 'down'} size="lg" block loading=${busy} disabled=${!px} onClick=${submit}>
         ${f.side === 'long' ? 'Buy / Long' : 'Sell / Short'} ${asset}
       <//>
     </div>

@@ -52,7 +52,6 @@ export function tradeStats(plans, { startEquity = 0 } = {}) {
     bySide: group('side'),
   };
 }
-
 /** Daily realized P&L map { 'YYYY-MM-DD': pnl } */
 export function dailyPnl(plans) {
   const m = {};

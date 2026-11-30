@@ -7,7 +7,7 @@ import {
   saveGoal, deleteGoal, contributeGoal, saveBill, deleteBill, updateTransaction, learnRule, confirmDialog, today,
 } from '../data/store.js';
 import { CATEGORY_ICONS, COLOR_SWATCHES, ACCOUNT_TYPES, ACCOUNT_SUBTYPES, GOAL_ICONS } from '../core/defaults.js';
-import { testPattern, splitPattern } from '../core/categorize.js';
+import { testPattern, splitPattern, suggestTransaction } from '../core/categorize.js';
 import { parseMoneyInput, currencySymbol, money } from '../lib/format.js';
 import { nextMonthlyDate } from '../lib/dates.js';
 
@@ -22,9 +22,9 @@ function IconPicker({ icons, value, onChange }) {
 function Swatches({ value, onChange }) {
   return html`<div class="swatches">${COLOR_SWATCHES.map((c) => html`<button type="button" class=${value === c ? 'on' : ''} style=${`background:${c}`} onClick=${() => onChange(c)} aria-label=${c}></button>`)}</div>`;
 }
-function MoneyInput({ id, value, onInput, placeholder = '0' }) {
+function MoneyInput({ id, value, onInput, placeholder = '0', invalid }) {
   return html`<div class="input-group"><span class="prefix">${currencySymbol()}</span>
-    <input id=${id} class="input num" inputmode="decimal" placeholder=${placeholder} value=${value ?? ''} onInput=${(e) => onInput(e.currentTarget.value)} /></div>`;
+    <input id=${id} class="input num" inputmode="decimal" placeholder=${placeholder} aria-invalid=${invalid ? 'true' : undefined} value=${value ?? ''} onInput=${(e) => onInput(e.currentTarget.value)} /></div>`;
 }
 
 // ---------------------------------------------------------------- category
@@ -37,10 +37,19 @@ export function CategoryEditor({ cat, preset = {} }) {
     weekly_limit: cat && cat.weekly_limit != null ? String(cat.weekly_limit) : '',
   }));
   const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState({});
   const set = (p) => setF((x) => ({ ...x, ...p }));
+  const clr = (k) => setErrors((e) => (e[k] ? { ...e, [k]: '' } : e));
   async function submit(e) {
     if (e) e.preventDefault();
-    if (!f.name.trim()) return;
+    const next = {};
+    if (!f.name.trim()) next.name = 'Type a category name';
+    const lim = numOrNull(f.monthly_limit);
+    if (f.type === 'expense' && String(f.monthly_limit || '').trim() && !(lim >= 0)) next.limit = 'Enter the budget in numbers, e.g. 5000';
+    const wk = String(f.weekly_limit ?? '').trim();
+    if (f.type === 'expense' && f.is_restricted && wk && !/^\d{1,3}$/.test(wk)) next.weekly = 'Enter a whole number, e.g. 2';
+    setErrors(next);
+    if (Object.keys(next).length) return;
     setBusy(true);
     try {
       await saveCategory({
@@ -61,14 +70,14 @@ export function CategoryEditor({ cat, preset = {} }) {
   return html`<${Modal} title=${editing ? 'Edit category' : 'New category'} onClose=${closeModal} footer=${html`
     ${editing && html`<${Button} variant="danger" class="left" icon="delete" onClick=${remove}>Delete<//>`}
     <${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="check" loading=${busy} onClick=${submit}>Save<//>`}>
-    <form class="col gap-16" onSubmit=${submit}>
-      <div class="row gap-16">
+    <form noValidate class="col gap-16" onSubmit=${submit}>
+      <div class="row gap-16" style="align-items:flex-start">
         <${CatIcon} cat=${{ icon: f.icon, color: f.color }} size="lg" />
-        <${Field} class="grow" label="Name"><input class="input" id="cat-name" value=${f.name} onInput=${(e) => set({ name: e.currentTarget.value })} placeholder="e.g. Pets" /><//>
+        <${Field} class="grow" label="Name" htmlFor="cat-name" error=${errors.name}><input class="input" id="cat-name" aria-invalid=${!!errors.name} value=${f.name} onInput=${(e) => { set({ name: e.currentTarget.value }); clr('name'); }} placeholder="e.g. Pets" /><//>
       </div>
       <${Segmented} block options=${[{ value: 'expense', label: 'Expense' }, { value: 'income', label: 'Income' }, { value: 'transfer', label: 'Transfer' }]} value=${f.type} onChange=${(v) => set({ type: v })} />
       ${f.type === 'expense' && html`<div class="form-grid">
-        <${Field} label="Monthly budget" hint="Leave empty for no limit"><${MoneyInput} id="cat-limit" value=${f.monthly_limit} onInput=${(v) => set({ monthly_limit: v })} /><//>
+        <${Field} label="Monthly budget" htmlFor="cat-limit" error=${errors.limit} hint="Leave empty for no limit"><${MoneyInput} id="cat-limit" invalid=${!!errors.limit} value=${f.monthly_limit} onInput=${(v) => { set({ monthly_limit: v }); clr('limit'); }} /><//>
         <${Field} label="Warn me at">
           <select class="select" value=${f.alert_at} onChange=${(e) => set({ alert_at: Number(e.currentTarget.value) })}>
             ${[50, 60, 70, 80, 90].map((v) => html`<option value=${v}>${v}% of budget</option>`)}
@@ -79,8 +88,8 @@ export function CategoryEditor({ cat, preset = {} }) {
             <option value="needs">Need (essential)</option><option value="wants">Want (discretionary)</option>
           </select>
         <//>
-        <div class="field"><span class="field-label">Cut-back mode</span><${Toggle} id="cat-restrict" checked=${f.is_restricted} onChange=${(v) => set({ is_restricted: v })} label="Track streaks & nudge me" /></div>
-        ${f.is_restricted && html`<${Field} label="Max payments per week" hint="e.g. 2 food orders a week"><input class="input" type="number" min="0" value=${f.weekly_limit} onInput=${(e) => set({ weekly_limit: e.currentTarget.value })} /><//>`}
+        <div class="field"><span class="field-label">Cut-back watchlist</span><${Toggle} id="cat-restrict" checked=${f.is_restricted} onChange=${(v) => set({ is_restricted: v })} label="Track streaks & nudge me" /></div>
+        ${f.is_restricted && html`<${Field} label="Max payments per week" htmlFor="cat-weekly" error=${errors.weekly} hint="Optional · e.g. 2 payments a week"><input class="input" id="cat-weekly" type="number" min="0" inputmode="numeric" aria-invalid=${!!errors.weekly} value=${f.weekly_limit} onInput=${(e) => { set({ weekly_limit: e.currentTarget.value }); clr('weekly'); }} /><//>`}
       </div>`}
       <${Field} label="Colour"><${Swatches} value=${f.color} onChange=${(c) => set({ color: c })} /><//>
       <${Field} label="Icon"><${IconPicker} icons=${CATEGORY_ICONS} value=${f.icon} onChange=${(i) => set({ icon: i })} /><//>
@@ -97,9 +106,14 @@ export function RuleEditor({ rule, preset = {} }) {
   const [priority, setPriority] = useState(rule ? Number(rule.priority) || 0 : 10);
   const [sample, setSample] = useState('');
   const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState({});
   const hit = sample ? testPattern(pattern, sample) : null;
   async function submit() {
-    if (!splitPattern(pattern).length || !categoryId) return;
+    const next = {};
+    if (!splitPattern(pattern).length) next.pattern = 'Enter at least one merchant keyword';
+    if (!categoryId) next.category = 'Choose a category';
+    setErrors(next);
+    if (Object.keys(next).length) return;
     setBusy(true);
     try {
       await saveRule({ ...(rule || {}), pattern: splitPattern(pattern).join('|'), category_id: categoryId, priority });
@@ -111,13 +125,14 @@ export function RuleEditor({ rule, preset = {} }) {
   }
   return html`<${Modal} title=${editing ? 'Edit rule' : 'New auto-categorisation rule'} onClose=${closeModal} footer=${html`
     ${editing && html`<${Button} variant="danger" class="left" icon="delete" onClick=${remove}>Delete<//>`}
-    <${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="check" loading=${busy} disabled=${!pattern.trim() || !categoryId} onClick=${submit}>Save rule<//>`}>
+    <${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="check" loading=${busy} onClick=${submit}>Save rule<//>`}>
     <div class="col gap-16">
-      <${Field} label="When the merchant or SMS contains" hint="Separate keywords with | or commas. Short keywords (≤4 letters) match whole words only. Use /regex/ for advanced patterns.">
-        <textarea class="textarea" rows="3" id="rule-pattern" value=${pattern} onInput=${(e) => setPattern(e.currentTarget.value)} placeholder="swiggy | zomato | eatsure"></textarea>
+      <${Field} label="When the merchant or SMS contains" htmlFor="rule-pattern" error=${errors.pattern} hint="Separate keywords with | or commas. Short keywords (≤4 letters) match whole words only. Use /regex/ for advanced patterns.">
+        <textarea class="textarea" rows="3" id="rule-pattern" aria-invalid=${!!errors.pattern} value=${pattern} onInput=${(e) => { setPattern(e.currentTarget.value); setErrors((x) => ({ ...x, pattern: '' })); }} placeholder="swiggy | zomato | eatsure"></textarea>
       <//>
       <div class="field"><span class="field-label">Put it in</span>
-        <${CategoryGrid} categories=${s.categories.filter((c) => !c.archived)} value=${categoryId} onChange=${setCategoryId} />
+        <${CategoryGrid} categories=${s.categories.filter((c) => !c.archived)} value=${categoryId} onChange=${(id) => { setCategoryId(id); setErrors((x) => ({ ...x, category: '' })); }} />
+        ${errors.category && html`<span class="error">${errors.category}</span>`}
       </div>
       <${Field} label="Priority">
         <${Segmented} options=${[{ value: 10, label: 'High — beats built-in rules' }, { value: 0, label: 'Normal' }]} value=${priority} onChange=${setPriority} />
@@ -133,21 +148,32 @@ export function RuleEditor({ rule, preset = {} }) {
 export function CategoryPickModal({ tx }) {
   const s = useStore();
   const [remember, setRemember] = useState(true);
-  const cats = s.categories.filter((c) => !c.archived && (tx.type === 'transfer' ? c.type === 'transfer' : tx.type === 'income' ? c.type !== 'transfer' : c.type !== 'income'));
-  async function pick(id) {
+  const [txType, setTxType] = useState(tx.type || 'expense');
+  const active = s.categories.filter((c) => !c.archived);
+  const cats = active.filter((c) => (txType === 'transfer' ? c.type === 'transfer' : txType === 'income' ? c.type !== 'transfer' : c.type !== 'income'));
+  const sug = suggestTransaction({ ...tx, type: txType }, active, s.transactions, { userName: (s.profile && s.profile.name) || '' });
+  async function pick(id, forcedType = null) {
     const cat = s.categories.find((c) => c.id === id);
     closeModal();
-    const patch = { category_id: id };
-    if (cat.type === 'transfer' && tx.type !== 'transfer') patch.type = 'transfer';
-    if (cat.type === 'expense' && tx.type === 'transfer') patch.type = 'expense';
+    const patch = { category_id: id, type: forcedType || txType };
+    if (cat && cat.type === 'transfer' && patch.type !== 'transfer') patch.type = 'transfer';
+    if (cat && cat.type === 'expense' && patch.type === 'transfer') patch.type = 'expense';
     await updateTransaction(tx.id, patch, { silent: remember });
-    if (remember && tx.merchant) await learnRule(tx.merchant, id, { applyToPast: true });
+    if (remember && tx.merchant && tx.merchant.toLowerCase() !== 'unknown') await learnRule(tx.merchant, id, { applyToPast: true });
   }
   return html`<${Modal} title="Choose a category" onClose=${closeModal}>
     <div class="col gap-16">
-      <div class="row gap-8"><span class="muted small">For</span><b>${tx.merchant}</b><span class="muted small">· ${money(tx.amount)}</span></div>
-      <${CategoryGrid} categories=${cats} value=${tx.category_id} onChange=${pick} />
-      ${tx.merchant && html`<${Toggle} id="pick-remember" checked=${remember} onChange=${setRemember} label=${`Remember for "${tx.merchant}" and update similar transactions`} />`}
+      <div class="row between gap-8 wrap">
+        <div><span class="muted small">For </span><b>${tx.merchant}</b><span class="muted small"> · ${money(tx.amount)}</span></div>
+        <${Segmented} options=${[{ value: 'expense', label: 'Expense' }, { value: 'income', label: 'Income' }, { value: 'transfer', label: 'Transfer' }]} value=${txType} onChange=${setTxType} label="Transaction type" />
+      </div>
+      ${!tx.category_id && sug && sug.category && html`<div class="callout pos">
+        <${Icon} name="auto_awesome" />
+        <div class="grow"><b>Suggested: ${sug.category.name}</b><div class="xs muted">${sug.reason}</div></div>
+        <${Button} size="sm" icon="check" onClick=${() => pick(sug.category.id, sug.type)}>Use<//>
+      </div>`}
+      <${CategoryGrid} categories=${cats} value=${tx.category_id} suggested=${!tx.category_id && sug && sug.category ? sug.category.id : null} onChange=${(id) => pick(id)} />
+      ${tx.merchant && tx.merchant.toLowerCase() !== 'unknown' && html`<${Toggle} id="pick-remember" checked=${remember} onChange=${setRemember} label=${`Remember for "${tx.merchant}" and update similar transactions`} />`}
     </div>
   <//>`;
 }
@@ -162,11 +188,18 @@ export function AccountEditor({ account, preset = {} }) {
     ...preset, ...(account || {}),
   }));
   const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState({});
   const set = (p) => setF((x) => ({ ...x, ...p }));
   const meta = ACCOUNT_TYPES[f.type];
   async function submit(e) {
     if (e) e.preventDefault();
-    if (!f.name.trim()) return;
+    const next = {};
+    if (!f.name.trim()) next.name = 'Type an account name';
+    const digits = String(f.last4 || '').trim();
+    if (digits && !/^\d{3,6}$/.test(digits)) next.last4 = 'Enter only the last 4 digits (numbers)';
+    if (f.type === 'credit_card' && f.due_day && !(Number(f.due_day) >= 1 && Number(f.due_day) <= 31)) next.due_day = 'Pick a day between 1 and 31';
+    setErrors(next);
+    if (Object.keys(next).length) return;
     setBusy(true);
     try {
       await saveAccount({
@@ -185,21 +218,21 @@ export function AccountEditor({ account, preset = {} }) {
   const showLast4 = ['bank', 'credit_card', 'wallet'].includes(f.type);
   return html`<${Modal} title=${editing ? 'Edit account' : 'Add account'} onClose=${closeModal} footer=${html`
     ${editing && html`<${Button} variant="danger" class="left" icon="delete" onClick=${remove}>Remove<//>`}
-    <${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="check" loading=${busy} disabled=${!f.name.trim()} onClick=${submit}>Save<//>`}>
-    <form class="col gap-16" onSubmit=${submit}>
+    <${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="check" loading=${busy} onClick=${submit}>Save<//>`}>
+    <form noValidate class="col gap-16" onSubmit=${submit}>
       ${!editing && html`<div class="pick-grid" style="grid-template-columns:repeat(auto-fill,minmax(112px,1fr))">
         ${Object.entries(ACCOUNT_TYPES).map(([k, m]) => html`<button type="button" class=${cx('pick', f.type === k && 'on')} style=${`--c:${m.color}`} onClick=${() => set({ type: k, subtype: '' })}>
           <${CatIcon} icon=${m.icon} color=${m.color} /><span>${m.label}</span></button>`)}
       </div>`}
       <div class="form-grid">
-        <${Field} label="Name" class="full"><input class="input" id="acc-name" value=${f.name} onInput=${(e) => set({ name: e.currentTarget.value })} placeholder=${{ bank: 'e.g. HDFC Savings', credit_card: 'e.g. HDFC Regalia', investment: 'e.g. Zerodha stocks', loan: 'e.g. Home loan', asset: 'e.g. Apartment', cash: 'Cash in wallet', wallet: 'e.g. Paytm wallet' }[f.type]} /><//>
+        <${Field} label="Name" class="full" htmlFor="acc-name" error=${errors.name}><input class="input" id="acc-name" aria-invalid=${!!errors.name} value=${f.name} onInput=${(e) => { set({ name: e.currentTarget.value }); setErrors((x) => ({ ...x, name: '' })); }} placeholder=${{ bank: 'e.g. HDFC Savings', credit_card: 'e.g. HDFC Regalia', investment: 'e.g. Zerodha stocks', loan: 'e.g. Home loan', asset: 'e.g. Apartment', cash: 'Cash in wallet', wallet: 'e.g. Paytm wallet' }[f.type]} /><//>
         ${f.type !== 'cash' && html`<${Field} label="Bank / provider"><input class="input" value=${f.institution || ''} onInput=${(e) => set({ institution: e.currentTarget.value })} placeholder="e.g. HDFC Bank" /><//>`}
         ${ACCOUNT_SUBTYPES[f.type] && html`<${Field} label="Kind"><select class="select" value=${f.subtype || ''} onChange=${(e) => set({ subtype: e.currentTarget.value })}>
           <option value="">—</option>${ACCOUNT_SUBTYPES[f.type].map((o) => html`<option value=${o}>${o}</option>`)}</select><//>`}
-        ${showLast4 && html`<${Field} label=${f.type === 'credit_card' ? 'Last 4 digits of card' : 'Last 4 digits of account'} hint="Used to match bank SMS automatically"><input class="input num" inputmode="numeric" maxlength="6" value=${f.last4 || ''} onInput=${(e) => set({ last4: e.currentTarget.value })} placeholder="4521" /><//>`}
+        ${showLast4 && html`<${Field} label=${f.type === 'credit_card' ? 'Last 4 digits of card' : 'Last 4 digits of account'} htmlFor="acc-last4" error=${errors.last4} hint="Used to match bank SMS automatically"><input class="input num" id="acc-last4" inputmode="numeric" maxlength="6" aria-invalid=${!!errors.last4} value=${f.last4 || ''} onInput=${(e) => { set({ last4: e.currentTarget.value }); setErrors((x) => ({ ...x, last4: '' })); }} placeholder="4521" /><//>`}
         <${Field} label=${BAL_LABEL[f.type]}><${MoneyInput} id="acc-balance" value=${f.balance} onInput=${(v) => set({ balance: v })} /><//>
         ${f.type === 'credit_card' && html`<${Field} label="Credit limit"><${MoneyInput} value=${f.credit_limit} onInput=${(v) => set({ credit_limit: v })} /><//>`}
-        ${f.type === 'credit_card' && html`<${Field} label="Payment due day" hint="Day of month the bill is due"><input class="input" type="number" min="1" max="31" value=${f.due_day || ''} onInput=${(e) => set({ due_day: e.currentTarget.value })} placeholder="e.g. 22" /><//>`}
+        ${f.type === 'credit_card' && html`<${Field} label="Payment due day" htmlFor="acc-due" error=${errors.due_day} hint="Day of month the bill is due"><input class="input" id="acc-due" type="number" min="1" max="31" aria-invalid=${!!errors.due_day} value=${f.due_day || ''} onInput=${(e) => { set({ due_day: e.currentTarget.value }); setErrors((x) => ({ ...x, due_day: '' })); }} placeholder="e.g. 22" /><//>`}
         ${(f.type === 'loan' || (f.type === 'investment' && /deposit|PPF|EPF|NPS|Bonds/i.test(f.subtype || ''))) && html`<${Field} label="Interest rate (% p.a.)"><input class="input" inputmode="decimal" value=${f.interest_rate || ''} onInput=${(e) => set({ interest_rate: e.currentTarget.value })} placeholder="7.1" /><//>`}
         <div class="full"><${Toggle} id="acc-nw" checked=${f.include_in_networth} onChange=${(v) => set({ include_in_networth: v })} label="Include in net worth" /></div>
       </div>
@@ -211,15 +244,20 @@ export function AccountEditor({ account, preset = {} }) {
 export function BalanceEditor({ account }) {
   const [v, setV] = useState(String(account.balance ?? ''));
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
   async function submit(e) {
     if (e) e.preventDefault();
+    const n = numOrNull(v);
+    if (String(v).trim() === '' || n == null || !Number.isFinite(n)) { setErr('Enter the balance in numbers, e.g. 25000'); return; }
+    if (n < 0) { setErr('Enter a positive number'); return; }
     setBusy(true);
-    try { await setAccountBalance(account.id, numOrNull(v) || 0); closeModal(); } finally { setBusy(false); }
+    try { await setAccountBalance(account.id, n); closeModal(); } finally { setBusy(false); }
   }
   return html`<${Modal} title=${`Update ${account.name}`} size="narrow" onClose=${closeModal} footer=${html`<${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="check" loading=${busy} onClick=${submit}>Update<//>`}>
-    <form onSubmit=${submit} class="col gap-12">
+    <form noValidate onSubmit=${submit} class="col gap-12">
       <p class="muted small">${BAL_LABEL[account.type]} — use this to reconcile with your bank app or update market value.</p>
-      <div class="amount-field"><span class="cur">${currencySymbol()}</span><input id="bal-input" inputmode="decimal" value=${v} style=${`width:${Math.max(1, v.length) + 0.6}ch`} onInput=${(e) => setV(e.currentTarget.value)} autofocus /></div>
+      <div class="amount-field"><span class="cur">${currencySymbol()}</span><input id="bal-input" inputmode="decimal" aria-label="Balance" aria-invalid=${!!err} value=${v} style=${`width:${Math.max(1, v.length) + 0.6}ch`} onInput=${(e) => { setV(e.currentTarget.value); setErr(''); }} autofocus /></div>
+      ${err && html`<div class="field-err-center" role="alert">${err}</div>`}
     </form>
   <//>`;
 }
@@ -230,10 +268,16 @@ export function GoalEditor({ goal, preset = {} }) {
   const editing = !!goal;
   const [f, setF] = useState(() => ({ name: '', target_amount: '', saved_amount: '', target_date: '', icon: 'savings', color: '#0E6B57', account_id: null, ...preset, ...(goal || {}) }));
   const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState({});
   const set = (p) => setF((x) => ({ ...x, ...p }));
+  const clr = (k) => setErrors((e) => (e[k] ? { ...e, [k]: '' } : e));
   async function submit(e) {
     if (e) e.preventDefault();
-    if (!f.name.trim() || !(numOrNull(f.target_amount) > 0)) return;
+    const next = {};
+    if (!f.name.trim()) next.name = 'Type a goal name';
+    if (!(numOrNull(f.target_amount) > 0)) next.target = 'Enter a target amount greater than 0';
+    setErrors(next);
+    if (Object.keys(next).length) return;
     setBusy(true);
     try {
       await saveGoal({ ...(goal || {}), name: f.name.trim(), target_amount: numOrNull(f.target_amount), saved_amount: numOrNull(f.saved_amount) || 0, target_date: f.target_date || null, icon: f.icon, color: f.color, account_id: f.account_id || null });
@@ -246,11 +290,11 @@ export function GoalEditor({ goal, preset = {} }) {
   return html`<${Modal} title=${editing ? 'Edit goal' : 'New savings goal'} onClose=${closeModal} footer=${html`
     ${editing && html`<${Button} variant="danger" class="left" icon="delete" onClick=${remove}>Delete<//>`}
     <${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="check" loading=${busy} onClick=${submit}>Save goal<//>`}>
-    <form class="col gap-16" onSubmit=${submit}>
-      <div class="row gap-16"><${CatIcon} icon=${f.icon} color=${f.color} size="lg" />
-        <${Field} class="grow" label="Goal"><input class="input" id="goal-name" value=${f.name} onInput=${(e) => set({ name: e.currentTarget.value })} placeholder="e.g. Emergency fund, Goa trip" /><//></div>
+    <form noValidate class="col gap-16" onSubmit=${submit}>
+      <div class="row gap-16" style="align-items:flex-start"><${CatIcon} icon=${f.icon} color=${f.color} size="lg" />
+        <${Field} class="grow" label="Goal" htmlFor="goal-name" error=${errors.name}><input class="input" id="goal-name" aria-invalid=${!!errors.name} value=${f.name} onInput=${(e) => { set({ name: e.currentTarget.value }); clr('name'); }} placeholder="e.g. Emergency fund, Goa trip" /><//></div>
       <div class="form-grid">
-        <${Field} label="Target amount"><${MoneyInput} id="goal-target" value=${f.target_amount} onInput=${(v) => set({ target_amount: v })} /><//>
+        <${Field} label="Target amount" htmlFor="goal-target" error=${errors.target}><${MoneyInput} id="goal-target" invalid=${!!errors.target} value=${f.target_amount} onInput=${(v) => { set({ target_amount: v }); clr('target'); }} /><//>
         <${Field} label="Already saved"><${MoneyInput} value=${f.saved_amount} onInput=${(v) => set({ saved_amount: v })} /><//>
         <${Field} label="Target date"><input class="input" type="date" min=${today()} value=${f.target_date || ''} onInput=${(e) => set({ target_date: e.currentTarget.value })} /><//>
         <${Field} label="Kept in (optional)"><${AccountSelect} accounts=${s.accounts} value=${f.account_id} onChange=${(v) => set({ account_id: v })} placeholder="—" /><//>
@@ -265,18 +309,20 @@ export function ContributeModal({ goal }) {
   const [mode, setMode] = useState('add');
   const [v, setV] = useState('');
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
   async function submit(e) {
     if (e) e.preventDefault();
     const n = numOrNull(v);
-    if (!(n > 0)) return;
+    if (!(n > 0)) { setErr('Enter an amount greater than 0'); return; }
     setBusy(true);
     try { await contributeGoal(goal.id, mode === 'add' ? n : -n); closeModal(); } finally { setBusy(false); }
   }
   return html`<${Modal} title=${goal.name} size="narrow" onClose=${closeModal} footer=${html`<${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon=${mode === 'add' ? 'add' : 'remove'} loading=${busy} onClick=${submit}>${mode === 'add' ? 'Add money' : 'Withdraw'}<//>`}>
-    <form onSubmit=${submit} class="col gap-12">
+    <form noValidate onSubmit=${submit} class="col gap-12">
       <${Segmented} block options=${[{ value: 'add', label: 'Add', icon: 'add' }, { value: 'withdraw', label: 'Withdraw', icon: 'remove' }]} value=${mode} onChange=${setMode} />
-      <div class="amount-field"><span class="cur">${currencySymbol()}</span><input id="goal-amt" inputmode="decimal" placeholder="0" value=${v} style=${`width:${Math.max(1, v.length) + 0.6}ch`} onInput=${(e) => setV(e.currentTarget.value)} autofocus /></div>
-      <div class="row wrap gap-6" style="justify-content:center">${[1000, 5000, 10000, 25000].map((q) => html`<button type="button" class="chip ghost" onClick=${() => setV(String(q))}>${money(q)}</button>`)}</div>
+      <div class="amount-field"><span class="cur">${currencySymbol()}</span><input id="goal-amt" inputmode="decimal" placeholder="0" aria-invalid=${!!err} value=${v} style=${`width:${Math.max(1, v.length) + 0.6}ch`} onInput=${(e) => { setV(e.currentTarget.value); setErr(''); }} autofocus /></div>
+      ${err && html`<div class="field-err-center" role="alert">${err}</div>`}
+      <div class="row wrap gap-6" style="justify-content:center">${[1000, 5000, 10000, 25000].map((q) => html`<button type="button" class="chip ghost" onClick=${() => { setV(String(q)); setErr(''); }}>${money(q)}</button>`)}</div>
     </form>
   <//>`;
 }
@@ -287,11 +333,18 @@ export function BillEditor({ bill, preset = {} }) {
   const editing = !!bill;
   const [f, setF] = useState(() => ({ name: '', amount: '', category_id: null, account_id: null, frequency: 'monthly', due_day: '', next_due: '', autopay: false, active: true, ...preset, ...(bill || {}) }));
   const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState({});
   const set = (p) => setF((x) => ({ ...x, ...p }));
+  const clr = (k) => setErrors((e) => (e[k] ? { ...e, [k]: '' } : e));
   const cats = useMemo(() => s.categories.filter((c) => !c.archived && c.type !== 'income'), [s.categories]);
   async function submit(e) {
     if (e) e.preventDefault();
-    if (!f.name.trim() || !(numOrNull(f.amount) > 0)) return;
+    const next = {};
+    if (!f.name.trim()) next.name = 'Type a name for this payment';
+    if (!(numOrNull(f.amount) > 0)) next.amount = 'Enter an amount greater than 0';
+    if (f.due_day && !(Number(f.due_day) >= 1 && Number(f.due_day) <= 31)) next.due_day = 'Pick a day between 1 and 31';
+    setErrors(next);
+    if (Object.keys(next).length) return;
     setBusy(true);
     const dueDay = f.due_day ? Math.min(31, Math.max(1, Number(f.due_day))) : null;
     try {
@@ -308,13 +361,13 @@ export function BillEditor({ bill, preset = {} }) {
   return html`<${Modal} title=${editing ? 'Edit recurring payment' : 'New recurring payment'} onClose=${closeModal} footer=${html`
     ${editing && html`<${Button} variant="danger" class="left" icon="delete" onClick=${remove}>Delete<//>`}
     <${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="check" loading=${busy} onClick=${submit}>Save<//>`}>
-    <form class="col gap-16" onSubmit=${submit}>
+    <form noValidate class="col gap-16" onSubmit=${submit}>
       <div class="form-grid">
-        <${Field} label="Name" class="full"><input class="input" id="bill-name" value=${f.name} onInput=${(e) => set({ name: e.currentTarget.value })} placeholder="e.g. Rent, Netflix, SIP" /><//>
-        <${Field} label="Amount"><${MoneyInput} id="bill-amount" value=${f.amount} onInput=${(v) => set({ amount: v })} /><//>
+        <${Field} label="Name" class="full" htmlFor="bill-name" error=${errors.name}><input class="input" id="bill-name" aria-invalid=${!!errors.name} value=${f.name} onInput=${(e) => { set({ name: e.currentTarget.value }); clr('name'); }} placeholder="e.g. Rent, Netflix, SIP" /><//>
+        <${Field} label="Amount" htmlFor="bill-amount" error=${errors.amount}><${MoneyInput} id="bill-amount" invalid=${!!errors.amount} value=${f.amount} onInput=${(v) => { set({ amount: v }); clr('amount'); }} /><//>
         <${Field} label="Repeats"><select class="select" value=${f.frequency} onChange=${(e) => set({ frequency: e.currentTarget.value })}>
           <option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select><//>
-        ${(f.frequency === 'monthly' || f.frequency === 'quarterly') && html`<${Field} label="Due on day"><input class="input" type="number" min="1" max="31" value=${f.due_day || ''} onInput=${(e) => set({ due_day: e.currentTarget.value, next_due: '' })} placeholder="e.g. 5" /><//>`}
+        ${(f.frequency === 'monthly' || f.frequency === 'quarterly') && html`<${Field} label="Due on day" htmlFor="bill-due" error=${errors.due_day}><input class="input" id="bill-due" type="number" min="1" max="31" aria-invalid=${!!errors.due_day} value=${f.due_day || ''} onInput=${(e) => { set({ due_day: e.currentTarget.value, next_due: '' }); clr('due_day'); }} placeholder="e.g. 5" /><//>`}
         <${Field} label="Next due date"><input class="input" type="date" value=${f.next_due || ''} onInput=${(e) => set({ next_due: e.currentTarget.value })} /><//>
         <${Field} label="Category"><select class="select" value=${f.category_id || ''} onChange=${(e) => set({ category_id: e.currentTarget.value || null })}>
           <option value="">—</option>${cats.map((c) => html`<option value=${c.id}>${c.name}</option>`)}</select><//>

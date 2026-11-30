@@ -112,7 +112,7 @@ export function Field({ label, hint, error, children, class: klass, htmlFor }) {
   return html`<div class=${cx('field', klass)}>
     ${label && html`<label for=${htmlFor}>${label}</label>`}
     ${children}
-    ${error ? html`<span class="error">${error}</span>` : hint && html`<span class="hint">${hint}</span>`}
+    ${error ? html`<span class="error" role="alert">${error}</span>` : hint && html`<span class="hint">${hint}</span>`}
   </div>`;
 }
 

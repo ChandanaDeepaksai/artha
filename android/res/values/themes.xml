@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Light theme. On Android 15+ (targetSdk 35) the app is drawn edge-to-edge and the bar colours
+      below are ignored: MainActivity pads its content by the system-bar/IME insets instead, and the
+      padding shows the same #F6F5F1 surface, so the look is identical on every version.
+    -->
+    <style name="Base.Theme.Artha" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/brand</item>
+        <item name="android:colorPrimaryDark">@color/surface</item>
+        <item name="android:colorAccent">@color/brand</item>
+        <item name="android:colorControlActivated">@color/brand</item>
+        <item name="android:windowBackground">@color/surface</item>
+        <item name="android:statusBarColor">@color/surface</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <!-- API 24-26 cannot draw dark navigation-bar icons, so use the brand colour there. -->
+        <item name="android:navigationBarColor">@color/brand</item>
+    </style>
+
+    <style name="Theme.Artha" parent="Base.Theme.Artha" />
+</resources>

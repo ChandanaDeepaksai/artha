@@ -2,7 +2,8 @@
 import { html, useState } from '../lib/ui.js';
 import { Card, CardLink, Icon, Button, Money, Delta, Bar, CatIcon, CategoryChip, Empty, Badge } from '../components/common.js';
 import { AreaChart, Donut, Sparkline, Ring } from '../components/charts.js';
-import { useDerived, useStore, openModal, markBillPaid, updateSettings, today } from '../data/store.js';
+import { useDerived, useStore, openModal, markBillPaid, updateSettings, today, importFromPhone, toast } from '../data/store.js';
+import { isAndroidApp } from '../lib/android.js';
 import { navigate } from '../lib/router.js';
 import { money, moneyParts, pct, plural } from '../lib/format.js';
 import { fmtDayMonth, fmtDue, fmtRelative, greeting, nowParts, addDays } from '../lib/dates.js';
@@ -10,7 +11,6 @@ import { goalInfo } from '../core/analytics.js';
 import { methodLabel } from '../core/defaults.js';
 import { ForecastCard } from './planner.js';
 import { DealsOverviewCard } from './deal-panels.js';
-import { dealSavings } from '../data/deals.js';
 
 export function TxRow({ tx, D, compact, onCategory }) {
   const cat = tx.category_id ? D.catMap.get(tx.category_id) : null;
@@ -62,7 +62,8 @@ function HeroNetWorth({ D, state }) {
         </div>
       </div>
       <div class="row gap-8">
-        <button class="btn btn-sm btn-glass" onClick=${() => navigate('/portfolio')}><${Icon} name="pie_chart" />Portfolio</button>
+        <button class="btn btn-sm btn-glass" onClick=${() => openModal('account')} title="Add a bank account, card, wallet, loan or investment"><${Icon} name="add_card" />Add account</button>
+        <button class="btn btn-sm btn-glass" onClick=${() => navigate('/portfolio')}><${Icon} name="account_balance" />Accounts</button>
       </div>
     </div>
     ${series.length > 2 && html`<div class="mt-16" style="margin-left:-4px;margin-right:-4px"><${Sparkline} values=${series} color="#E9CF8F" height=${64} strokeWidth=${2.2} /></div>`}
@@ -118,16 +119,19 @@ function Stat({ label, icon, tint, color, value, delta, inverse, foot, spark, sp
 function Checklist({ state, D }) {
   const settings = (state.profile && state.profile.settings) || {};
   if (settings.onboarding_dismissed) return null;
+  const inApp = isAndroidApp();
+  const brokers = Object.keys(((settings.portfolio || {}).brokers) || {});
   const items = [
-    { done: state.accounts.length > 1, icon: 'account_balance', title: 'Add your accounts', sub: 'Banks, cards & investments', go: () => openModal('account') },
-    { done: state.transactions.some((t) => t.source === 'sms'), icon: 'sms', title: 'Auto-capture bank SMS', sub: 'Every UPI & card spend, hands-free', go: () => navigate('/settings?section=capture') },
-    { done: state.transactions.some((t) => t.source === 'import'), icon: 'upload_file', title: 'Import history', sub: 'SMS backup or bank CSV', go: () => openModal('import', { tab: 'backup' }) },
+    { done: state.accounts.length > 1, icon: 'account_balance', title: 'Add your accounts', sub: 'Banks, cards & wallets', go: () => openModal('account') },
+    { done: state.transactions.some((t) => t.source === 'sms'), icon: 'sms', title: 'Auto-capture bank SMS', sub: inApp ? 'Allow SMS access — one tap' : 'Every UPI & card spend, hands-free', go: () => navigate('/settings?section=capture') },
+    { done: state.transactions.some((t) => t.source === 'import'), icon: 'upload_file', title: 'Import history', sub: inApp ? 'Past bank SMS on this phone' : 'SMS backup or bank CSV', go: () => (inApp ? importFromPhone(90) : openModal('import', { tab: 'backup' })) },
+    { done: brokers.length > 0, icon: 'monitoring', title: 'Connect your broker', sub: 'Stocks from Zerodha, Groww…', go: () => navigate('/stocks') },
     { done: settings.budgets_reviewed, icon: 'donut_large', title: 'Tune your budgets', sub: 'Limits for every category', go: () => { updateSettings({ budgets_reviewed: true }); navigate('/budgets'); } },
     { done: state.goals.length > 0, icon: 'flag', title: 'Create a savings goal', sub: 'Emergency fund, trip, home…', go: () => openModal('goal') },
   ];
   if (items.every((i) => i.done)) return null;
   return html`<${Card} class="span-12" title="Get set up" sub=${`${items.filter((i) => i.done).length} of ${items.length} done — Artha gets smarter with every step`}
-    action=${html`<button class="link-btn small" onClick=${() => updateSettings({ onboarding_dismissed: true })}>Dismiss</button>`}>
+    action=${html`<button class="link-btn small" title="You can bring this back from Settings → Profile & preferences" onClick=${() => { updateSettings({ onboarding_dismissed: true }); toast('Setup guide hidden — bring it back anytime from Settings → Profile & preferences', { icon: 'checklist', duration: 6000 }); }}>Hide</button>`}>
     <div class="checklist">
       ${items.map((i) => html`<button type="button" class=${i.done ? 'check-item done' : 'check-item'} onClick=${i.go}>
         <${Icon} name=${i.done ? 'check_circle' : i.icon} />
@@ -137,21 +141,21 @@ function Checklist({ state, D }) {
   <//>`;
 }
 
-function DietMini({ D }) {
+function WatchlistMini({ D }) {
   const r = D.restricted[0];
   if (!r) return null;
   const { cat, stats } = r;
   const b = D.budgets.find((x) => x.cat.id === cat.id);
   const wl = stats.weekLimit || 0;
-  return html`<${Card} class="diet-card" title="Diet tracker" sub=${cat.name} action=${html`<${CardLink} href="/budgets">Open<//>`}>
+  return html`<${Card} class="diet-card" title="Cut-back watchlist" sub=${cat.name} action=${html`<${CardLink} href="/budgets">Open<//>`}>
     <div class="row between">
       <div>
         <div class="flame num"><${Icon} name="local_fire_department" />${stats.streak ?? 0}<span class="small muted" style="font-family:var(--font-sans);letter-spacing:0;font-weight:500">day${stats.streak === 1 ? '' : 's'} clean</span></div>
-        <div class="xs muted mt-4">Best: ${stats.bestStreak} days · ${stats.late} late-night orders this period</div>
+        <div class="xs muted mt-4">Best: ${stats.bestStreak} days · ${stats.late} late-night spends this period</div>
       </div>
     </div>
     ${wl > 0 && html`<div class="mt-16">
-      <div class="row between xs mb-8"><span class="muted">This week</span><b class=${stats.weekCount > wl ? 'neg' : ''}>${stats.weekCount} / ${wl} orders</b></div>
+      <div class="row between xs mb-8"><span class="muted">This week</span><b class=${stats.weekCount > wl ? 'neg' : ''}>${stats.weekCount} / ${wl} payments</b></div>
       <div class="meter">${Array.from({ length: Math.max(wl, stats.weekCount) }).map((_, i) => html`<i class=${i < stats.weekCount ? (i >= wl ? 'on over' : 'on') : ''}></i>`)}</div>
     </div>`}
     ${b && html`<div class="mt-16">
@@ -187,6 +191,14 @@ export function Dashboard() {
       <${Icon} name="error" />
       <span class="grow">You've gone over <b>${plural(over.length, 'budget')}</b>: ${over.map((b) => `${b.cat.name} (${money(b.spent)} of ${money(b.limit)})`).join(', ')}.</span>
       <${Button} variant="secondary" size="sm" onClick=${() => navigate('/budgets')}>Review<//>
+    </div>`}
+    ${(D.uncategorized > 0 || D.unlinkedAccounts > 0) && html`<div class="triage-strip" data-test="triage-strip">
+      <${Icon} name="auto_awesome" />
+      <span class="grow">${[
+        D.uncategorized > 0 ? `${plural(D.uncategorized, 'transaction')} need a category` : '',
+        D.unlinkedAccounts > 0 ? `${plural(D.unlinkedAccounts, 'transaction')} missing an account` : '',
+      ].filter(Boolean).join(' · ')} — review them in seconds so Artha learns those merchants.</span>
+      <${Button} variant="secondary" size="sm" icon="bolt" onClick=${() => openModal('review')}>Quick review<//>
     </div>`}
 
     <div class="grid">
@@ -248,7 +260,8 @@ export function Dashboard() {
       <//>
 
       <div class="span-4 stack">
-        <${DietMini} D=${D} />
+        <${DealsOverviewCard} D=${D} />
+        <${WatchlistMini} D=${D} />
         <${ForecastCard} state=${state} D=${D} />
         <${Card} title="Coming up" sub="Bills & card dues in the next 2 weeks" action=${html`<${CardLink} href="/recurring">Recurring<//>`}>
           ${D.upcoming.length || D.cards.some((c) => c.balance > 0 && c.daysToDue != null && c.daysToDue <= 14) ? html`<div class="list" style="margin:-4px">
@@ -266,7 +279,6 @@ export function Dashboard() {
             </div>`)}
           </div>` : html`<p class="muted small">Nothing due soon. Add rent, SIPs and subscriptions in Recurring to get reminders.</p>`}
         <//>
-        <${DealsOverviewCard} savings=${dealSavings(state)} budgets=${D.budgets} />
         <${Card} title="Goals" action=${html`<${CardLink} href="/goals">All goals<//>`}>
           ${goals.length ? html`<div class="col gap-16">${goals.map((g) => {
             const gi = goalInfo(g, D.today);

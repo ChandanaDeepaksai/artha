@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Round launcher icon for API 25 launchers that ask for android:roundIcon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FF0E5A4A"
+        android:pathData="M2,24a22,22 0,1 0,44 0a22,22 0,1 0,-44 0z" />
+    <group
+        android:scaleX="1.375"
+        android:scaleY="1.375"
+        android:translateX="7.5"
+        android:translateY="7.5">
+        <path
+            android:pathData="M3.6,16.8c2.7,0 3.7,-6.3 6.6,-6.3 2.5,0 2.7,3.3 5.2,3.3 1.7,0 2.7,-1.7 3.7,-3.9"
+            android:strokeWidth="2.2"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#FFE9CF8F"
+            android:pathData="M17.3,9.4a2,2 0,1 0,4 0a2,2 0,1 0,-4 0z" />
+    </group>
+</vector>

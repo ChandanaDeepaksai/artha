@@ -10,7 +10,7 @@ create table if not exists public.trade_settings (
   bot_enabled        boolean not null default false,
   mode               text not null default 'paper' check (mode in ('paper','live')),
   auto_execute       boolean not null default false,
-  sources            jsonb not null default '[{"handle":"Aleks_LUNAtic","enabled":true,"auto":true,"weight":1},{"handle":"blockchainedbb","enabled":true,"auto":false,"weight":1}]'::jsonb,
+  sources            jsonb not null default '[]'::jsonb,   -- each user adds the X accounts they follow (Autopilot → Sources on X)
   risk               jsonb not null default '{}'::jsonb,   -- see public/trade/js/core/risk.js DEFAULT_RISK
   hedge              jsonb not null default '{"enabled":false,"budget_pct":0.5,"strike":"stop"}'::jsonb,
   paper_equity       numeric(18,2) not null default 10000,
@@ -24,6 +24,8 @@ create table if not exists public.trade_settings (
   updated_at         timestamptz not null default now()
 );
 alter table public.trade_settings add column if not exists alerts jsonb not null default '{}'::jsonb;
+-- New users start with no sources (older versions pre-filled two accounts). Existing rows are not changed.
+alter table public.trade_settings alter column sources set default '[]'::jsonb;
 
 -- Live snapshot written by the worker every few seconds.
 create table if not exists public.trade_state (

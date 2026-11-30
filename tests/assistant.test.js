@@ -356,7 +356,7 @@ const tests = [
       eq(detectIntent(q, ARTHA), 'category', q);
       const a = localAnswer(q, ARTHA);
       has(a, '**Food & Groceries**: ₹6,240 spent of ₹8,000 (78%) — ₹1,760 left', '**Eating Out & Delivery**: ₹4,450 spent of ₹4,000 (111%) — **₹450 over**',
-        'Cut-back mode: 3 orders this week vs a limit of 2', '**Together:** ₹10,690');
+        'Cut-back mode: 3 payments this week vs a limit of 2', '**Together:** ₹10,690');
     }
     has(localAnswer('groceries', ARTHA), '₹6,240 spent of ₹8,000');
     hasNot(localAnswer('groceries', ARTHA), 'Eating Out');
@@ -399,11 +399,11 @@ const tests = [
   { name: 'local/artha: how to save more is built from the data', fn() {
     const a = localAnswer('how to save more', ARTHA);
     has(a, '**Trim Eating Out & Delivery** — ₹4,450 so far against a ₹4,000 budget; halving it frees about ₹2,225 a month (₹26,700 a year)',
-      '**Stick to 2 orders a week** for Eating Out & Delivery', '**Uber: 11 payments, ₹1,900**', "**You're saving 38%**", '**Emergency fund needs ₹15,000/month**');
+      '**Stick to 2 payments a week** for Eating Out & Delivery', '**Uber: 11 payments, ₹1,900**', "**You're saving 38%**", '**Emergency fund needs ₹15,000/month**');
     hasNot(a, 'Rent —', 'Trim Rent', 'Trim Food & Groceries');
   } },
   { name: 'local/artha: diet mode, trading summary and what-should-I-do', fn() {
-    has(localAnswer('how is my cut back going?', ARTHA), '**Cut-back mode**', '**Eating Out & Delivery**: 3 orders this week vs a limit of 2 — **over your weekly limit** · ₹4,450 of ₹4,000');
+    has(localAnswer('how is my cut back going?', ARTHA), '**Cut-back mode**', '**Eating Out & Delivery**: 3 payments this week vs a limit of 2 — **over your weekly limit** · ₹4,450 of ₹4,000');
     has(localAnswer('trading pnl', ARTHA), '**Artha Trade (paper):** equity $10,240.50 · today +$85.20 · this month +$412.00 · win rate 56% · 2 open positions');
     has(localAnswer('what should i do', ARTHA), "**Here's what stands out:**", '**Eating Out & Delivery is over budget**', '**3 eating out orders this week**');
   } },
@@ -413,6 +413,63 @@ const tests = [
     has(a, '“How am I doing this month?”', '**Worth a look right now:**', '**Eating Out & Delivery is over budget**', '**3 eating out orders this week**');
     hasNot(a, 'Uber is your most frequent merchant');
     has(localAnswer('hi', ARTHA), 'Hi Deepak!');
+  } },
+  { name: 'local/artha: stocks from connected brokers (and the way to connect one)', fn() {
+    const stocks = {
+      value: 345000, invested: 300000, pnl: 45000, pnlPct: 0.15, today: 2150, todayPct: 0.0063, livePrices: true, holdings: 9,
+      brokers: [{ name: 'Zerodha', value: 210000, holdings: 6 }, { name: 'Groww', value: 135000, holdings: 3 }],
+      top: [
+        { name: 'Reliance Industries', symbol: 'RELIANCE', value: 98000, weight: 0.2841, todayPct: 0.0121 },
+        { name: 'Infosys', symbol: 'INFY', value: 61000, weight: 0.1768, todayPct: -0.0084 },
+        { name: 'HDFC Bank', symbol: 'HDFCBANK', value: 52000, weight: 0.1507, todayPct: 0.002 },
+      ],
+    };
+    const withStocks = { ...ARTHA, stocks };
+    for (const q of ['How are my stocks doing?', 'show my zerodha holdings', 'my shares', 'demat portfolio']) eq(detectIntent(q, withStocks), 'stocks', q);
+    eq(detectIntent("what's my net worth", withStocks), 'networth', 'net worth stays net worth');
+    eq(detectIntent('trading pnl', withStocks), 'trading', 'crypto trading stays trading');
+    has(localAnswer('How are my stocks doing?', withStocks), '**Stocks: ₹3,45,000** · +₹45,000 (+15.0%) overall', 'Invested ₹3,00,000 · today +₹2,150 (+0.6%)',
+      'Brokers: Zerodha ₹2,10,000 (6 holdings) · Groww ₹1,35,000 (3 holdings)', 'Biggest: RELIANCE ₹98,000 (28%) · INFY ₹61,000 (18%) · HDFCBANK ₹52,000 (15%)',
+      'Today’s movers: RELIANCE +1.2% · INFY −0.8%', 'RELIANCE is 28% of your stocks');
+    const stale = localAnswer('stocks', { ...ARTHA, stocks: { ...stocks, livePrices: false, top: stocks.top.map((h) => ({ ...h, weight: 0.1 })) } });
+    has(stale, '**Stocks: ₹3,45,000**', 'prices from your last sync');
+    hasNot(stale, 'today +₹2,150', 'Today’s movers');
+    has(localAnswer('How are my stocks doing?', ARTHA), 'I don\'t have your stock holdings yet', 'Open **Stocks**');
+    ok(!/buy|sell/i.test(localAnswer('How are my stocks doing?', withStocks)), 'no buy/sell tips');
+  } },
+  { name: 'local/artha: Deals — cheapest, best card, memberships, coupons, alerts, usual orders and savings', fn() {
+    const deals = {
+      savedThisMonth: 312, ordersThisMonth: 4, vsNextBest: 140, overpaid: 30,
+      cards: ['HDFC Regalia Gold', 'Amazon Pay ICICI'], comparing: ['Swiggy HDFC Bank'],
+      bestCardByApp: [
+        { app: 'Swiggy', card: 'HDFC Regalia Gold', rate: 1.3, monthlySpend: 4200, orders: 12, usedCard: 'HDFC Regalia Gold', gainPerYear: 0 },
+        { app: 'Amazon', card: 'Amazon Pay ICICI', rate: 5, monthlySpend: 3100, orders: 5, usedCard: 'HDFC Regalia Gold', gainPerYear: 1450 },
+      ],
+      missingCards: [{ card: 'Swiggy HDFC Bank', bank: 'HDFC Bank', yearly: 4300, apps: ['Swiggy', 'Instamart'] }],
+      memberships: [{ name: 'Swiggy One', verdict: 'worth', savingsPerMonth: 310, costPerMonth: 117, have: false }, { name: 'Zomato Gold', verdict: 'not-worth', savingsPerMonth: 40, costPerMonth: 100, have: true }],
+      coupons: [{ app: 'Swiggy', code: 'TREAT125', title: 'Flat ₹125 off on orders above ₹399', validUntil: '2026-11-30' }],
+      watches: [{ kind: 'price', query: 'Mushroom biryani', target: 250, app: null, lastValue: 268 }],
+      usuals: [{ title: 'Mushroom Biryani', app: 'Swiggy', store: 'Behrouz Biryani', cheapest: { app: 'Zomato', final: 229 }, saving: 40 }],
+      lastSearch: { category: 'food', query: 'mushroom biryani', at: 1, top: [
+        { app: 'Zomato', store: 'Paradise', title: 'Mushroom Biryani', final: 229, payNow: 229, offers: 'TRYNEW −₹120', card: null, feesEstimated: false },
+        { app: 'Swiggy', store: 'Behrouz Biryani', title: 'Mushroom Biryani', final: 269, payNow: 280, offers: '', card: 'HDFC Regalia Gold', feesEstimated: true },
+      ] },
+    };
+    const C = { ...ARTHA, deals };
+    for (const q of ['Which card should I use on Swiggy?', 'cheapest mushroom biryani', 'Is Swiggy One worth it?', 'my coupons', 'any offers on swiggy', 'my price alerts', 'my usual orders', 'how much did deals save me']) eq(detectIntent(q, C), 'deals', q);
+    eq(detectIntent('Which card has the highest utilisation?', C), 'accounts', 'card utilisation stays accounts');
+    eq(detectIntent('how much did I spend on food?', C), 'category', 'food spend stays a category question');
+    eq(detectIntent('How much did I save?', C), 'month', 'plain savings stays the month answer');
+    has(localAnswer('cheapest mushroom biryani', C), '**Cheapest “mushroom biryani”: ₹229 on Zomato (Paradise)** — TRYNEW −₹120', 'Swiggy (Behrouz Biryani): ₹269');
+    has(localAnswer('Which card should I use on Swiggy?', C), '**On Swiggy, use HDFC Regalia Gold** — 1.3% back', 'Swiggy HDFC Bank, would earn about ₹4,300 a year');
+    has(localAnswer('which card should I use where', C), '**Best card for each app:**', 'Amazon: Amazon Pay ICICI (5%)', 'You mostly pay Amazon with HDFC Regalia Gold — switching earns about ₹1,450 more a year.');
+    has(localAnswer('Is Swiggy One worth it?', C), 'Swiggy One: **worth it** — saves about ₹310 a month vs ₹117', 'Zomato Gold: **not worth it**', '(you have it)');
+    has(localAnswer('my coupons', C), '**You have 1 coupon:**', 'Swiggy: **TREAT125** · Flat ₹125 off on orders above ₹399 (till 30 Nov)');
+    has(localAnswer('my price alerts', C), 'Mushroom biryani at ₹250 or less — now ₹268');
+    has(localAnswer('my usual orders', C), 'Mushroom Biryani (Swiggy) — cheapest last time ₹229 on Zomato, ₹40 less than usual');
+    has(localAnswer('how much did deals save me', C), '**Deals saved you ₹312 this month** on 4 orders.', '₹140 less than the next cheapest app', 'You paid ₹30 above the cheapest option');
+    has(localAnswer('cheapest pizza', ARTHA), 'I don\'t have anything from Deals yet', 'Open **Deals**');
+    has(localAnswer('cheapest pizza', { ...ARTHA, deals: { ...deals, lastSearch: null } }), 'a recent price comparison');
   } },
 
   // ---------------------------------------------------------------- offline brain: Artha Trade

@@ -5,6 +5,10 @@
 // Body:  JSON { "text": "<sms>", "sender"?: "VM-HDFCBK", "receivedStamp"?: 1732780000000 }
 //        (also accepts message/body/sms/content keys, form-encoded bodies or raw text/plain)
 // Reply: { ok, message, level: 'ok'|'warn'|'over', budget, transaction } — show `message` as a phone notification.
+//
+// Brand promo SMS (Deals → personal coupons, opt-in on the phone): the same endpoint with JSON
+// { text, sender: 'VM-SWIGGY-P', receivedAt, kind: 'offer' } saves the coupon (code, validity, app) in
+// deal_user_offers and replies { ok: true, offer: { title, code, validUntil, platform } } or { ok: true, ignored: true, reason }.
 import { parseSms } from '../public/js/core/sms-parser.js';
 import { buildTransaction, stripPrivate } from '../public/js/core/categorize.js';
 import { periodFor, startOfWeek, nowParts } from '../public/js/lib/dates.js';
@@ -72,6 +76,25 @@ function toMillis(v) {
   return Number.isFinite(d) ? d : Date.now();
 }
 
+/** Brand promo SMS → personal coupon in deal_user_offers (never a transaction). */
+async function saveOffer(res, { profile, text, sender, receivedAt, timeZone }) {
+  const deals = profile.settings && profile.settings.deals;
+  if (deals && deals.offerSms === false) return send(res, 200, { ok: true, ignored: true, reason: 'opted-out' });
+  const r = parseOfferSms({ text, sender: sender ? String(sender) : '', receivedAt, timeZone });
+  if (r.ignored) return send(res, 200, { ok: true, ignored: true, reason: r.ignored });
+  try {
+    await sb('deal_user_offers?on_conflict=user_id,id', {
+      method: 'POST',
+      body: { id: r.offer.id, user_id: profile.id, offer: r.offer, source: 'sms', sender: r.sender, valid_until: r.validUntil },
+      prefer: 'resolution=merge-duplicates,return=minimal',
+    });
+  } catch (e) {
+    console.error('[artha-ingest] offer', String((e && e.message) || e).slice(0, 200));
+    return send(res, 500, { ok: false, error: 'Could not save the offer — run supabase/deals-schema.sql in Supabase' });
+  }
+  return send(res, 200, { ok: true, offer: { title: r.title, code: r.code, validUntil: r.validUntil, platform: r.platform } });
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization, x-artha-token');
@@ -105,28 +128,8 @@ export default async function handler(req, res) {
     const tz = settings.timezone || 'Asia/Kolkata';
     setCurrency(profile.currency || 'INR', profile.locale || undefined);
 
-    if (body && body.kind === 'offer') {
-      if (settings.offerSms === false) return send(res, 200, { ok: true, ignored: true, level: 'ok', message: 'Offer SMS capture is off.' });
-      const offer = parseOfferSms(text, sender ? String(sender) : '', receivedAt);
-      if (!offer) return send(res, 200, { ok: true, ignored: true, level: 'ok', message: 'Not a brand offer — ignored.' });
-      await sb('deal_user_offers', {
-        method: 'POST',
-        body: {
-          id: uuid(),
-          user_id: uid,
-          app: offer.app,
-          code: offer.code,
-          offer_type: offer.type,
-          value: offer.value,
-          max_discount: offer.max,
-          min_spend: offer.minSpend,
-          valid_until: offer.validUntil,
-          raw_text: offer.raw,
-          source: 'sms',
-        },
-        prefer: 'return=minimal',
-      });
-      return send(res, 200, { ok: true, kind: 'offer', level: 'ok', message: `Saved coupon ${offer.code || ''} for ${offer.app}.`, offer });
+    if (String(pick(body, ['kind']) || pick(query, ['kind']) || '').toLowerCase() === 'offer') {
+      return await saveOffer(res, { profile, text, sender, receivedAt, timeZone: tz });
     }
 
     const parsed = parseSms(text, { receivedAt, timeZone: tz, sender: sender ? String(sender) : undefined });

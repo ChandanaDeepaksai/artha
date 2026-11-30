@@ -1,0 +1,3 @@
+# Local build output and the release signing key never go into git.
+signing/
+build/

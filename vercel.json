@@ -11,6 +11,46 @@
       "source": "/health",
       "destination": "/health/",
       "permanent": false
+    },
+    {
+      "source": "/split",
+      "destination": "/split/",
+      "permanent": false
+    },
+    {
+      "source": "/tax",
+      "destination": "/tax/",
+      "permanent": false
+    },
+    {
+      "source": "/vault",
+      "destination": "/vault/",
+      "permanent": false
+    },
+    {
+      "source": "/focus",
+      "destination": "/focus/",
+      "permanent": false
+    },
+    {
+      "source": "/travel",
+      "destination": "/travel/",
+      "permanent": false
+    },
+    {
+      "source": "/home",
+      "destination": "/home/",
+      "permanent": false
+    },
+    {
+      "source": "/app",
+      "destination": "/app/",
+      "permanent": false
+    },
+    {
+      "source": "/connect",
+      "destination": "/connect/",
+      "permanent": false
     }
   ],
   "headers": [
@@ -31,7 +71,7 @@
         },
         {
           "key": "Permissions-Policy",
-          "value": "camera=(), microphone=(), geolocation=()"
+          "value": "camera=(self), microphone=(), geolocation=()"
         },
         {
           "key": "Strict-Transport-Security",
@@ -53,11 +93,19 @@
       ]
     },
     {
-      "source": "/health/(.*)",
+      "source": "/downloads/(.*)\\.apk",
       "headers": [
         {
-          "key": "Permissions-Policy",
-          "value": "camera=(self), microphone=(), geolocation=()"
+          "key": "Content-Type",
+          "value": "application/vnd.android.package-archive"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"artha.apk\""
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300"
         }
       ]
     }
@@ -66,16 +114,29 @@
     "api/chat.js": {
       "maxDuration": 60
     },
-    "api/health.js": {
-      "maxDuration": 60
-    },
     "api/news.js": {
       "maxDuration": 30
+    },
+    "api/quotes.js": {
+      "maxDuration": 25
+    },
+    "api/broker.js": {
+      "maxDuration": 25
+    },
+    "api/deals.js": {
+      "maxDuration": 60
+    },
+    "api/health.js": {
+      "maxDuration": 60
     }
   },
   "crons": [
     {
-      "path": "/api/health?cron=reminders",
+      "path": "/api/deals?cron=1",
+      "schedule": "30 21 * * *"
+    },
+    {
+      "path": "/api/health?cron=1",
       "schedule": "30 1 * * *"
     }
   ]

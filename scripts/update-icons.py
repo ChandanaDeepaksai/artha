@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Refresh the Material Symbols subsets in public/index.html and public/trade/index.html.
+"""Refresh the Material Symbols subsets in public/index.html, public/trade/index.html and public/health/index.html.
 
-Both apps load only the icons they use (fast first paint). If you add new icon names in
+Each app loads only the icons it uses (fast first paint). If you add new icon names in
 the code (e.g. `icon: 'pets'`), run this from the project root:
 
     python3 scripts/update-icons.py                 # downloads the official codepoints list
@@ -18,10 +18,24 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CODEPOINTS = ('https://raw.githubusercontent.com/google/material-design-icons/master/'
               'variablefont/MaterialSymbolsRounded%5BFILL%2CGRAD%2Copsz%2Cwght%5D.codepoints')
+SHARED_LIFE_SRCS = [
+    ROOT / 'public' / 'life' / 'shell.js',
+    ROOT / 'public' / 'life' / 'store.js',
+    ROOT / 'public' / 'js' / 'components' / 'common.js',
+    ROOT / 'public' / 'js' / 'components' / 'charts.js',
+    ROOT / 'public' / 'js' / 'components' / 'assistant.js',
+]
+LIFE_MODULES = ('split', 'tax', 'vault', 'focus', 'travel', 'home')
+
 APPS = [
     ([ROOT / 'public' / 'js'], ROOT / 'public' / 'index.html'),
     ([ROOT / 'public' / 'trade' / 'js', ROOT / 'public' / 'js' / 'components' / 'assistant.js'], ROOT / 'public' / 'trade' / 'index.html'),
-    ([ROOT / 'public' / 'health' / 'js', ROOT / 'public' / 'js' / 'components' / 'assistant.js'], ROOT / 'public' / 'health' / 'index.html'),
+    ([ROOT / 'public' / 'health' / 'js'] + [ROOT / 'public' / 'js' / 'components' / f for f in ('common.js', 'charts.js', 'assistant.js')],
+     ROOT / 'public' / 'health' / 'index.html'),
+] + [
+    ([ROOT / 'public' / 'life' / 'apps' / f'{m}.js', ROOT / 'public' / 'life' / 'core' / f'{m}.js'] + SHARED_LIFE_SRCS,
+     ROOT / 'public' / m / 'index.html')
+    for m in LIFE_MODULES
 ]
 
 
@@ -44,7 +58,7 @@ def main():
         for f in files:
             src = f.read_text(encoding='utf-8')
             found.update(re.findall(r"""['"]([a-z][a-z0-9_]{1,40})['"]""", src))
-            found.update(re.findall(r'class="ms[^"]*">([a-z0-9_]+)<', src))
+            found.update(re.findall(r'class="ms[^"]*"[^>]*>([a-z0-9_]+)<', src))
         icons = sorted(n for n in found if n in valid)
         html = index.read_text(encoding='utf-8')
         html, count = re.subn(r'icon_names=[a-z0-9_,]+', 'icon_names=' + ','.join(icons), html)

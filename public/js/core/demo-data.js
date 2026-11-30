@@ -3,6 +3,18 @@ import { rng, uuid, randomToken, sum } from '../lib/util.js';
 import { periodFor, shiftPeriod, minDate, addDays, addMonths, pad, nextMonthlyDate, diffDays } from '../lib/dates.js';
 import { seedCategoriesAndRules } from './defaults.js';
 
+// [symbol, qty, avg cost, last price, previous close, name, kind] — Σ qty × last price = ₹3,45,000.
+export const DEMO_HOLDINGS = [
+  ['RELIANCE', 40, 1210, 1382.6, 1396.2, 'Reliance Industries'],
+  ['INFY', 35, 1420, 1610, 1598, 'Infosys'],
+  ['ITC', 120, 410, 405, 408, 'ITC'],
+  ['TCS', 15, 3550, 3120, 3098, 'Tata Consultancy Services'],
+  ['BHARTIARTL', 20, 1150, 2050, 2061, 'Bharti Airtel'],
+  ['LT', 10, 3300, 3950, 3922, 'Larsen & Toubro'],
+  ['HDFCBANK', 30, 790, 1003.5, 998.4, 'HDFC Bank'],
+  ['NIFTYBEES', 100, 240, 273.41, 272.1, 'Nippon India ETF Nifty 50 BeES', 'etf'],
+];
+
 export function generateDemo(today) {
   const R = rng(20261128);
   const { categories, rules } = seedCategoriesAndRules(uuid);
@@ -77,7 +89,7 @@ export function generateDemo(today) {
     transfer(D(22), '10:30', R.amount(18000, 31000, 10), 'cc_bill', 'HDFC Regalia bill', 'hdfc', 'regalia', 'netbanking');
     transfer(D(5), '09:30', R.amount(6000, 12000, 10), 'cc_bill', 'Amazon Pay ICICI bill', 'icici', 'amzcc', 'netbanking');
 
-    // Eating out & delivery (the diet category)
+    // Eating out & delivery
     const eatTarget = isNow ? 4000 * 1.14 * frac : R.amount(3500, 5200, 10) * frac;
     let eatSum = 0;
     const eats = [];
@@ -212,10 +224,15 @@ export function generateDemo(today) {
     snapshots.push({ id: uuid(), date, assets: net + liabilities, liabilities, net_worth: net });
   }
 
+  // Stocks page: sample Zerodha holdings worth exactly the "Zerodha stocks" balance at their last prices.
+  const holdings = DEMO_HOLDINGS.map(([symbol, qty, avg, ltp, prev, name, kind = 'equity']) => ({ symbol, exchange: 'NSE', isin: null, name, qty, avg, ltp, prev, kind }));
   const profile = {
     id: 'demo', name: 'Aarav', currency: 'INR', locale: 'en-IN', month_start_day: 1,
     default_upi_app: 'PhonePe', ingest_token: randomToken(), telegram_chat_id: null, seeded: true,
-    settings: { timezone: 'Asia/Kolkata', savings_target: 0.25, onboarding_dismissed: true },
+    settings: {
+      timezone: 'Asia/Kolkata', savings_target: 0.25, onboarding_dismissed: true,
+      portfolio: { brokers: { zerodha: { name: 'Zerodha', method: 'file', account_id: A.zerodha, synced_at: `${today}T09:30:00+05:30`, holdings } } },
+    },
   };
 
   return { profile, accounts, categories, rules, transactions, goals, bills, snapshots };

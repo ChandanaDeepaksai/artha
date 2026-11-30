@@ -42,14 +42,14 @@ export function generateInsights(D, state) {
     }
   }
 
-  // 2. Diet / restricted categories
+  // 2. Cut-back / watchlist categories (user-selected)
   for (const { cat, stats } of D.restricted) {
     if (stats.weekLimit && stats.weekCount > stats.weekLimit) {
       add({
-        id: `week-${cat.id}`, tone: 'alert', icon: 'no_food',
-        title: `${stats.weekCount} ${cat.name.toLowerCase()} orders this week`,
-        body: `Your limit is ${stats.weekLimit} a week. Plan home-cooked meals for the next few days — groceries cost far less per meal.`,
-        action: { label: 'Open diet tracker', href: '/budgets' }, impact: stats.weekSpend,
+        id: `week-${cat.id}`, tone: 'alert', icon: 'track_changes',
+        title: `${stats.weekCount} ${cat.name.toLowerCase()} payments this week`,
+        body: `Your weekly cap is ${stats.weekLimit}. Pausing non-essential buys for a few days brings the streak back on track.`,
+        action: { label: 'Open watchlist', href: '/budgets' }, impact: stats.weekSpend,
       });
     }
     if (stats.streak != null && stats.streak >= 3) {
@@ -63,16 +63,16 @@ export function generateInsights(D, state) {
     if (stats.monthCount >= 4 && stats.late / stats.monthCount >= 0.3) {
       add({
         id: `late-${cat.id}`, tone: 'tip', icon: 'bedtime',
-        title: `${stats.late} of ${stats.monthCount} orders were after 10 pm`,
-        body: 'Late-night orders are usually the easiest to cut. Try a kitchen-closes-at-10 rule or keep healthy snacks at home.',
-        action: { label: 'Diet tracker', href: '/budgets' }, impact: stats.monthSpend * 0.3,
+        title: `${stats.late} of ${stats.monthCount} spends in ${shortName(cat.name)} were after 10 pm`,
+        body: 'Late-night transactions are often impulse buys. Try a cool-off rule after 10 pm to curb them easily.',
+        action: { label: 'Open watchlist', href: '/budgets' }, impact: stats.monthSpend * 0.3,
       });
     }
     if (stats.monthCount >= 4 && stats.weekend / stats.monthCount >= 0.5) {
       add({
         id: `wkend-${cat.id}`, tone: 'tip', icon: 'weekend',
-        title: 'Weekends drive your food orders',
-        body: `${stats.weekend} of ${stats.monthCount} orders this month were on weekends. Meal-prep on Friday evening can break the pattern.`,
+        title: `Weekends drive your ${shortName(cat.name).toLowerCase()} spends`,
+        body: `${stats.weekend} of ${stats.monthCount} payments this month happened on weekends. Setting a weekend spend cap can break the pattern.`,
         impact: stats.monthSpend * 0.2,
       });
     }
@@ -87,12 +87,12 @@ export function generateInsights(D, state) {
     if (e + g > 2000) {
       const share = g / (e + g);
       if (share >= 0.6) {
-        add({ id: 'foodmix', tone: 'win', icon: 'nutrition', title: `${pct(share)} of food spend is groceries`, body: 'Home cooking is winning — better for your diet and your wallet.', impact: 40 });
+        add({ id: 'foodmix', tone: 'win', icon: 'nutrition', title: `${pct(share)} of food spend is groceries`, body: 'Groceries make up most of your food spend — keeping dining out costs well in check.', impact: 40 });
       } else {
         add({
           id: 'foodmix', tone: 'tip', icon: 'nutrition',
           title: `Only ${pct(share)} of food spend is groceries`,
-          body: `You spent ${money(e)} eating out vs ${money(g)} on groceries. Swapping two orders a week for home meals could save about ${money(Math.round((e / Math.max(1, D.restricted[0]?.stats.monthCount || 8)) * 8))} a month.`,
+          body: `You spent ${money(e)} eating out vs ${money(g)} on groceries. Shifting more meals home could free up about ${money(Math.round(e * 0.3))} a month.`,
           impact: e * 0.3,
         });
       }

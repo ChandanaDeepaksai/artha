@@ -7,7 +7,7 @@ import {
 import { money, pct, parseMoneyInput, currencySymbol } from '../lib/format.js';
 import { periodFor, nowParts } from '../lib/dates.js';
 import { byId } from '../lib/util.js';
-import { categorize, buildTransaction } from '../core/categorize.js';
+import { categorize, buildTransaction, suggestTransaction } from '../core/categorize.js';
 import { parseSms } from '../core/sms-parser.js';
 import { summarize, inRange } from '../core/analytics.js';
 import { UPI_APPS, METHODS, ACCOUNT_TYPES } from '../core/defaults.js';
@@ -62,9 +62,10 @@ export function TransactionModal({ tx, preset = {} }) {
   const [sms, setSms] = useState('');
   const [smsMsg, setSmsMsg] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState(null);
+  const [errors, setErrors] = useState({});
   const amountRef = useRef(null);
   const set = (patch) => setF((x) => ({ ...x, ...patch }));
+  const clearErr = (k) => setErrors((x) => (x[k] ? { ...x, [k]: '' } : x));
 
   useEffect(() => { if (!editing && amountRef.current) amountRef.current.focus(); }, []);
 
@@ -78,8 +79,13 @@ export function TransactionModal({ tx, preset = {} }) {
   const suggestion = useMemo(() => {
     if (!f.merchant || f.merchant.length < 2) return null;
     const m = categorize({ merchant: f.merchant, note: f.note, direction: f.type === 'income' ? 'credit' : 'debit' }, s.rules, s.categories);
-    return m && cats.some((c) => c.id === m.category.id) ? m : null;
-  }, [f.merchant, f.type, s.rules, s.categories, cats]);
+    if (m && cats.some((c) => c.id === m.category.id)) return m;
+    const h = suggestTransaction({ merchant: f.merchant, note: f.note, amount: parseMoneyInput(f.amount), type: f.type, date: f.date, time: f.time, method: f.method }, s.categories, s.transactions, { userName: (s.profile && s.profile.name) || '' });
+    if (h && h.category && h.confidence !== 'low' && cats.some((c) => c.id === h.category.id)) {
+      return { category: h.category, keyword: h.reason, fromHeuristic: true };
+    }
+    return null;
+  }, [f.merchant, f.note, f.amount, f.type, f.date, f.time, f.method, s.rules, s.categories, s.transactions, cats]);
 
   useEffect(() => {
     if (!manualCat) set({ category_id: suggestion ? suggestion.category.id : null });
@@ -107,11 +113,12 @@ export function TransactionModal({ tx, preset = {} }) {
     return { spent, lim, ratio: spent / lim };
   }, [f.type, cat, amount, f.date, s.transactions]);
 
-  const learnable = f.merchant && cat && f.type !== 'transfer' && (!suggestion || suggestion.category.id !== cat.id);
+  const learnable = f.merchant && cat && f.type !== 'transfer' && (!suggestion || suggestion.fromHeuristic || suggestion.category.id !== cat.id);
 
   function fillFromSms() {
+    if (!sms.trim()) { setErrors((x) => ({ ...x, sms: 'Paste a bank or card SMS first' })); return; }
     const parsed = parseSms(sms, { timeZone: settings.timezone || undefined });
-    if (!parsed) { setSmsMsg({ tone: 'warn', text: "That doesn't look like a completed bank transaction (OTPs, requests and reminders are ignored)." }); return; }
+    if (!parsed) { setErrors((x) => ({ ...x, sms: "That doesn't look like a completed bank transaction (OTPs, requests and reminders are ignored)." })); return; }
     const t = buildTransaction(parsed, { rules: s.rules, categories: s.categories, accounts: s.accounts, defaultUpiApp: s.profile && s.profile.default_upi_app, raw: sms, source: 'manual' });
     setF((x) => ({
       ...x, type: t.type, amount: String(t.amount), merchant: t.merchant || '', category_id: t.category_id,
@@ -125,9 +132,11 @@ export function TransactionModal({ tx, preset = {} }) {
 
   async function submit(e) {
     if (e) e.preventDefault();
-    setErr(null);
-    if (!(amount > 0)) { setErr('Enter an amount greater than zero'); return; }
-    if (f.type === 'transfer' && !f.account_id && !f.to_account_id) { setErr('Pick at least one account for a transfer'); return; }
+    const next = {};
+    if (!(amount > 0)) next.amount = 'Enter an amount greater than 0';
+    if (f.type === 'transfer' && !f.account_id && !f.to_account_id) next.account = 'Pick at least one account for a transfer';
+    setErrors(next);
+    if (Object.keys(next).length) return;
     setBusy(true);
     const row = {
       type: f.type, amount: Math.round(amount * 100) / 100, merchant: f.merchant.trim() || (cat ? cat.name : 'Untitled'),
@@ -142,7 +151,7 @@ export function TransactionModal({ tx, preset = {} }) {
       if (remember && learnable) await learnRule(row.merchant, row.category_id, { applyToPast: true });
       closeModal();
     } catch (ex) {
-      setErr(ex.message || 'Could not save');
+      setErrors({ form: ex.message || 'Could not save' });
     } finally {
       setBusy(false);
     }
@@ -155,28 +164,35 @@ export function TransactionModal({ tx, preset = {} }) {
     deleteTransaction(tx.id);
   }
 
+  const splitHref = editing && tx.type === 'expense'
+    ? `split/${s.mode === 'demo' ? '?demo' : ''}#/?fromTx=${encodeURIComponent(tx.id)}`
+    : null;
+
   const footer = html`
     ${editing && html`<${Button} variant="danger" class="left" icon="delete" onClick=${remove}>Delete<//>`}
+    ${splitHref && html`<a class="btn btn-soft" href=${splitHref} title="Split this expense with friends in Artha Split"><${Icon} name="group" size=${16} />Split bill</a>`}
     <${Button} variant="ghost" onClick=${closeModal}>Cancel<//>
     <${Button} variant="primary" icon="check" loading=${busy} onClick=${submit}>${editing ? 'Save changes' : 'Add transaction'}<//>`;
 
   return html`<${Modal} title=${editing ? 'Edit transaction' : 'New transaction'} onClose=${closeModal} footer=${footer}>
-    <form onSubmit=${submit} class="col gap-16" autocomplete="off">
-      <${Segmented} block class="expense" options=${TYPE_OPTS} value=${f.type} onChange=${(v) => set({ type: v })} label="Transaction type" />
+    <form noValidate onSubmit=${submit} class="col gap-16" autocomplete="off">
+      <${Segmented} block class="expense" options=${TYPE_OPTS} value=${f.type} onChange=${(v) => { set({ type: v }); clearErr('account'); }} label="Transaction type" />
 
       <div class="amount-field">
         <span class="cur">${currencySymbol()}</span>
-        <input ref=${amountRef} id="tx-amount" inputmode="decimal" placeholder="0" value=${f.amount} aria-label="Amount"
+        <input ref=${amountRef} id="tx-amount" inputmode="decimal" placeholder="0" value=${f.amount} aria-label="Amount" aria-invalid=${!!errors.amount}
           style=${`width:${Math.max(1, (f.amount || '0').length) + 0.6}ch`}
-          onInput=${(e) => set({ amount: e.currentTarget.value.replace(/[^0-9.,]/g, '') })} />
+          onInput=${(e) => { set({ amount: e.currentTarget.value.replace(/[^0-9.,]/g, '') }); clearErr('amount'); }} />
       </div>
+      ${errors.amount && html`<div class="field-err-center" role="alert">${errors.amount}</div>`}
 
       ${!editing && html`<div class="center" style="margin-top:-8px">
         ${showSms ? html`<div class="col gap-8" style="text-align:left">
-          <textarea class="textarea" id="tx-sms" rows="3" placeholder="Paste a bank / card SMS here, e.g. 'Rs.450.00 debited from A/c XX4521 to VPA swiggy@icici …'" value=${sms} onInput=${(e) => setSms(e.currentTarget.value)}></textarea>
+          <textarea class="textarea" id="tx-sms" rows="3" aria-label="Bank SMS" aria-invalid=${!!errors.sms} placeholder="Paste a bank / card SMS here, e.g. 'Rs.450.00 debited from A/c XX4521 to VPA swiggy@icici …'" value=${sms} onInput=${(e) => { setSms(e.currentTarget.value); clearErr('sms'); }}></textarea>
+          ${errors.sms && html`<span class="field-error" role="alert">${errors.sms}</span>`}
           <div class="row" style="justify-content:flex-end">
             <${Button} variant="ghost" size="sm" onClick=${() => setShowSms(false)}>Cancel<//>
-            <${Button} variant="soft" size="sm" icon="auto_awesome" onClick=${fillFromSms} disabled=${!sms.trim()}>Fill from SMS<//>
+            <${Button} variant="soft" size="sm" icon="auto_awesome" onClick=${fillFromSms}>Fill from SMS<//>
           </div>
         </div>` : html`<button type="button" class="link-btn small" onClick=${() => setShowSms(true)}><span class="row gap-4" style="display:inline-flex"><${Icon} name="sms" size=${16} /> Paste a bank SMS instead</span></button>`}
         ${smsMsg && html`<div class=${cx('callout', smsMsg.tone, 'mt-8')} style="text-align:left"><${Icon} name=${smsMsg.tone === 'pos' ? 'check_circle' : 'info'} /><span>${smsMsg.text}</span></div>`}
@@ -204,16 +220,16 @@ export function TransactionModal({ tx, preset = {} }) {
       ${impact && html`<div class=${cx('callout', impact.ratio >= 1 ? 'neg' : impact.ratio >= (Number(cat.alert_at) || 80) / 100 ? 'warn' : 'pos')}>
         <${Icon} name=${impact.ratio >= 1 ? 'error' : impact.ratio >= 0.8 ? 'warning' : 'check_circle'} fill />
         <span>${impact.ratio >= 1
-          ? html`This takes <b>${cat.name}</b> to ${money(impact.spent)} — <b>${pct(impact.ratio)}</b> of your ${money(impact.lim)} budget.${cat.is_restricted ? ' This is one of your cut-back categories — sure about this one?' : ''}`
+          ? html`This takes <b>${cat.name}</b> to ${money(impact.spent)} — <b>${pct(impact.ratio)}</b> of your ${money(impact.lim)} budget.${cat.is_restricted ? ' This category is on your cut-back watchlist — sure about this one?' : ''}`
           : html`<b>${cat.name}</b> will be at ${money(impact.spent)} of ${money(impact.lim)} (${pct(impact.ratio)}).`}</span>
       </div>`}
 
       <div class="form-grid">
-        <${Field} label=${f.type === 'transfer' ? 'From account' : f.type === 'income' ? 'Into account' : 'Paid from'} htmlFor="tx-account">
-          <${AccountSelect} id="tx-account" accounts=${s.accounts} value=${f.account_id} onChange=${(v) => set({ account_id: v })} />
+        <${Field} label=${f.type === 'transfer' ? 'From account' : f.type === 'income' ? 'Into account' : 'Paid from'} htmlFor="tx-account" error=${errors.account}>
+          <${AccountSelect} id="tx-account" accounts=${s.accounts} value=${f.account_id} onChange=${(v) => { set({ account_id: v }); clearErr('account'); }} />
         <//>
         ${f.type === 'transfer' ? html`<${Field} label="To account" htmlFor="tx-to">
-          <${AccountSelect} id="tx-to" accounts=${s.accounts} value=${f.to_account_id} onChange=${(v) => set({ to_account_id: v })} filter=${(a) => a.id !== f.account_id} />
+          <${AccountSelect} id="tx-to" accounts=${s.accounts} value=${f.to_account_id} onChange=${(v) => { set({ to_account_id: v }); clearErr('account'); }} filter=${(a) => a.id !== f.account_id} />
         <//>` : html`<${Field} label="Payment method" htmlFor="tx-method">
           <select id="tx-method" class="select" value=${f.method} onChange=${(e) => set({ method: e.currentTarget.value })}>
             ${METHODS.map((m) => html`<option value=${m.id}>${m.label}</option>`)}
@@ -230,7 +246,7 @@ export function TransactionModal({ tx, preset = {} }) {
         <${Field} label="Note" class="full" htmlFor="tx-note"><input id="tx-note" class="input" placeholder="Optional" value=${f.note} onInput=${(e) => set({ note: e.currentTarget.value })} /><//>
         <div class="full"><${Toggle} id="tx-affects" checked=${f.affects_balance} onChange=${(v) => set({ affects_balance: v })} label="Update account balances" /></div>
       </div>
-      ${err && html`<div class="callout neg"><${Icon} name="error" /><span>${err}</span></div>`}
+      ${errors.form && html`<div class="callout neg"><${Icon} name="error" /><span>${errors.form}</span></div>`}
       <button type="submit" class="hidden">Save</button>
     </form>
   <//>`;

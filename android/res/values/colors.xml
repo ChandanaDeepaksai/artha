@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand palette (matches the web app: theme_color #0e5a4a, background #f6f5f1). -->
+    <color name="brand">#FF0E5A4A</color>
+    <color name="brand_gold">#FFE9CF8F</color>
+    <color name="surface">#FFF6F5F1</color>
+    <color name="ink">#FF1B2A26</color>
+    <color name="ink_muted">#FF5F6B67</color>
+    <color name="ic_launcher_background">#FF0E5A4A</color>
+</resources>

@@ -1,7 +1,9 @@
 // What the AI assistant knows about you in Artha: a compact summary built from the store (never raw SMS).
-import { getState, getDerived, tradingSource } from './store.js';
+import { getState, getDerived, tradingSource, getPortfolio, getQuotes } from './store.js';
 import { loadTradingSummary } from './trading.js';
+import { dealsAssistantContext } from './deals.js';
 import { goalInfo } from '../core/analytics.js';
+import { portfolioSummary } from '../core/holdings.js';
 import { forecastCashflow, debtsFromAccounts, compareDebtStrategies, freedomInputs, freedomPlan } from '../core/planner.js';
 import { loadPlanPrefs, forecastPrefs, freedomPrefs } from './plan-prefs.js';
 import { money } from '../lib/format.js';
@@ -80,8 +82,28 @@ export function arthaContext() {
     insights: (D.insights || []).slice(0, 8).map((i) => ({ title: i.title, body: i.body, tone: i.tone })),
     healthScore: D.health ? D.health.score : null,
     ...planContext(s, D),
+    stocks: stocksContext(),
+    deals: dealsAssistantContext(),
     trading: trading && trading.connected ? { equity: trading.equity, mode: trading.mode, todayPnl: trading.today, mtdPnl: trading.mtd, winRate: trading.winRate, open: trading.open, fx: trading.fx } : null,
   };
+}
+
+/** Stock holdings from the Stocks page (every connected broker), valued with the latest prices. Never throws. */
+function stocksContext() {
+  try {
+    const pf = getPortfolio();
+    if (!Object.keys(pf.brokers).length) return null;
+    const q = getQuotes();
+    const p = portfolioSummary(pf.brokers, q.quotes, q.resolved);
+    if (!p.count) return null;
+    const r4 = (n) => (n == null || !Number.isFinite(n) ? null : Math.round(n * 10000) / 10000); // fractions: 0.0123 = 1.23%
+    return {
+      value: r0(p.value), invested: r0(p.invested), pnl: r0(p.pnl), pnlPct: r4(p.pnlPct), today: r0(p.day), todayPct: r4(p.dayPct),
+      livePrices: p.rows.some((r) => r.live), holdings: p.count,
+      brokers: p.byBroker.map((b) => ({ name: b.meta.name || b.broker.name, value: r0(b.value), holdings: b.count, syncedAt: b.meta.synced_at || null })),
+      top: p.combined.slice(0, 8).map((h) => ({ name: h.name, symbol: h.symbol || null, qty: h.qty, value: r0(h.value), pnlPct: r4(h.pnlPct), todayPct: r4(h.dayPct), weight: r4(h.weight) })),
+    };
+  } catch { return null; }
 }
 
 /** Planner summaries — cash-flow forecast, debt payoff, financial freedom. Best effort; never throws. */

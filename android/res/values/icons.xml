@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Launcher icons for API 24-25 are plain VectorDrawables (aliases below);
+      API 26+ uses the adaptive icons in mipmap-anydpi-v26/.
+    -->
+    <item name="ic_launcher" type="mipmap">@drawable/ic_artha_badge</item>
+    <item name="ic_launcher_round" type="mipmap">@drawable/ic_artha_badge_round</item>
+</resources>

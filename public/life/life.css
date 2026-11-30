@@ -1,0 +1,133 @@
+/* ==========================================================================
+   Artha Life Suite — shared styles for Split, Tax, Vault, Focus, Travel, Home
+   Built directly on top of Artha's light design system (../css/app.css).
+   ========================================================================== */
+.l-app .main { padding-bottom: 48px; }
+.l-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.l-kpis.c3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.l-kpis.c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.l-kpi { display: flex; flex-direction: column; gap: 4px; padding: 18px 20px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-xs); min-width: 0; }
+.l-kpi .label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.l-kpi .l-ic { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; background: var(--brand-tint); color: var(--brand); flex-shrink: 0; }
+.l-kpi .l-ic .ms { font-size: 18px; }
+.l-kpi .v { font-family: var(--font-num); font-size: 26px; font-weight: 660; letter-spacing: -0.03em; line-height: 1.15; font-variant-numeric: tabular-nums lining-nums; margin-top: 2px; }
+.l-kpi .sub { font-size: 12px; color: var(--muted); }
+.l-kpi.pos .v { color: var(--pos); }
+.l-kpi.neg .v { color: var(--neg); }
+.l-kpi.warn .v { color: var(--warn); }
+
+/* hero banner matching Artha Net Worth / Deals hero */
+.l-hero {
+  position: relative; overflow: hidden; border: 0; color: #f4f7f5;
+  background: radial-gradient(110% 130% at 95% -10%, rgba(233, 207, 143, 0.22), transparent 55%),
+    linear-gradient(135deg, #0b4a3d 0%, #116855 60%, #197861 100%);
+  box-shadow: 0 22px 46px -26px rgba(10, 62, 50, 0.65);
+}
+.l-hero .label { color: rgba(244, 247, 245, 0.72); }
+.l-hero .h-val { font-family: var(--font-num); font-size: clamp(28px, 3.8vw, 40px); font-weight: 680; letter-spacing: -0.04em; line-height: 1.08; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.l-hero .h-sub { color: rgba(244, 247, 245, 0.8); font-size: 13.5px; margin-top: 6px; max-width: 680px; }
+.l-hero .h-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+/* switcher strip in sidebar footer */
+.l-apps-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 4px; }
+.l-apps-grid a {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border-radius: 9px;
+  font-size: 12px; font-weight: 600; color: var(--ink-2); text-decoration: none;
+}
+.l-apps-grid a:hover { background: rgba(21, 23, 26, 0.05); color: var(--ink); text-decoration: none; }
+.l-apps-grid a.active { background: var(--brand-tint); color: var(--brand); }
+.l-apps-grid a .ms { font-size: 16px; color: var(--muted); }
+.l-apps-grid a.active .ms { color: var(--brand); }
+
+/* sign-in & error */
+.l-auth { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); padding: 32px 18px; min-height: 100vh; }
+.l-auth-card { width: min(420px, 100%); display: flex; flex-direction: column; gap: 16px; padding: 28px; }
+.l-auth-card .brand { padding: 0; }
+.l-sheet-row { border: 0; background: none; width: 100%; text-align: left; color: var(--ink); font: inherit; }
+
+/* key-value comparison & tables */
+.l-kv { display: grid; gap: 8px; font-size: 13.5px; }
+.l-kv > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 5px 0; border-bottom: 1px dashed var(--line); }
+.l-kv > div:last-child { border-bottom: 0; }
+.l-kv > div.tot { border-top: 1.5px solid var(--line-2); border-bottom: 0; padding-top: 10px; font-weight: 700; font-size: 14.5px; }
+.l-kv b { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+
+.l-tbl-wrap { overflow-x: auto; margin: 0 -4px; padding: 0 4px; }
+.l-tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.l-tbl th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 650; padding: 8px 10px; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
+.l-tbl td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.l-tbl tr:last-child td { border-bottom: 0; }
+.l-tbl .r { text-align: right; font-variant-numeric: tabular-nums; }
+.l-tbl tr.win { background: var(--pos-tint); }
+
+/* callouts & notice strips */
+.l-note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; color: var(--ink-2); line-height: 1.45; }
+.l-note .ms { color: var(--brand); font-size: 20px; margin-top: 1px; }
+.l-note.pos { background: var(--pos-tint); border-color: transparent; color: #0f5a43; }
+.l-note.pos .ms { color: var(--pos); }
+.l-note.warn { background: var(--warn-tint); border-color: transparent; color: #7a5208; }
+.l-note.warn .ms { color: var(--warn); }
+.l-note.neg { background: var(--neg-tint); border-color: transparent; color: #8c2f18; }
+.l-note.neg .ms { color: var(--neg); }
+.l-note.gold { background: var(--gold-tint); border-color: transparent; color: #614812; }
+.l-note.gold .ms { color: var(--gold); }
+
+/* Split: QR settle box & participant chips */
+.l-qr-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; border-radius: 16px; background: #fff; border: 1px solid var(--line); }
+.l-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.l-chip-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 99px;
+  border: 1px solid var(--line-2); background: var(--surface); font-size: 13px; font-weight: 600; color: var(--ink-2); cursor: pointer;
+}
+.l-chip-btn.on { background: var(--brand-tint); border-color: color-mix(in srgb, var(--brand) 45%, white); color: var(--brand); }
+
+/* Tax: regime comparison cards */
+.l-regime-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.l-regime { padding: 18px; border-radius: 18px; border: 1.5px solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 12px; }
+.l-regime.best { border-color: var(--pos); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pos) 12%, transparent); }
+.l-regime-amt { font-family: var(--font-num); font-size: 30px; font-weight: 680; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+
+/* Focus: Pomodoro timer & habit matrix */
+.l-pomo { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 12px 0; text-align: center; }
+.l-pomo-time { font-family: var(--font-num); font-size: 46px; font-weight: 680; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; line-height: 1; }
+.l-habit-row { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); }
+.l-habit-row.done { background: color-mix(in srgb, var(--pos-tint) 55%, white); border-color: color-mix(in srgb, var(--pos) 28%, white); }
+.l-habit-chk {
+  width: 28px; height: 28px; border-radius: 9px; border: 1.5px solid var(--line-2); background: var(--surface);
+  display: grid; place-items: center; cursor: pointer; flex-shrink: 0; color: var(--muted);
+}
+.l-habit-chk.on { background: var(--pos); border-color: var(--pos); color: #fff; }
+.l-habit-chk:disabled { cursor: default; opacity: 0.9; }
+.l-dots { display: flex; gap: 4px; align-items: center; }
+.l-dots i { width: 10px; height: 10px; border-radius: 3px; background: var(--bg-3); display: block; }
+.l-dots i.on { background: var(--pos); }
+.l-moods { display: flex; gap: 8px; flex-wrap: wrap; }
+.l-mood {
+  display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 12px;
+  border: 1px solid var(--line-2); background: var(--surface); cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-2);
+}
+.l-mood.on { background: var(--brand-tint); border-color: var(--brand-300); color: var(--brand); }
+
+/* Vault: print-ready Emergency Binder */
+.l-disclaimer { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 24px auto 0; max-width: 780px; text-align: center; font-size: 12px; color: var(--faint); }
+.l-disclaimer .ms { color: var(--brand-300); }
+
+@media (max-width: 1100px) {
+  .l-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .l-kpis.c3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .l-regime-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 1020px) {
+  .l-apps-wrap { display: none; }
+}
+@media (max-width: 760px) {
+  .l-kpis, .l-kpis.c3, .l-kpis.c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .l-kpi { padding: 14px; }
+  .l-kpi .v { font-size: 21px; }
+}
+@media print {
+  .sidebar, .topbar, .bottom-nav, .demo-banner, .ai-fab, .no-print { display: none !important; }
+  .app { display: block !important; }
+  .page { padding: 0 !important; max-width: none !important; }
+  .card { box-shadow: none !important; break-inside: avoid; }
+}

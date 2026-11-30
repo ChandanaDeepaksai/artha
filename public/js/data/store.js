@@ -2,12 +2,14 @@
 import { useEffect, useReducer } from '../lib/ui.js';
 import { createLocalRepo, DEMO_USER } from './local-repo.js';
 import { createCloudRepo } from './cloud-repo.js';
-import { uuid, debounce, byId } from '../lib/util.js';
+import { uuid, debounce, byId, randomToken } from '../lib/util.js';
 import { todayStr, periodFor, startOfWeek, advanceByFrequency, nextMonthlyDate, addDays } from '../lib/dates.js';
-import { setCurrency, money, pct } from '../lib/format.js';
+import { setCurrency, money, pct, plural } from '../lib/format.js';
 import { derive, netWorth, summarize, inRange } from '../core/analytics.js';
 import { generateInsights } from '../core/insights.js';
 import { suggestKeyword, recategorize, stripPrivate } from '../core/categorize.js';
+import { connectAndroid, readSmsHistory } from '../lib/android.js';
+import { brokerById, valueHoldings, quoteSymbol } from '../core/holdings.js';
 
 const EMPTY = { profile: null, accounts: [], categories: [], rules: [], transactions: [], goals: [], bills: [], snapshots: [] };
 
@@ -139,7 +141,7 @@ export async function boot() {
       if (session && localStorage.getItem('artha.mode') !== 'demo') return enterCloud(session.user);
     } catch (e) {
       console.error(e);
-      setState({ error: 'Could not connect to Supabase. Check SUPABASE_URL / SUPABASE_ANON_KEY.' });
+      setState({ error: "Couldn't connect to your account right now. Check your internet connection and try again." });
     }
   }
   if (new URLSearchParams(location.search).has('demo')) {
@@ -526,7 +528,22 @@ export async function updateSettings(patch) {
 export async function regenerateToken() {
   const token = await repo.regenerateToken();
   setData({ profile: { ...state.profile, ingest_token: token } });
-  toast('New capture key generated — update your phone automation', { tone: 'success', icon: 'key' });
+  // The Android app (if this page runs inside it) switches to the new link right away.
+  const app = connectAndroid(token);
+  toast(app ? 'New capture link made — this phone is already using it' : 'New capture link made — update any other SMS app that uses it', { tone: 'success', icon: 'key' });
+}
+
+/** Android app only: read the last `days` days of bank SMS from the phone and open the import preview. */
+export async function importFromPhone(days = 90) {
+  try {
+    const items = await readSmsHistory(days);
+    if (!items.length) { toast(`No bank or card SMS found in the last ${days} days`, { icon: 'info' }); return 0; }
+    openModal('import', { messages: items, title: 'Import from this phone' });
+    return items.length;
+  } catch (e) {
+    toast((e && e.message) || 'Could not read messages', { tone: 'error', icon: 'error' });
+    return 0;
+  }
 }
 
 export function exportJSON() {
@@ -579,6 +596,158 @@ export async function wipeAllData() {
     applyLoaded(await repo.loadAll(state.user));
   }
   toast('All transactions, accounts, goals and bills were deleted', { icon: 'delete_forever' });
+}
+
+// ---------------------------------------------------------------- stocks (broker holdings)
+// Holdings live in profile.settings.portfolio.brokers[brokerId] = { name, method, account_id, synced_at, holdings: [...] }.
+// Each broker also gets an "investment" account (e.g. "Zerodha · Stocks") whose balance follows the live value,
+// so stocks count towards net worth, allocation, the planner and the assistant automatically.
+export const getPortfolio = () => {
+  const p = (state.profile && state.profile.settings && state.profile.settings.portfolio) || {};
+  return { ...p, brokers: p.brokers || {} };
+};
+
+let quoteState = (() => {
+  try {
+    const c = JSON.parse(localStorage.getItem('artha.quotes') || 'null');
+    if (c && Date.now() - c.at < 12 * 3600 * 1000) return { quotes: c.quotes || {}, resolved: c.resolved || {}, at: 0, savedAt: c.at, loading: false, error: null };
+  } catch { /* ignore */ }
+  return { quotes: {}, resolved: {}, at: 0, savedAt: 0, loading: false, error: null };
+})();
+export const getQuotes = () => quoteState;
+
+const HOLDING_KEYS = ['symbol', 'exchange', 'isin', 'name', 'qty', 'avg', 'ltp', 'prev', 'kind'];
+const cleanHolding = (h) => Object.fromEntries(HOLDING_KEYS.map((k) => [k, h[k] ?? null]));
+
+/** Fetch live prices for every holding (at most every 5 minutes unless forced). */
+export async function refreshQuotes({ force = false } = {}) {
+  const all = Object.values(getPortfolio().brokers).flatMap((b) => b.holdings || []);
+  if (!all.length || quoteState.loading) return quoteState;
+  if (!force && Date.now() - quoteState.at < 5 * 60 * 1000) return quoteState;
+  const symbols = [...new Set(all.map(quoteSymbol).filter(Boolean))];
+  const isins = [...new Set(all.filter((h) => !quoteSymbol(h) && h.isin).map((h) => h.isin))];
+  quoteState = { ...quoteState, loading: true, error: null };
+  emit();
+  try {
+    const qs = new URLSearchParams();
+    if (symbols.length) qs.set('symbols', symbols.join(','));
+    if (isins.length) qs.set('isins', isins.join(','));
+    const r = await fetch(`api/quotes?${qs}`);
+    if (!r.ok) throw new Error(r.status === 404 ? 'Live prices aren’t available on this preview — showing the last known prices.' : 'Live prices are unavailable right now — showing the last known prices.');
+    const d = await r.json();
+    quoteState = { quotes: { ...quoteState.quotes, ...(d.quotes || {}) }, resolved: { ...quoteState.resolved, ...(d.resolved || {}) }, at: Date.now(), savedAt: Date.now(), loading: false, error: null };
+    try { localStorage.setItem('artha.quotes', JSON.stringify({ quotes: quoteState.quotes, resolved: quoteState.resolved, at: quoteState.at })); } catch { /* full */ }
+    await syncStockAccounts();
+  } catch (e) {
+    quoteState = { ...quoteState, loading: false, error: (e && e.message) || 'Prices unavailable', at: Date.now() };
+  }
+  emit();
+  return quoteState;
+}
+
+/** Keep each broker's investment account in step with the live value of its holdings. */
+async function syncStockAccounts() {
+  if (!repo || state.phase !== 'ready') return;
+  for (const b of Object.values(getPortfolio().brokers)) {
+    const acc = b.account_id && state.accounts.find((a) => a.id === b.account_id);
+    if (!acc) continue;
+    const value = Math.round(valueHoldings(b.holdings || [], quoteState.quotes, quoteState.resolved).reduce((a, r) => a + r.value, 0));
+    if (Math.abs((Number(acc.balance) || 0) - value) < Math.max(1, value * 0.001)) continue;
+    try { await saveRow('accounts', { ...acc, balance: value }); } catch { /* shown by saveRow */ }
+  }
+  scheduleSnapshot();
+}
+
+/** Save (replace) a broker's holdings and its linked investment account. */
+export async function saveBrokerHoldings(brokerId, holdings, { method = 'file' } = {}) {
+  const b = brokerById(brokerId);
+  const pf = getPortfolio();
+  const prev = pf.brokers[brokerId] || {};
+  const list = holdings.map(cleanHolding);
+  const value = Math.round(valueHoldings(list, quoteState.quotes, quoteState.resolved).reduce((a, r) => a + r.value, 0));
+  let account = prev.account_id && state.accounts.find((a) => a.id === prev.account_id);
+  if (!account) account = state.accounts.find((a) => a.type === 'investment' && /stock|equit|share/i.test(a.subtype || a.name || '') && String(a.institution || '').toLowerCase() === b.name.toLowerCase());
+  if (account) account = await saveRow('accounts', { ...account, balance: value });
+  else account = await saveRow('accounts', { type: 'investment', subtype: 'Stocks', institution: b.name, name: `${b.name} · Stocks`, balance: value, include_in_networth: true, archived: false, sort: state.accounts.length });
+  const entry = { name: b.name, method, account_id: account.id, synced_at: new Date().toISOString(), holdings: list };
+  await updateSettings({ portfolio: { ...pf, brokers: { ...pf.brokers, [brokerId]: entry } } });
+  scheduleSnapshot();
+  toast(`${b.name}: ${plural(list.length, 'holding')} saved · ${money(value)}`, { tone: 'success', icon: 'monitoring' });
+  refreshQuotes({ force: true });
+  return entry;
+}
+
+// Live broker connections go through our own /api/broker function (the broker app's secret stays on the server).
+async function accessToken() {
+  if (state.mode !== 'cloud' || !cloud) return null;
+  try { const { data } = await cloud.sb.auth.getSession(); return data.session ? data.session.access_token : null; } catch { return null; }
+}
+async function brokerApi(body) {
+  const token = await accessToken();
+  if (!token) throw new Error('Sign in to connect a broker');
+  const r = await fetch('api/broker', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ ...body, origin: location.origin }) });
+  let d = null;
+  try { d = await r.json(); } catch { d = null; }
+  if (!r.ok) throw new Error((d && d.error) || (r.status === 404 ? 'Broker connections aren’t available on this site yet' : `The broker connection failed (${r.status})`));
+  return d;
+}
+
+/** Step 1 of a live connection: go to the broker's own login page (it comes back to /connect/). */
+export async function startBrokerLogin(brokerId) {
+  const stateParam = `${brokerId}.${randomToken(12)}`;
+  // localStorage (not sessionStorage): the Android app may be restarted while you're on the broker's page.
+  try { localStorage.setItem('artha.broker.state', JSON.stringify({ state: stateParam, at: Date.now() })); } catch { /* private mode */ }
+  const d = await brokerApi({ action: 'login', broker: brokerId, state: stateParam });
+  if (!d || !d.url) throw new Error('Could not start the broker login');
+  location.href = d.url;
+}
+
+/** Step 2: back on #/stocks?connect=<broker>&code=… → fetch holdings once and save them. */
+export async function completeBrokerLogin(query) {
+  const brokerId = String(query.connect || '');
+  const b = brokerById(brokerId);
+  if (query.error || !query.code) {
+    toast(`${b.name} connection didn't finish${query.error ? ` — ${String(query.error).slice(0, 80)}` : ''}. Please try again.`, { tone: 'warn', icon: 'link_off', duration: 6000 });
+    return;
+  }
+  let expected = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem('artha.broker.state') || 'null');
+    localStorage.removeItem('artha.broker.state');
+    if (saved && Date.now() - saved.at < 20 * 60 * 1000) expected = saved.state;
+  } catch { /* ignore */ }
+  if (!expected || expected !== query.state) {
+    // Returned in a different browser/tab: ask before importing anything.
+    const ok = await confirmDialog({ title: `Import holdings from ${b.name}?`, body: `You just logged in to ${b.name}. Import your holdings into Artha now?`, confirmLabel: 'Import holdings' });
+    if (!ok) return;
+  }
+  try {
+    toast(`Fetching your ${b.name} holdings…`, { icon: 'sync' });
+    const d = await brokerApi({ action: 'holdings', broker: brokerId, code: query.code });
+    const holdings = (d && d.holdings) || [];
+    if (!holdings.length) { toast(`${b.name} didn't return any holdings`, { icon: 'info' }); return; }
+    await saveBrokerHoldings(brokerId, holdings, { method: 'api' });
+  } catch (e) {
+    toast((e && e.message) || 'Could not fetch holdings', { tone: 'error', icon: 'error', duration: 7000 });
+  }
+}
+
+/** Token-based brokers (e.g. Dhan): read holdings once with a token the user pastes; nothing is stored. */
+export async function connectWithToken(brokerId, creds) {
+  const d = await brokerApi({ action: 'holdings', broker: brokerId, ...creds });
+  return (d && d.holdings) || [];
+}
+
+/** Forget a broker; its investment account is removed too so net worth doesn't keep a stale value. */
+export async function removeBroker(brokerId) {
+  const pf = getPortfolio();
+  const entry = pf.brokers[brokerId];
+  if (!entry) return;
+  const brokers = { ...pf.brokers };
+  delete brokers[brokerId];
+  await updateSettings({ portfolio: { ...pf, brokers } });
+  if (entry.account_id && state.accounts.some((a) => a.id === entry.account_id)) await deleteAccount(entry.account_id);
+  toast(`${entry.name || brokerById(brokerId).name} disconnected`, { icon: 'link_off' });
 }
 
 /** Utility for pages: quick filters that need "yesterday" etc. */

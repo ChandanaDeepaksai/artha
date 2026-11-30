@@ -1,20 +1,30 @@
-// Terminal: live chart with indicators, order ticket, technical read and positions.
+// Terminal: live chart with indicators, order ticket, order book & trades, technical read, key levels and positions.
 import { html, useState, useMemo, useCallback, useRef, useEffect } from '../../../js/lib/ui.js';
 import { useT, setResolution, prices, equityNow, openPriceAlert } from '../store.js';
 import { Panel, Seg, Icon, Badge, Coin, Pnl, Flash, Empty } from '../kit.js';
 import { PriceChart, RES_OPTIONS, createSync } from '../components/chart.js';
 import { IndicatorDeck } from '../components/indicators.js';
 import { chartColors, alpha } from '../theme.js';
-import { setAssistantChart } from '../assistant-context.js';
+import { setAssistantChart, setAssistantDesk } from '../assistant-context.js';
 import { NewsMini } from './news.js';
 import { Ticket } from '../components/ticket.js';
+import { OrderBook } from '../components/orderbook.js';
+import { KeyLevelsPanel, useKeyLevels, LEVELS_ON_CHART_KEY } from '../components/levels-panel.js';
 import { PositionsTable, PlansTable, EventsFeed } from '../components/tables.js';
 import { confluence, summarize, swingLevels } from '../core/indicators.js';
-import { MARKETS, fmtPrice, fmtUsd, fmtPct } from '../core/markets.js';
+import { chartLevels } from '../core/levels.js';
+import { MARKETS, fmtPrice, fmtUsd, fmtPct, roundToTick } from '../core/markets.js';
 import { liquidationPrice } from '../core/risk.js';
 import { ACTIVE_STATUSES } from '../core/engine.js';
 
 const WORKING = ['pending_approval', 'approved', 'placed'];
+
+/** A big dollar amount with the cents set smaller ("$10,974" + ".80"), the way trading apps show balances. */
+export function BigUsd({ value, class: cls = '' }) {
+  const s = fmtUsd(value);
+  const i = s.lastIndexOf('.');
+  return html`<b class=${`num big-usd ${cls}`.trim()}>${i > 0 ? html`${s.slice(0, i)}<span class="dec">${s.slice(i)}</span>` : s}</b>`;
+}
 
 export function AccountStrip() {
   const s = useT();
@@ -31,7 +41,7 @@ export function AccountStrip() {
   return html`<div class="acct panel">
     <div class="acct-eq">
       <span class="label">${live ? 'Live equity · Delta' : 'Paper equity'}</span>
-      <b class="num">${fmtUsd(eq)}</b>
+      <${BigUsd} value=${eq} />
       <span class="xs muted">≈ ₹${Math.round(eq * fx).toLocaleString('en-IN')}${!live && start ? html` · <${Pnl} value=${eq - start} pct=${(eq - start) / start} /> all time` : ''}</span>
     </div>
     <div><span class="label">Unrealized</span><${Pnl} value=${w.unrealized} /><span class="xs muted">${open.length} open position${open.length === 1 ? '' : 's'}</span></div>
@@ -87,6 +97,55 @@ function planLevels(active) {
     if (p.hedge && p.hedge.status === 'open') out.push({ price: Number(p.hedge.strike), color: c.violet, title: `${p.hedge.type === 'put' ? 'Put' : 'Call'} hedge`, style: 3 });
   }
   return out;
+}
+
+/** Chart colour per key-level group (dashed, slightly transparent so trade levels stay prominent). */
+function keyLevelColor(group, c = chartColors()) {
+  return { day: c.info, pivot: c.violet, volume: c.accent2, open: c.muted, week: c.muted }[group] || c.muted;
+}
+
+/** createSync() that also reports which candle indexes are on screen, for the visible-range volume profile. */
+function withVisibleRange(sync, onRange) {
+  let timer = null;
+  let next = null;
+  let last = '';
+  const flush = () => {
+    timer = null;
+    const k = `${next.from}:${next.to}`;
+    if (k !== last) { last = k; onRange(next); }
+  };
+  const report = (r) => {
+    if (!r || !Number.isFinite(r.from) || !Number.isFinite(r.to)) return;
+    next = { from: Math.floor(r.from), to: Math.ceil(r.to) };
+    if (!timer) timer = setTimeout(flush, 250);
+  };
+  return {
+    ...sync,
+    add(chart, series, valueAt) {
+      const off = sync.add(chart, series, valueAt);
+      const ts = chart.timeScale();
+      ts.subscribeVisibleLogicalRangeChange(report);
+      return () => { off(); try { ts.unsubscribeVisibleLogicalRangeChange(report); } catch { /* disposed */ } };
+    },
+  };
+}
+
+/** Compact key levels for the AI assistant (6 significant digits keeps XRP's decimals). */
+function levelsDigest(kd, resolution) {
+  const r = (n) => (n != null && Number.isFinite(Number(n)) ? Number(Number(n).toPrecision(6)) : null);
+  const k = kd.kl || {};
+  const pv = k.pivots || {};
+  const near = (l) => (l ? `${l.label} ${r(l.price)} (${l.dist > 0 ? '+' : ''}${l.dist.toFixed(2)}%)` : null);
+  return {
+    yesterday: { high: r(k.pdh), low: r(k.pdl), close: r(k.pdc) },
+    opens: { today: r(k.todayOpen), week: r(k.weekOpen), month: r(k.monthOpen) },
+    week: { high: r(k.weekHigh), low: r(k.weekLow) },
+    pivots: k.pivots ? { p: r(pv.p), r1: r(pv.r1), r2: r(pv.r2), r3: r(pv.r3), s1: r(pv.s1), s2: r(pv.s2), s3: r(pv.s3) } : null,
+    volumeProfile: kd.vp && kd.vp.poc != null ? { poc: r(kd.vp.poc), valueAreaHigh: r(kd.vp.vah), valueAreaLow: r(kd.vp.val), candles: kd.bars, resolution } : null,
+    nearestAbove: near(kd.above),
+    nearestBelow: near(kd.below),
+    simulated: kd.source === 'synthetic' || undefined,
+  };
 }
 
 function TechRead({ candles, sum, resolution, asset }) {
@@ -157,7 +216,11 @@ function BottomTabs() {
 export default function Terminal() {
   const s = useT();
   const asset = s.selected;
+  const m = MARKETS[asset];
   const [candles, setCandles] = useState(null);
+  const [view, setView] = useState(null);
+  const [preset, setPreset] = useState(null);
+  const [levelsOn, setLevelsOn] = useState(() => { try { return localStorage.getItem(LEVELS_ON_CHART_KEY) === '1'; } catch { return false; } });
   const seen = useRef({ at: 0, len: 0, time: 0 });
   useEffect(() => { setCandles(null); seen.current = { at: 0, len: 0, time: 0 }; }, [asset, s.resolution]);
   const onData = useCallback((c) => {
@@ -172,29 +235,51 @@ export default function Terminal() {
   }, []);
   const sum = useMemo(() => (candles && candles.length >= 30 ? summarize(candles) : null), [candles]);
   useEffect(() => { if (candles) setAssistantChart(asset, s.resolution, candles); }, [candles]);
+  const mark = (s.tickers[asset] || {}).mark;
+  const kd = useKeyLevels(asset, candles, view, mark);
+  useEffect(() => { setAssistantDesk(asset, { levels: levelsDigest(kd, s.resolution) }); });
+  const onRead = useCallback((book) => setAssistantDesk(asset, { book }), [asset]);
   const active = s.plans.filter((p) => p.asset === asset && ACTIVE_STATUSES.includes(p.status));
   const key = JSON.stringify(active.map((p) => [p.id, p.status, p.entry_fill, p.entry_low, p.entry_high, p.stop_loss, p.take_profits, p.tp_index, p.hedge && p.hedge.status]));
   const alertKey = JSON.stringify(((s.settings && s.settings.alerts && s.settings.alerts.levels) || []).filter((l) => l.asset === asset && l.active !== false && !l.triggered_at).map((l) => l.price));
+  const specs = levelsOn && kd.asset === asset ? chartLevels(kd.list).map((l) => ({ ...l, price: roundToTick(l.price, m.tick) })) : [];
+  const specKey = specs.map((l) => `${l.title}@${l.price}`).join('|');
+  const keyLines = useMemo(() => {
+    const c = chartColors();
+    return specs.map((l) => ({ price: l.price, color: alpha(keyLevelColor(l.group, c), l.key === 'poc' ? 0.95 : 0.75), title: l.title, style: 2, width: 1 }));
+  }, [specKey, s.themeKey]);
   const levels = useMemo(() => {
     const c = chartColors();
-    return [...planLevels(active), ...JSON.parse(alertKey).map((price) => ({ price, color: c.warn, title: 'Alert', style: 1 }))];
-  }, [key, alertKey, s.themeKey]);
-  const sync = useMemo(() => createSync(), []);
+    return [...planLevels(active), ...JSON.parse(alertKey).map((price) => ({ price, color: c.warn, title: 'Alert', style: 1 })), ...keyLines];
+  }, [key, alertKey, s.themeKey, keyLines]);
+  const sync = useMemo(() => withVisibleRange(createSync(), setView), []);
+  const pickPrice = useCallback((price) => setPreset({ type: 'limit', entry: String(price) }), []);
+  const toggleLevels = useCallback((on) => {
+    setLevelsOn(on);
+    try { localStorage.setItem(LEVELS_ON_CHART_KEY, on ? '1' : '0'); } catch { /* private mode */ }
+  }, []);
   return html`<div>
     <${AccountStrip} />
     <div class="term mt-14">
-      <div class="panel t-chart">
+      <div class="panel t-chart" data-levels=${levels.length} data-key-levels=${keyLines.length}>
         <${MarketHead} asset=${asset} />
         <div class="chart-top">
           <div class="row gap-8"><${Seg} options=${RES_OPTIONS} value=${s.resolution} onChange=${setResolution} /><button class="btn btn-line btn-xs" onClick=${() => openPriceAlert(asset, prices()[asset])} title="Get notified when the price reaches a level"><${Icon} name="add_alert" />Set alert</button></div>
           <span class="xs muted">${active.length ? `${active.length} active plan${active.length > 1 ? 's' : ''} drawn on the chart` : 'Entries, stops and targets of active plans are drawn here'}</span>
         </div>
+        ${keyLines.length > 0 && html`<div class="kl-legend" aria-label="Key levels drawn on the chart">
+          <span class="xs muted">Key levels:</span>
+          ${keyLines.map((l) => html`<span class="kl-chip" key=${l.title} style=${`--c:${l.color}`} title=${`${l.title} ${fmtPrice(asset, l.price)}`}><i></i>${l.title}</span>`)}
+          <button type="button" class="kl-chip-off" onClick=${() => toggleLevels(false)} title="Hide key levels from the chart" aria-label="Hide key levels from the chart"><${Icon} name="close" size=${14} /></button>
+        </div>`}
         <${PriceChart} asset=${asset} resolution=${s.resolution} levels=${levels} onData=${onData} sync=${sync} />
         <${IndicatorDeck} candles=${candles} asset=${asset} resolution=${s.resolution} sync=${sync} />
       </div>
       <div class="stack t-side">
-        <${Ticket} asset=${asset} atr=${sum && sum.atr} />
+        <${Ticket} asset=${asset} atr=${sum && sum.atr} preset=${preset} />
+        <${OrderBook} asset=${asset} onPick=${pickPrice} onRead=${onRead} />
         <${TechRead} candles=${candles} sum=${sum} resolution=${s.resolution} asset=${asset} />
+        <${KeyLevelsPanel} asset=${asset} data=${kd} price=${mark} resolution=${s.resolution} onChart=${levelsOn} setOnChart=${toggleLevels} />
         <${NewsMini} asset=${asset} />
       </div>
       <div class="t-bottom"><${BottomTabs} /></div>

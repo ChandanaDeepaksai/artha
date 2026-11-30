@@ -1,12 +1,14 @@
-// Performance: equity curve, daily P&L, calendar, edge by source / asset / side, and a journal with CSV export.
-import { html, useState, useMemo } from '../../../js/lib/ui.js';
+// Performance: equity curve with its underwater (drawdown) chart, daily P&L, calendar, a Monte Carlo "risk lab" (what your
+// next trades could look like, Kelly sizing, SQN), edge by source / asset / side, and a journal with CSV export.
+import { html, useState, useMemo, useEffect, useRef, useWidth } from '../../../js/lib/ui.js';
 import { useT } from '../store.js';
 import { Panel, Seg, Icon, Badge, Button, Empty, Pnl, Coin } from '../kit.js';
-import { MiniChart } from '../components/chart.js';
+import { MiniChart, LC, baseOptions } from '../components/chart.js';
 import { tradeStats, dailyPnl, timingStats } from '../core/stats.js';
 import { fmtUsd, fmtPrice } from '../core/markets.js';
 import { fmtR } from '../components/tables.js';
 import { chartColors, alpha } from '../theme.js';
+import { riskLab, riskMeaning, drawdownSeries, drawdownMeaning, closedTrades, pctText, probText, riskText } from '../core/risklab.js';
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -96,6 +98,239 @@ function Timing({ plans }) {
   <//>`;
 }
 
+// ------------------------------------------------------------------------------------------------ drawdown & risk lab
+
+const MINUS = '\u2212';
+const fmtDay = (t) => (t == null ? '—' : new Date(typeof t === 'number' ? (t < 1e11 ? t * 1000 : t) : Date.parse(t)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }));
+const daysText = (d) => (!(d >= 1) ? 'under a day' : `${Math.round(d)} day${Math.round(d) === 1 ? '' : 's'}`);
+const ddText = (dd) => (dd > 0 ? `${MINUS}${pctText(dd)}` : '0%');
+const signedPct = (x) => `${x > 0 ? '+' : x < 0 ? MINUS : ''}${pctText(Math.abs(x))}`;
+const HORIZONS = [{ value: 50, label: '50' }, { value: 100, label: '100' }, { value: 250, label: '250' }];
+
+/**
+ * Equity points for the underwater chart, as unix seconds: rebuilt trade by trade from the paper start (so it matches
+ * the Max drawdown card), otherwise the daily equity curve.
+ */
+function ddPointsFor(stats, startEq, curve) {
+  const byTrade = startEq > 0 && stats.curve.length > 0;
+  const raw = byTrade
+    ? [{ time: Date.parse(stats.curve[0].time) / 1000 - 86400, value: startEq }, ...stats.curve.map((c) => ({ time: Date.parse(c.time) / 1000, value: c.equity }))]
+    : curve.map((p) => ({ time: Date.parse(p.time) / 1000, value: p.value }));
+  const m = new Map();
+  for (const p of raw) if (Number.isFinite(p.time) && Number.isFinite(p.value)) m.set(Math.floor(p.time), r2(p.value));
+  return { basis: byTrade ? 'trades' : 'daily', points: [...m.entries()].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time, value })) };
+}
+
+/** Lightweight-charts area of the drawdown (% below the running peak), with the deepest point marked. */
+function UnderwaterChart({ dd, height = 140 }) {
+  const box = useRef(null);
+  const ref = useRef({});
+  const { themeKey } = useT();
+  const key = JSON.stringify(dd.series);
+  useEffect(() => {
+    const L = LC();
+    if (!L || !box.current) return undefined;
+    const c = chartColors();
+    const fmt = (v) => `${v < -0.004 ? MINUS : ''}${Math.abs(v).toFixed(1)}%`;
+    const chart = L.createChart(box.current, { ...baseOptions(L, c), height, autoSize: true, handleScroll: false, handleScale: false, localization: { priceFormatter: fmt }, timeScale: { borderVisible: false, timeVisible: false, rightOffset: 2, fixLeftEdge: true, fixRightEdge: true } });
+    const s = chart.addSeries(L.AreaSeries, { lineColor: c.down, topColor: alpha(c.down, 0.04), bottomColor: alpha(c.down, 0.3), lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true, invertFilledArea: true, priceFormat: { type: 'custom', minMove: 0.01, formatter: fmt } });
+    s.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 0.14 } });
+    ref.current = { chart, s, c, L, markers: null, line: null };
+    return () => { chart.remove(); ref.current = {}; };
+  }, [themeKey]);
+  useEffect(() => {
+    const r = ref.current;
+    if (!r.chart) return;
+    r.s.setData(dd.series.map((p) => ({ time: p.time, value: Math.round(p.value * 1e5) / 1e3 })));
+    if (r.line) { try { r.s.removePriceLine(r.line); } catch { /* disposed */ } r.line = null; }
+    const deep = dd.max.dd > 0 && dd.max.at != null;
+    if (deep) r.line = r.s.createPriceLine({ price: -dd.max.dd * 100, color: alpha(r.c.down, 0.55), lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
+    if (r.L.createSeriesMarkers) {
+      const mk = deep ? [{ time: dd.max.at, position: 'belowBar', color: r.c.down, shape: 'circle', size: 0.7, text: `Max ${ddText(dd.max.dd)}` }] : [];
+      if (r.markers) r.markers.setMarkers(mk); else r.markers = r.L.createSeriesMarkers(r.s, mk);
+    }
+    r.chart.timeScale().fitContent();
+  }, [key, themeKey]);
+  return html`<div class="dd-chart" ref=${box} style=${`height:${height}px`}></div>`;
+}
+
+function DrawdownPanel({ dd, basis }) {
+  const has = dd.points >= 2;
+  const m = dd.max;
+  const cur = dd.current;
+  const stat = (label, value, foot, tone = '') => html`<div class="dd-stat"><span class="label">${label}</span><b class=${`num ${tone}`}>${value}</b><small>${foot}</small></div>`;
+  return html`<${Panel} title="Drawdown" icon="trending_down" class="mk-fill dd" action=${html`<span class="xs muted">${basis === 'trades' ? 'below the peak · closed trades' : 'below the peak · daily equity'}</span>`}>
+    ${has ? html`<div class="panel-body dd-body">
+      <${UnderwaterChart} dd=${dd} />
+      <div class="dd-stats">
+        ${stat('Max drawdown', ddText(m.dd), m.dd > 0 ? `${fmtDay(m.peakAt)} → ${fmtDay(m.at)} · ${m.recovered ? `back in ${daysText(m.recoveryDays)}` : 'not recovered yet'}` : 'never below a peak', m.dd > 0 ? 'down' : '')}
+        ${stat('Now', ddText(cur.dd), cur.dd > 0 ? `needs +${pctText(cur.toRecover)} to get back` : 'at a new high', cur.dd > 0 ? 'down' : 'up')}
+        ${stat('Days since peak', cur.underwater ? String(Math.floor(cur.daysSincePeak)) : '0', cur.underwater ? `peak ${fmtUsd(cur.peak, { dp: 0 })} on ${fmtDay(cur.peakAt)}` : 'you’re at the peak')}
+        ${stat('Longest underwater', dd.longest.days > 0 ? daysText(dd.longest.days) : '—', dd.longest.days > 0 ? `${fmtDay(dd.longest.from)} → ${dd.longest.ongoing ? 'still below' : fmtDay(dd.longest.to)}` : 'no dips yet')}
+      </div>
+      <p class="mk-note dd-note">${drawdownMeaning(dd)}</p>
+    </div>` : html`<${Empty} icon="trending_down" title="No drawdowns to chart yet">The underwater chart — how far you are below your best equity — appears after your first closed trades.<//>`}
+  <//>`;
+}
+
+/** Round axis steps (1, 2, 5 × 10ⁿ) covering lo…hi with about `count` ticks. */
+function niceTicks(lo, hi, count = 4) {
+  const span = hi - lo;
+  if (!(span > 0)) return { ticks: [lo], step: 1 };
+  const mag = 10 ** Math.floor(Math.log10(span / count));
+  const step = [1, 2, 5, 10].map((k) => k * mag).find((s) => span / s <= count + 0.5) || 10 * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(Math.round(v / step) * step);
+  return { ticks: out, step };
+}
+function usdAxis(step) {
+  return (v) => {
+    const a = Math.abs(v);
+    const body = a >= 1e6 ? `${(a / 1e6).toFixed(step >= 1e5 ? 1 : 2)}M` : a >= 1e3 ? `${(a / 1e3).toFixed(step >= 1000 ? 0 : step >= 100 ? 1 : 2)}K` : a.toFixed(0);
+    return `${v < 0 ? MINUS : ''}$${body}`;
+  };
+}
+
+/** SVG fan chart of the Monte Carlo percentile bands (values are multiples of today's equity). */
+function FanChart({ mc, start }) {
+  const [ref, w] = useWidth(640);
+  const [hover, setHover] = useState(null);
+  const W = Math.max(260, w);
+  const H = W < 520 ? 210 : 250;
+  const M = { l: W < 520 ? 48 : 56, r: 10, t: 12, b: 24 };
+  const N = mc.trades;
+  const money = start > 0;
+  let lo = 1;
+  let hi = 1;
+  for (const b of mc.bands) { lo = Math.min(lo, b.p5); hi = Math.max(hi, b.p95); }
+  const pad = (hi - lo) * 0.06 || 0.02;
+  lo = Math.max(0, lo - pad);
+  hi += pad;
+  const iw = W - M.l - M.r;
+  const ih = H - M.t - M.b;
+  const x = (t) => M.l + (t / N) * iw;
+  const y = (v) => M.t + (1 - (v - lo) / (hi - lo)) * ih;
+  const f1 = (n) => n.toFixed(1);
+  const line = (k) => mc.bands.map((b, i) => `${i ? 'L' : 'M'}${f1(x(b.t))},${f1(y(b[k]))}`).join('');
+  const area = (a, b) => `${line(a)}${mc.bands.slice().reverse().map((p) => `L${f1(x(p.t))},${f1(y(p[b]))}`).join('')}Z`;
+  const ax = money ? niceTicks(lo * start, hi * start, 4) : niceTicks((lo - 1) * 100, (hi - 1) * 100, 4);
+  const ticks = ax.ticks.map((v) => ({ v: money ? v / start : 1 + v / 100, label: money ? usdAxis(ax.step)(v) : `${v > 0 ? '+' : v < 0 ? MINUS : ''}${Math.abs(v).toFixed(ax.step >= 1 ? 0 : 1)}%` }));
+  const xt = [0, 0.25, 0.5, 0.75, 1].map((k) => Math.round(k * N));
+  const val = (v) => (money ? fmtUsd(v * start, { dp: 0 }) : signedPct(v - 1));
+  const hb = hover != null ? mc.bands[hover] : null;
+  const onMove = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const t = Math.round(((e.clientX - r.left - M.l) / iw) * N);
+    setHover(t >= 0 && t <= N ? t : null);
+  };
+  const ruinY = 1 - mc.ruinAt;
+  return html`<div class="rl-fan" ref=${ref}>
+    <svg width=${W} height=${H} viewBox=${`0 0 ${W} ${H}`} role="img" aria-label=${`Fan chart: ${mc.paths} simulated equity paths over your next ${N} trades`} onPointerMove=${onMove} onPointerLeave=${() => setHover(null)}>
+      ${ticks.map((t) => html`<g key=${`y${t.v}`}><line class="rl-grid" x1=${M.l} x2=${W - M.r} y1=${f1(y(t.v))} y2=${f1(y(t.v))} /><text x=${M.l - 8} y=${f1(y(t.v) + 4)} text-anchor="end">${t.label}</text></g>`)}
+      ${xt.map((t) => html`<text key=${`x${t}`} x=${f1(x(t))} y=${H - 6} text-anchor=${t === 0 ? 'start' : t === N ? 'end' : 'middle'}>${t === 0 ? 'now' : t === N ? `${t} trades` : t}</text>`)}
+      <path class="rl-b90" d=${area('p95', 'p5')} />
+      <path class="rl-b50" d=${area('p75', 'p25')} />
+      ${ruinY >= lo && html`<g><line class="rl-ruin" x1=${M.l} x2=${W - M.r} y1=${f1(y(ruinY))} y2=${f1(y(ruinY))} /><text class="rl-ruin-t" x=${W - M.r - 4} y=${f1(y(ruinY) - 5)} text-anchor="end">equity halved</text></g>`}
+      <line class="rl-start" x1=${M.l} x2=${W - M.r} y1=${f1(y(1))} y2=${f1(y(1))} />
+      <path class="rl-med" d=${line('p50')} />
+      ${hb && html`<g><line class="rl-hover" x1=${f1(x(hb.t))} x2=${f1(x(hb.t))} y1=${M.t} y2=${H - M.b} /><circle class="rl-dot" cx=${f1(x(hb.t))} cy=${f1(y(hb.p50))} r="3.5" /></g>`}
+    </svg>
+    ${hb && html`<div class="rl-tip" style=${x(hb.t) > W / 2 ? `right:${Math.round(W - x(hb.t) + 12)}px` : `left:${Math.round(x(hb.t) + 12)}px`}>
+      <b>${hb.t ? `After ${hb.t} trade${hb.t === 1 ? '' : 's'}` : 'Today'}</b>
+      <span>Median <b class="num">${val(hb.p50)}</b></span>
+      <span>Middle half <b class="num">${val(hb.p25)} – ${val(hb.p75)}</b></span>
+      <span>9 in 10 runs <b class="num">${val(hb.p5)} – ${val(hb.p95)}</b></span>
+    </div>`}
+  </div>`;
+}
+
+/** ¼ / ½ / full Kelly on one scale, with a pin for your risk per trade. */
+function KellyScale({ k, riskPct }) {
+  if (!k || !k.edge || k.noLosses) return null;
+  const you = (Number(riskPct) || 0) / 100;
+  const max = Math.max(k.full, you) * 1.18 || 0.01;
+  const at = (v) => Math.min(100, (v / max) * 100);
+  const p = (v) => `${at(v).toFixed(2)}%`;
+  const gapQH = at(k.half) - at(k.quarter);
+  const gapHF = at(k.full) - at(k.half);
+  return html`<div class="rl-ks" aria-hidden="true">
+    <div class="rl-ks-you" style=${`left:${p(you)}`}>You ${riskText(riskPct)}</div>
+    <div class="rl-ks-track">
+      <i class="z1" style=${`left:0;width:${p(k.quarter)}`}></i>
+      <i class="z2" style=${`left:${p(k.quarter)};width:${(gapQH).toFixed(2)}%`}></i>
+      <i class="z3" style=${`left:${p(k.half)};width:${(gapHF).toFixed(2)}%`}></i>
+      <i class="z4" style=${`left:${p(k.full)};right:0`}></i>
+      <b style=${`left:${p(you)}`}></b>
+    </div>
+    <div class="rl-ks-lab">
+      <span style=${`left:${p(k.quarter)}`}>¼${gapQH >= 16 ? ` · ${pctText(k.quarter)}` : ''}</span>
+      ${gapQH >= 9 && gapHF >= 9 && html`<span style=${`left:${p(k.half)}`}>½</span>`}
+      <span class="end" style=${`left:${p(k.full)}`}>Full · ${pctText(k.full)}</span>
+    </div>
+  </div>`;
+}
+
+function RiskLab({ lab, horizon, setHorizon, start }) {
+  const action = html`<div class="row gap-6 rl-act"><span class="xs muted">Next</span><${Seg} options=${HORIZONS} value=${horizon} onChange=${setHorizon} /><span class="xs muted">trades</span></div>`;
+  if (!lab.enough) {
+    const unsized = lab.reason === 'unsized';
+    return html`<${Panel} title="Risk lab" icon="science" class="rl" action=${action}>
+      <${Empty} icon="science" title=${unsized ? 'Risk lab needs trade sizes' : `Risk lab unlocks at ${lab.minTrades} closed trades`}>
+        ${unsized
+          ? 'These trades have no planned risk ($) or equity history, so their results can’t be turned into a share of your account yet.'
+          : `You have ${lab.n} so far — ${lab.need} more to go. With fewer trades a simulation would mostly echo luck. Paper trades count too.`}
+      <//>
+      ${!unsized && html`<div class="rl-progress"><div class="meter"><i style=${`width:${Math.round((lab.n / lab.minTrades) * 100)}%`}></i></div><span class="xs muted num">${lab.n} / ${lab.minTrades}</span></div>`}
+    <//>`;
+  }
+  const mc = lab.mc;
+  const f = mc.final;
+  const money = start > 0;
+  const val = (v) => (money ? fmtUsd(v * start, { dp: 0 }) : signedPct(v - 1));
+  const band = lab.sqnBand;
+  const src = lab.source === 'equity' ? 'each as a % of your equity at the time'
+    : lab.source === 'r' ? `each as its R-multiple × your ${riskText(lab.riskPct)} risk (no equity history)` : `as % of equity where known, otherwise R × your ${riskText(lab.riskPct)} risk`;
+  const stat = (label, value, foot, tone = '') => html`<div class="rl-stat"><span class="label">${label}</span><b class=${`num ${tone}`}>${value}</b><small>${foot}</small></div>`;
+  const toneOf = (p, warn, bad) => (p >= bad ? 'down' : p >= warn ? 'amber' : '');
+  return html`<${Panel} title="Risk lab" icon="science" class="rl" action=${action}>
+    <div class="panel-body rl-body">
+      <div class="rl-main">
+        <div class="rl-legend">
+          <span><i class="sw med"></i>Median</span><span><i class="sw b50"></i>Middle half of runs</span><span><i class="sw b90"></i>9 in 10 runs</span><span><i class="sw start"></i>Today</span>
+        </div>
+        <${FanChart} mc=${mc} start=${start} />
+        <div class="rl-stats">
+          ${stat(`Median after ${mc.trades}`, val(f.p50), money ? `${signedPct(f.p50 - 1)} · 9 in 10: ${val(f.p5)} – ${val(f.p95)}` : `9 in 10: ${val(f.p5)} to ${val(f.p95)}`, f.p50 >= 1 ? 'up' : 'down')}
+          ${stat('A 20% drawdown', probText(mc.pDrawdown), `of runs · typical worst dip ${ddText(mc.maxDd.p50)}`, toneOf(mc.pDrawdown, 0.2, 0.5))}
+          ${stat('Ending below today', probText(mc.pBelowStart), `of runs, after ${mc.trades} trades`, toneOf(mc.pBelowStart, 0.25, 0.5))}
+          ${stat('Risk of ruin', probText(mc.riskOfRuin), 'equity halves at some point', toneOf(mc.riskOfRuin, 0.01, 0.05))}
+        </div>
+      </div>
+      <div class="rl-side">
+        <div class=${`rl-card t-${lab.advice.tone}`}>
+          <div class="rl-card-h"><${Icon} name="percent" /><b>Position size · Kelly</b>
+            <span class="xs muted num">${lab.winRate != null ? `${Math.round(lab.winRate * 100)}% winners` : ''}${Number.isFinite(lab.payoff) ? ` · payoff ${lab.payoff.toFixed(2)}${lab.payoffUnit === 'R' ? '' : ' ($)'}` : ''}</span></div>
+          <p>${lab.advice.text}</p>
+          <${KellyScale} k=${lab.kelly} riskPct=${lab.riskPct} />
+        </div>
+        <div class="rl-card">
+          <div class="rl-card-h"><${Icon} name="speed" /><b>System quality (SQN)</b>
+            ${band && html`<${Badge} tone=${band.tone}>${band.label}<//>`}</div>
+          <div class="rl-sqn"><b class="num">${lab.sqn != null ? lab.sqn.toFixed(2) : '—'}</b>
+            <p>${band ? band.text : 'Needs trades with a planned risk ($) to score.'} <span class="muted">SQN = √trades × average R ÷ its spread (up to 100 trades).</span></p></div>
+          <div class="rl-mini">
+            <span>Avg win <b class="num up">${fmtR(lab.avgWinR)}</b></span>
+            <span>Avg loss <b class="num down">${fmtR(lab.avgLossR)}</b></span>
+            <span>Longest losing streak <b class="num">${lab.streaks.longestLoss}</b></span>
+          </div>
+        </div>
+        <div class="callout info rl-mean"><${Icon} name="info" /><span><b>What this means:</b> ${riskMeaning(lab)}</span></div>
+      </div>
+    </div>
+    <p class="rl-foot">${mc.paths.toLocaleString('en-US')} runs of your next ${mc.trades} trades, each drawn at random from your ${lab.samples} closed trades (${src}). Same trades, same picture. It assumes the future looks like your past — markets don’t promise that. Not investment advice.</p>
+  <//>`;
+}
+
 function Journal({ plans, mode }) {
   const rows = plans.filter((p) => p.status === 'closed' || (p.status === 'cancelled' && Number(p.realized_pnl)))
     .sort((a, b) => String(b.closed_at).localeCompare(String(a.closed_at)));
@@ -145,6 +380,16 @@ export default function Performance() {
     .map(([time, v]) => ({ time, value: r2(v) }));
   const pf = stats.profitFactor === Infinity ? '∞' : stats.profitFactor.toFixed(2);
   const fx = Number(st.fx_usd_inr) || 88;
+  // Risk lab + drawdown: recomputed only when the closed trades (or the inputs) change, not on every price tick.
+  const riskPct = Number((st.risk || {}).risk_pct) || 1;
+  const [horizon, setHorizon] = useState(100);
+  const sig = closedTrades(plans).map((p) => `${p.id}:${p.realized_pnl}:${p.risk_usd}:${p.closed_at}`).join('|');
+  const liveRows = mode === 'live' ? (s.equity || []).filter((r) => (r.mode || 'paper') === 'live') : null;
+  const liveKey = liveRows ? liveRows.map((r) => `${r.date}:${r.equity}`).join('|') : '';
+  const lab = useMemo(() => riskLab(plans, { startEquity: startEq, equityHistory: liveRows, riskPct, trades: horizon }), [sig, startEq, riskPct, horizon, liveKey]);
+  const labStart = startEq > 0 ? startEq + stats.totalPnl : liveRows && liveRows.length ? Number(liveRows[liveRows.length - 1].equity) || 0 : 0;
+  const ddIn = startEq > 0 && stats.curve.length ? '' : JSON.stringify(curve);
+  const dd = useMemo(() => { const d = ddPointsFor(stats, startEq, curve); return { basis: d.basis, ...drawdownSeries(d.points, { now: Date.now() }) }; }, [sig, startEq, ddIn]);
   return html`<div>
     <div class="page-head">
       <div><h1 class="page-title">Performance</h1><p class="page-sub">Is the edge real? Every closed trade, measured.</p></div>
@@ -159,21 +404,23 @@ export default function Performance() {
       <${Kpi} label="Best / worst" value=${html`<span class="up">${fmtUsd(stats.best, { dp: 0 })}</span> <span class="faint">/</span> <span class="down">${fmtUsd(stats.worst, { dp: 0 })}</span>`} foot=${`avg win ${fmtUsd(stats.avgWin, { dp: 0 })} · avg loss ${fmtUsd(stats.avgLoss, { dp: 0 })}`} />
     </div>
     <div class="grid mt-14">
-      <div class="s8"><${Panel} title="Equity curve" icon="show_chart" action=${html`<${Badge} tone=${mode === 'live' ? 'down' : 'gold'}>${mode}<//>`}>
-        <div class="panel-body">${curve.length >= 2 ? html`<${MiniChart} points=${curve} kind="area" height=${260} />` : html`<${Empty} icon="show_chart" title="Not enough history yet">The curve appears after your first closed trades.<//>`}</div>
+      <div class="s8"><${Panel} title="Equity curve" icon="show_chart" class="mk-fill" action=${html`<${Badge} tone=${mode === 'live' ? 'down' : 'gold'}>${mode}<//>`}>
+        <div class="panel-body">${curve.length >= 2 ? html`<${MiniChart} points=${curve} kind="area" height=${300} />` : html`<${Empty} icon="show_chart" title="Not enough history yet">The curve appears after your first closed trades.<//>`}</div>
       <//></div>
-      <div class="s4"><${Panel} title="P&L calendar" icon="calendar_month" action=${html`<span class="xs muted">last 5 weeks</span>`}>
+      <div class="s4"><${DrawdownPanel} dd=${dd} basis=${dd.basis} /></div>
+      <div class="s8"><${Panel} title="Daily P&L" icon="bar_chart" class="mk-fill">
+        <div class="panel-body">${bars.length ? html`<${MiniChart} points=${bars} kind="histogram" height=${210} />` : html`<${Empty} icon="bar_chart" title="No realized P&L yet" />`}</div>
+      <//></div>
+      <div class="s4"><${Panel} title="P&L calendar" icon="calendar_month" class="mk-fill" action=${html`<span class="xs muted">last 5 weeks</span>`}>
         <div class="panel-body"><${Calendar} daily=${daily} /></div>
       <//></div>
-      <div class="s12"><${Panel} title="Daily P&L" icon="bar_chart">
-        <div class="panel-body">${bars.length ? html`<${MiniChart} points=${bars} kind="histogram" height=${180} />` : html`<${Empty} icon="bar_chart" title="No realized P&L yet" />`}</div>
-      <//></div>
+      <div class="s12"><${RiskLab} lab=${lab} horizon=${horizon} setHorizon=${setHorizon} start=${labStart} /></div>
       <div class="s4"><${Breakdown} title="By source" icon="group" groups=${stats.bySource} /></div>
       <div class="s4"><${Breakdown} title="By market" icon="currency_bitcoin" groups=${stats.byAsset} label=${(k) => html`<span class="row gap-8"><${Coin} asset=${k} size=${18} />${k}</span>`} /></div>
       <div class="s4"><${Breakdown} title="By direction" icon="swap_vert" groups=${stats.bySide} label=${(k) => html`<${Badge} tone=${k === 'long' ? 'up' : 'down'}>${k}<//>`} /></div>
       <div class="s12"><${Timing} plans=${plans} /></div>
       <div class="s12"><${Journal} plans=${plans} mode=${mode} /></div>
     </div>
-    <div class="callout gold mt-14"><${Icon} name="account_balance_wallet" /><span>${mode === 'live' ? 'Live' : 'When you trade live, your'} Delta equity is synced to <a href="../#/portfolio">Artha → Portfolio</a> as “Delta Exchange (trading)” (USD × ₹${fx}) every minute while the worker runs, so your net worth always includes it.</span></div>
+    <div class="callout gold mt-14"><${Icon} name="account_balance_wallet" /><span>${mode === 'live' ? 'Live' : 'When you trade live, your'} Delta equity is synced to <a href="../#/portfolio">Artha → Accounts</a> as “Delta Exchange (trading)” (USD × ₹${fx}) every minute while the autopilot runs, so your net worth always includes it.</span></div>
   </div>`;
 }

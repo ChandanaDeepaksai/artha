@@ -13,18 +13,22 @@ import newsSuite from './news.test.js';
 import tradeTimingSuite from './trade-timing.test.js';
 import tradeScreenerSuite from './trade-screener.test.js';
 import tradeBacktestSuite from './trade-backtest.test.js';
+import tradeLevelsSuite from './trade-levels.test.js';
+import tradeRiskSuite from './trade-risk.test.js';
 import plannerSuite from './planner.test.js';
 import reportsSuite from './reports.test.js';
-import dealInsightsSuite from './deal-insights.test.js';
-import basketSuite from './basket.test.js';
+import stocksSuite from './stocks.test.js';
 import dealsSuite from './deals.test.js';
 import dealsApiSuite from './deals-api.test.js';
+import dealInsightsSuite from './deal-insights.test.js';
+import basketSuite from './basket.test.js';
 import healthNutritionSuite from './health-nutrition.test.js';
 import healthTrainingSuite from './health-training.test.js';
 import healthApiSuite from './health-api.test.js';
 import healthCoachSuite from './health-coach.test.js';
+import lifeSuite from './life-suite.test.js';
 
-export const suites = [smsParserSuite, coreSuite, ingestSuite, tradeAnalyzerSuite, tradeIndicatorsSuite, tradeCoreSuite, tradeWorkerSuite, tradeLiveSuite, tradeAlertsSuite, assistantSuite, newsSuite, tradeTimingSuite, tradeScreenerSuite, tradeBacktestSuite, plannerSuite, reportsSuite, dealInsightsSuite, basketSuite, dealsSuite, dealsApiSuite, healthNutritionSuite, healthTrainingSuite, healthApiSuite, healthCoachSuite];
+export const suites = [smsParserSuite, coreSuite, ingestSuite, tradeAnalyzerSuite, tradeIndicatorsSuite, tradeCoreSuite, tradeWorkerSuite, tradeLiveSuite, tradeAlertsSuite, assistantSuite, newsSuite, tradeTimingSuite, tradeScreenerSuite, tradeBacktestSuite, tradeLevelsSuite, tradeRiskSuite, plannerSuite, reportsSuite, stocksSuite, dealsSuite, dealsApiSuite, dealInsightsSuite, basketSuite, healthNutritionSuite, healthTrainingSuite, healthApiSuite, healthCoachSuite, lifeSuite];
 
 export async function run(list = suites) {
   const t0 = Date.now();

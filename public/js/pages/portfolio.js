@@ -38,7 +38,7 @@ function TradingCard() {
         <p class="xs tc-sub">Live charts, X signal analysis, an autopilot with hard risk limits and options hedging — synced into your net worth.</p></div>
         ${open}
       </div>
-      ${t === null ? html`<p class="xs tc-note">To enable it, run <code>supabase/trade-schema.sql</code> in Supabase (see README → Artha Trade).</p>` : ''}
+      ${t === null ? html`<p class="xs tc-note">Trading isn't switched on for this account yet — you can still explore the terminal with live prices.</p>` : ''}
     </section>`;
   }
   const tone = (v) => (v > 0 ? 'tc-pos' : v < 0 ? 'tc-neg' : '');
@@ -47,7 +47,7 @@ function TradingCard() {
       <div>
         <span class="label">Trading · Delta Exchange ${t.mode === 'live' ? html`<span class="tc-pill live">LIVE</span>` : html`<span class="tc-pill">PAPER</span>`}</span>
         <div class="tc-eq num">${usd(t.equity)}</div>
-        <div class="xs tc-sub">≈ ${money(t.equity * t.fx, { compact: true })}${t.demo ? ' · demo account' : t.online ? ' · worker online' : ' · worker offline'}</div>
+        <div class="xs tc-sub">≈ ${money(t.equity * t.fx, { compact: true })}${t.demo ? ' · demo account' : t.online ? ' · autopilot online' : ' · autopilot offline'}</div>
       </div>
       ${open}
     </div>

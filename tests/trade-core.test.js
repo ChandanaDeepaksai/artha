@@ -7,7 +7,7 @@ import { parseOptionSymbol, blackScholes, payoffAt, strategyMetrics, suggestHedg
 import { chainRows, groupChain, syntheticChain, planHedge, makeHedge, closeHedge, hedgeMark, hedgeNeedsClose, wantsHedge } from '../public/trade/js/core/hedge.js';
 import { tradeStats, dailyPnl } from '../public/trade/js/core/stats.js';
 import { signRequest, buildQuery } from '../public/trade/js/core/delta-sign.js';
-import { roundToTick, fmtPrice, normCandles, normTicker } from '../public/trade/js/core/markets.js';
+import { roundToTick, fmtPrice, normCandles, normTicker, normCompactTicker, normMarkPrice } from '../public/trade/js/core/markets.js';
 
 const NOW = '2026-11-28T10:00:00.000Z';
 const NOW_MS = Date.parse(NOW);
@@ -342,6 +342,27 @@ const tests = [
     near(t.change, 0.01, 1e-12);
     eq(t.funding, 0.01);
     eq(t.bid, 60599.5);
+  } },
+  { name: 'Delta public socket: compact ticker and mark_price messages (the format live in Nov 2026)', fn() {
+    // Captured from wss://public-socket.india.delta.exchange (channel "ticker"; "v2/ticker" now answers "subscription forbidden").
+    const msg = { type: 'ticker', sy: 'BTCUSD', ts: 1796041498865684, sp: '59300.2', d: [{ s: 'BTCUSD', i: 27, m: '59272.04554872', m24hc: '0.5377',
+      ohlc: [58959.5, 60960.0, 58680.0, 59272.0], oi: ['787726', '6340729.1700'], q: ['59272', '6057', '59271.5', '2129', null],
+      to: [1060698761.0949991, 1060698761.0949991], g: [null, null, null, null, null] }] };
+    const t = normCompactTicker(msg);
+    eq(t.symbol, 'BTCUSD');
+    near(t.mark, 59272.04554872, 1e-9);
+    eq([t.open, t.high, t.low, t.last], [58959.5, 60960, 58680, 59272]);
+    near(t.change, 59272 / 58959.5 - 1, 1e-12);
+    near(t.volumeUsd, 1060698761.095, 0.01);
+    near(t.oiUsd, 787726 * 0.001 * 59272.04554872, 0.01); // contracts × 0.001 BTC × mark
+    eq([t.bid, t.ask], [59271.5, 59272]);
+    eq(t.funding, undefined, 'funding is not in the compact ticker (REST fills it)');
+    eq(normCompactTicker({ type: 'ticker', sy: 'BTCUSD', d: [] }), null);
+    eq(normCompactTicker({ type: 'ticker', sy: 'BTCUSD', d: [{ s: 'BTCUSD' }] }), null, 'no price → ignored');
+    const sol = normCompactTicker({ type: 'ticker', sy: 'SOLUSD', d: [{ s: 'SOLUSD', m: '71.2', ohlc: [70.286, 72.887, 69.735, 71.205], oi: ['1000'], q: ['71.216', '723', '71.205', '279'] }] });
+    near(sol.oiUsd, 1000 * 1 * 71.2, 1e-9);
+    eq(normMarkPrice({ type: 'mark_price', sy: 'MARK:BTCUSD', p: '59412.15995496', ts: 1796042074725803 }), { symbol: 'BTCUSD', mark: 59412.15995496 });
+    eq(normMarkPrice({ type: 'mark_price', sy: 'MARK:ETHUSD', p: 'oops' }), null);
   } },
 ];
 

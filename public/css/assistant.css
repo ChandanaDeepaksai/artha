@@ -70,5 +70,7 @@
 /* Keep toasts clear of the open panel: beside it on desktop, at the top on phones. */
 html.ai-open .toasts { right: calc(min(430px, 100vw - 24px) + 24px); bottom: 24px; }
 @media (max-width: 760px) { html.ai-open .toasts { left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top)); bottom: auto; } }
-.dialog-open .ai-fab, .sheet-open .ai-fab { display: none; }
 @media (prefers-reduced-motion: reduce) { .ai-panel, .ai-typing i { animation: none; } }
+
+/* A dialog or sheet is open: keep the floating "Ask AI" button from covering it (phones especially). */
+body:has(.overlay) .ai-fab { display: none; }

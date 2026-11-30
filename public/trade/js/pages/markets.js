@@ -1,7 +1,8 @@
-// Markets: a screener for the four perps, multi-timeframe trend, correlation & beta, relative performance and short
-// plain-English insights. Candles come from Delta in one parallel burst (4 assets × 4 timeframes) and are cached in
-// memory for 5 minutes; live price, 24h change, funding, OI and volume come from the ticker feed.
-import { html, useState, useEffect, useMemo, useRef } from '../../../js/lib/ui.js';
+// Markets: a screener for the four perps, multi-timeframe trend, correlation & beta, relative performance, short
+// plain-English insights and "when the market moves" (average hourly range by weekday × hour in IST). Candles come from
+// Delta in one parallel burst (4 assets × 4 timeframes) and are cached in memory for 5 minutes; the hour-of-week heatmap
+// loads 30 days of 1h candles for the asset you pick. Live price, 24h change, funding, OI and volume come from the ticker feed.
+import { html, useState, useEffect, useMemo, useRef, cx } from '../../../js/lib/ui.js';
 import { useT, getT, selectAsset } from '../store.js';
 import { Panel, Seg, Icon, Badge, Button, Coin, Empty } from '../kit.js';
 import { fetchCandles, syntheticCandles } from '../market.js';
@@ -10,6 +11,7 @@ import {
   SCREEN_TFS, INSIGHT_RULES, screenRow, correlationMatrix, betasVs, normalizedSeries, completedCandles, fundingApr,
   insights as makeInsights, buildSummary,
 } from '../core/screener.js';
+import { hourlyRanges, seasonalityNotes, rangePct, hhmm, WEEKDAYS } from '../core/seasonality.js';
 import { chartColors, cssVar } from '../theme.js';
 import { LC, baseOptions } from '../components/chart.js';
 
@@ -24,6 +26,11 @@ let CACHE = null; // { at, candles: { [asset]: { [tf]: candles | null } }, faile
 let INFLIGHT = null;
 let SUMMARY = null;
 const ANALYSIS = new WeakMap();
+const HOURS_BARS = 720; // 30 days of 1h candles for the hour-of-week heatmap
+const HOURS_TTL = 15 * 60e3;
+const HOURLY = {}; // asset → { at, asset, candles, source: 'live' | 'short' | 'simulated' }
+const HOURLY_INFLIGHT = {};
+const SEASON = new WeakMap();
 
 // ------------------------------------------------------------------------------------------------ data
 
@@ -54,6 +61,41 @@ export function loadMarkets(force = false) {
   if (!force && fresh) return Promise.resolve(CACHE);
   if (!INFLIGHT) INFLIGHT = fetchAll().then((d) => { CACHE = d; return d; }).finally(() => { INFLIGHT = null; });
   return INFLIGHT;
+}
+
+/**
+ * 30 days of 1h candles for one asset (the screener only keeps ~17 days of 1h). Falls back to the screener's shorter 1h
+ * history, then to simulated candles. → { at, asset, candles, source: 'live' | 'short' | 'simulated' }
+ */
+async function fetchHourly(asset) {
+  const at = Date.now();
+  try {
+    const c = await fetchCandles(MARKETS[asset].symbol, '1h', HOURS_BARS);
+    if (c && c.length >= 7 * 24) return { at, asset, candles: c, source: 'live' };
+  } catch { /* fall through */ }
+  const short = CACHE && CACHE.source !== 'simulated' && CACHE.candles[asset] ? CACHE.candles[asset]['1h'] : null;
+  if (short && short.length >= 7 * 24) return { at, asset, candles: short, source: 'short' };
+  return { at, asset, candles: syntheticCandles(asset, '1h', HOURS_BARS), source: 'simulated' };
+}
+
+/** Cached per asset for 15 min (1 min when degraded); concurrent callers share one fetch. */
+function loadHourly(asset, force = false) {
+  const c = HOURLY[asset];
+  const fresh = c && Date.now() - c.at < (c.source === 'live' ? HOURS_TTL : TTL_DEGRADED);
+  if (!force && fresh) return Promise.resolve(c);
+  if (!HOURLY_INFLIGHT[asset]) {
+    HOURLY_INFLIGHT[asset] = fetchHourly(asset).then((d) => { HOURLY[asset] = d; return d; }).finally(() => { delete HOURLY_INFLIGHT[asset]; });
+  }
+  return HOURLY_INFLIGHT[asset];
+}
+
+/** Average hourly range by weekday × hour (IST) over the last 30 days of completed candles — memoized per data set. */
+function seasonOf(data) {
+  if (!data) return null;
+  if (SEASON.has(data)) return SEASON.get(data);
+  const st = hourlyRanges(completedCandles(data.candles, 3600, Math.floor(data.at / 1000)), { days: 30 });
+  SEASON.set(data, st);
+  return st;
 }
 
 function analyze(data) {
@@ -331,6 +373,47 @@ function Insights({ list }) {
   </div>`)}</div>`;
 }
 
+/** 7 × 24 heatmap of the average hourly range (weekday × IST hour) with take-aways. */
+function MarketHours({ data, asset, stale }) {
+  const st = useMemo(() => seasonOf(data), [data]);
+  const notes = useMemo(() => (st ? seasonalityNotes(st) : []), [st]);
+  if (!st || !st.count) return html`<${Empty} icon="schedule" title="No hourly history">Delta returned no 1-hour candles for ${MARKETS[asset].symbol}. Try Refresh.<//>`;
+  const m = st.minute;
+  const span = st.max - st.min || 1;
+  const k = (v) => Math.round(6 + ((v - st.min) / span) * 72);
+  const hot = new Set(st.busiest);
+  const cool = new Set(st.quietest);
+  const sym = MARKETS[data.asset].symbol;
+  const tip = (c) => `${WEEKDAYS[c.day][1]} ${hhmm(c.hour, m)}–${hhmm(c.hour + 1, m)} IST · average range ${rangePct(c.avg)} · ${c.n} candle${c.n === 1 ? '' : 's'}`;
+  const main = notes.filter((n) => n.id !== 'meaning');
+  const meaning = notes.find((n) => n.id === 'meaning');
+  return html`<div class=${cx('mh-body', stale && 'stale')} aria-busy=${stale ? 'true' : 'false'}>
+    <div class="mh-left">
+      <div class="mh-scroll">
+        <div class="mh-grid" role="table" aria-label=${`Average hourly range of ${sym} by weekday and hour, India time`} data-asset=${data.asset}>
+          <div class="mh-row mh-head" role="row"><span class="mh-corner" role="columnheader">IST</span>${st.byHour.map((h) => html`<span key=${h.hour} role="columnheader" class=${cx('mh-h', hot.has(h.hour) && 'hot', cool.has(h.hour) && 'cool')} title=${`${hhmm(h.hour, m)}–${hhmm(h.hour + 1, m)} IST · average ${rangePct(h.avg)}`}>${String(h.hour).padStart(2, '0')}</span>`)}</div>
+          ${st.cells.map((row, d) => html`<div class="mh-row" role="row" key=${d}>
+            <span class=${cx('mh-day', d >= 5 && 'we')} role="rowheader">${WEEKDAYS[d][0]}</span>
+            ${row.map((c) => (c.n
+              ? html`<span key=${c.hour} role="cell" class="mh-cell" style=${`--k:${k(c.avg)}%`} title=${tip(c)} aria-label=${tip(c)}></span>`
+              : html`<span key=${c.hour} role="cell" class="mh-cell na" title="No candles in this slot" aria-label="No data"></span>`))}
+          </div>`)}
+        </div>
+      </div>
+      <div class="mh-legend">
+        <span>Quiet</span><i class="mh-ramp" aria-hidden="true"></i><span>Busy</span>
+        <span class="mh-scale num">${rangePct(st.min)} – ${rangePct(st.max)} per hour</span>
+        <span class="mh-key"><i class="hot"></i>busiest hours</span><span class="mh-key"><i class="cool"></i>quietest</span>
+      </div>
+      <p class="mk-note">Average high–low range of each 1-hour candle as a % of its open — last ${Math.round(st.days)} days of ${sym} (${st.count} candles), by weekday and hour in India time (IST, UTC+5:30).${m ? ` Delta’s hourly candles open at :${String(m).padStart(2, '0')} IST, so column “19” is 19:${String(m).padStart(2, '0')}–20:${String(m).padStart(2, '0')}.` : ''}</p>
+    </div>
+    <div class="mh-right">
+      <div class="mk-ins-list">${main.map((n) => html`<div class=${`mk-ins ${n.tone}`} key=${n.id}><span class="mk-ins-ic"><${Icon} name=${n.icon} /></span><p>${n.text}</p></div>`)}</div>
+      ${meaning && html`<p class="mk-note mh-mean">${meaning.text}</p>`}
+    </div>
+  </div>`;
+}
+
 // ------------------------------------------------------------------------------------------------ page
 
 export default function Markets() {
@@ -339,10 +422,25 @@ export default function Markets() {
   const [busy, setBusy] = useState(!CACHE);
   const [corrWin, setCorrWin] = useState(30);
   const [perfWin, setPerfWin] = useState(30);
+  const [hourAsset, setHourAsset] = useState(() => (MARKETS[s.selected] ? s.selected : ASSETS[0]));
+  const [hourly, setHourly] = useState(() => HOURLY[hourAsset] || null);
+  const [hourBusy, setHourBusy] = useState(false);
   const alive = useRef(true);
+  const wantHour = useRef(hourAsset);
 
+  async function refreshHours(asset, force) {
+    wantHour.current = asset;
+    setHourBusy(true);
+    try {
+      const d = await loadHourly(asset, force);
+      if (alive.current && wantHour.current === asset) setHourly(d);
+    } finally {
+      if (alive.current && wantHour.current === asset) setHourBusy(false);
+    }
+  }
   async function refresh(force) {
     setBusy(true);
+    if (force) refreshHours(hourAsset, true);
     try {
       const d = await loadMarkets(force);
       if (alive.current) setData(d);
@@ -351,6 +449,7 @@ export default function Markets() {
     }
   }
   useEffect(() => { alive.current = true; refresh(false); return () => { alive.current = false; }; }, []);
+  useEffect(() => { refreshHours(hourAsset, false); }, [hourAsset]);
 
   const an = useMemo(() => (data ? analyze(data) : null), [data]);
   const rows = an ? liveRows(an.baseRows, s.tickers) : null;
@@ -394,6 +493,15 @@ export default function Markets() {
       <div class="s5"><${Panel} title="Correlation & beta" icon="link" class="mk-fill" action=${html`<${Seg} options=${[{ value: 30, label: '30D' }, { value: 90, label: '90D' }]} value=${corrWin} onChange=${setCorrWin} />`}>
         <div class="panel-body">${corr ? html`<${CorrHeat} corr=${corr} betas=${betas} />` : loading}
           <p class="mk-note">Correlation of daily log returns over ${corrWin} completed days. Near 1: they move together, so long both is one bet. Near 0: independent. Negative: they offset.</p></div>
+      <//></div>
+      <div class="s12"><${Panel} title="When the market moves" icon="schedule" class="mh" action=${html`<div class="row gap-8 mh-act">
+          ${hourly && hourly.asset === hourAsset && hourly.source === 'simulated' && html`<${Badge} tone="amber" icon="cloud_off">Simulated<//>`}
+          ${hourly && hourly.asset === hourAsset && hourly.source === 'short' && html`<${Badge} tone="amber" icon="warning">Shorter history<//>`}
+          <${Seg} options=${ASSETS.map((a) => ({ value: a, label: a }))} value=${hourAsset} onChange=${setHourAsset} />
+        </div>`}>
+        <div class="panel-body">${hourly
+          ? html`<${MarketHours} data=${hourly} asset=${hourAsset} stale=${hourBusy || hourly.asset !== hourAsset} />`
+          : html`<${Empty} icon="hourglass_top" title="Loading 30 days of hourly candles…">Average range by weekday and hour, in India time.<//>`}</div>
       <//></div>
     </div>
     <p class="mk-foot">Vol = annualized standard deviation of daily log returns. ATR = 14-day average true range ÷ price. Funding APR = 8-hour rate × 3 × 365 (simple, not compounded). Research only — not financial advice.</p>

@@ -119,16 +119,16 @@ function Header({ path }) {
     }
   }
   return html`<header class="t-header">
+    <a class="app-back" href=${s.mode === 'demo' ? '../?demo' : '../'} title="Back to Artha — your money" aria-label="Back to Artha"><${Icon} name="arrow_back" /><span class="t-long">Back to Artha</span><span class="t-short">Artha</span></a>
     <a class="t-brand" href="#/"><${Mark} /><b>Artha <span>Trade</span></b></a>
     <nav class="t-nav" aria-label="Sections">${NAV.map((n) => html`<a href=${`#${n.path}`} class=${path === n.path ? 'on' : ''} key=${n.path} title=${n.label}><${Icon} name=${n.icon} /><span class="nl">${n.label}</span>${n.path === '/signals' && pending > 0 ? html`<span class="cnt">${pending}</span>` : ''}</a>`)}</nav>
     <div class="t-status">
       <span class=${`pill feed ${feed[0]} hide-sm`} title=${`Delta Exchange market data: ${feed[1]}`}><span class="dot"></span><span class="pl">${feed[1]}</span></span>
-      ${s.mode === 'cloud' && html`<a class=${`pill ${online ? 'ok' : 'bad'} hide-sm`} href="#/setup" title="Trading worker"><span class="dot"></span><span class="pl">${online ? 'Worker online' : 'Worker offline'}</span></a>`}
+      ${s.mode === 'cloud' && html`<a class=${`pill ${online ? 'ok' : 'bad'} hide-sm`} href="#/setup" title="Autopilot server status"><span class="dot"></span><span class="pl">${online ? 'Autopilot online' : 'Autopilot offline'}</span></a>`}
       <span class=${`pill ${s.mode === 'demo' ? 'demo' : st.mode === 'live' ? 'live' : 'paper'}`}>${s.mode === 'demo' ? 'DEMO · PAPER' : st.mode === 'live' ? 'LIVE' : 'PAPER'}</span>
       <${Bell} />
       <${Appearance} />
       <button class=${`kill ${st.kill_switch ? 'on' : ''}`} onClick=${kill} title="Kill switch: close everything"><${Icon} name="power_settings_new" />${st.kill_switch ? 'HALTED' : 'KILL'}</button>
-      <a class="icon-btn hide-sm" href="../" title="Back to Artha" aria-label="Back to Artha"><${Icon} name="account_balance_wallet" /></a>
       ${s.mode === 'cloud' && html`<button class="icon-btn" onClick=${() => signOut()} title="Sign out" aria-label="Sign out"><${Icon} name="logout" /></button>`}
     </div>
   </header>`;
@@ -137,20 +137,31 @@ function Header({ path }) {
 function SignIn() {
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
-  const [err, setErr] = useState('');
+  const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
+  const clear = (k) => setErrors((x) => (x[k] ? { ...x, [k]: '' } : x));
   async function submit(e) {
     e.preventDefault();
+    const next = {};
+    const em = email.trim();
+    if (!em) next.email = 'Type your email address';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) next.email = 'Enter a valid email address';
+    if (!pw) next.pw = 'Type your password';
+    setErrors(next);
+    if (Object.keys(next).length) return;
     setBusy(true);
-    setErr('');
-    try { await signIn(email.trim(), pw); } catch (x) { setErr(x.message); setBusy(false); }
+    try { await signIn(em, pw); } catch (x) {
+      const m = (x && x.message) || 'Could not sign in';
+      if (/email/i.test(m) && !/password/i.test(m)) setErrors({ email: m });
+      else setErrors({ pw: m });
+      setBusy(false);
+    }
   }
-  return html`<div class="auth-wrap"><form class="auth-card panel" onSubmit=${submit}>
+  return html`<div class="auth-wrap"><form class="auth-card panel" noValidate onSubmit=${submit}>
     <a class="t-brand" href="../"><${Mark} /><b>Artha <span>Trade</span></b></a>
-    <div><h1 class="page-title">Sign in to trade</h1><p class="page-sub">Use the same account as Artha.</p></div>
-    <${Field} label="Email"><input class="input" type="email" autocomplete="email" value=${email} onInput=${(e) => setEmail(e.currentTarget.value)} required /><//>
-    <${Field} label="Password"><input class="input" type="password" autocomplete="current-password" value=${pw} onInput=${(e) => setPw(e.currentTarget.value)} required /><//>
-    ${err && html`<div class="callout bad"><${Icon} name="error" /><span>${err}</span></div>`}
+    <div><h1 class="page-title">Sign in to trade</h1><p class="page-sub">Use your Artha account.</p></div>
+    <${Field} label="Email" htmlFor="tr-email" error=${errors.email}><input id="tr-email" class="input" type="email" autocomplete="email" aria-invalid=${!!errors.email} placeholder="you@example.com" value=${email} onInput=${(e) => { setEmail(e.currentTarget.value); clear('email'); }} /><//>
+    <${Field} label="Password" htmlFor="tr-pw" error=${errors.pw}><input id="tr-pw" class="input" type="password" autocomplete="current-password" aria-invalid=${!!errors.pw} placeholder="Enter your password" value=${pw} onInput=${(e) => { setPw(e.currentTarget.value); clear('pw'); }} /><//>
     <${Button} type="submit" variant="primary" size="lg" block loading=${busy}>Sign in<//>
     <div class="row between small"><a href="../">← Back to Artha</a><a href="?demo">Explore the demo →</a></div>
   </form></div>`;
@@ -172,7 +183,7 @@ export function App() {
   const Page = ROUTES[route.path] || Terminal;
   const select = (a) => { selectAsset(a); if (route.path !== '/') location.hash = '#/'; };
   return html`<div class="t-app">
-    ${s.mode === 'demo' && html`<div class="demo-strip"><${Icon} name="science" /><span>Demo: sample posts from fictional accounts <b>@demo_alpha</b> and <b>@demo_beta</b> (standing in for @Aleks_LUNAtic and @blockchainedbb), paper-traded on live Delta prices.</span><button class="btn btn-xs btn-line" onClick=${() => command('next_post').catch(() => {})}>Send a sample post now</button></div>`}
+    ${s.mode === 'demo' && html`<div class="demo-strip"><${Icon} name="science" /><span>Demo: sample trade ideas from two fictional accounts (<b>@demo_alpha</b>, <b>@demo_beta</b>), paper-traded on live Delta prices. Add the accounts you follow in Autopilot → Sources on X.</span><button class="btn btn-xs btn-line" onClick=${() => command('next_post').catch(() => {})}>Send a sample post now</button></div>`}
     <${Header} path=${route.path} />
     <${Ribbon} onSelect=${select} />
     <main class="t-main" key=${route.path}><${Page} route=${route} /></main>

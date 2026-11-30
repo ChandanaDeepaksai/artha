@@ -151,7 +151,7 @@ export async function refreshNews() {
     let data = window.__NEWS_FIXTURE__ || null;
     if (!data) {
       const r = await fetch('../api/news?brief=1', { headers: { accept: 'application/json' } });
-      if (!r.ok) throw new Error(r.status === 404 ? 'The news service runs as a Vercel function — deploy (or use `vercel dev`) to see live news' : `News service error ${r.status}`);
+      if (!r.ok) throw new Error(r.status === 404 ? 'Live news isn\u2019t available on this preview' : `Couldn\u2019t load the news (${r.status}) — retrying shortly`);
       data = await r.json();
     }
     const items = analyzeAll(data.items || []);
@@ -290,7 +290,8 @@ async function startCloud(user) {
     subscribe(user.id);
     startBackground();
   } catch (e) {
-    setT({ phase: 'error', error: `${e.message}. Did you run supabase/trade-schema.sql?` });
+    console.error('[artha-trade] load failed — has supabase/trade-schema.sql been run?', e);
+    setT({ phase: 'error', error: "Trading isn't set up for your account yet, or the connection failed. Try again, or open the demo." });
   } finally {
     loading = false;
   }
@@ -344,7 +345,7 @@ export async function command(type, payload = {}) {
     if (r.status === 'done') return r.result;
     if (r.status === 'error') throw new Error((r.result && r.result.error) || 'Command failed');
   }
-  throw new Error('The worker did not pick this up — check that it is running (Setup page).');
+  throw new Error('The autopilot server didn\u2019t respond — check its status on the Setup page.');
 }
 
 export async function saveSettings(patch) {

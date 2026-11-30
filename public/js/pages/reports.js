@@ -63,6 +63,10 @@ function MonthInReview({ s, D, r, offset, setOffset, minOffset }) {
   const vsAvg = r.avg.months ? (r.partial ? 'vs usual pace' : `vs ${r.avg.months}-period avg`) : '';
   const cats = allCats ? r.categories : r.categories.slice(0, 8);
   const unusualIds = new Set(r.unusual.map((u) => u.tx.id));
+  // Deals: what comparing before ordering saved (picks matched with payments in this period).
+  const deals = useMemo(() => dealSavings({ from: r.period.start, to: r.period.end }).summary, [s.dataVersion, r.period.start]);
+  const wins = deals.total > 0 ? [...r.wins, `Deals saved you ${money(deals.total)} on ${plural(deals.matched, 'order')}${deals.saved > 0 ? ` (${money(deals.saved)} off with coupons and card offers)` : ''}${deals.vsNextBest > 0 ? ` — ${money(deals.vsNextBest)} less than the next cheapest app` : ''}.`] : r.wins;
+  const watch = deals.overpaid > 0 ? [...r.watch, `${money(deals.overpaid)} paid above the cheapest option Deals found${deals.overpaidOrders ? ` on ${plural(deals.overpaidOrders, 'order')}` : ''}.`] : r.watch;
   const exportCsv = () => {
     download(`artha-report-${r.period.start}.csv`, monthReportCsv(r));
     toast('Report exported as CSV', { tone: 'success', icon: 'download' });
@@ -103,11 +107,10 @@ function MonthInReview({ s, D, r, offset, setOffset, minOffset }) {
           : html`<${Empty} icon="receipt_long" title="No spending in this period">Pick another period, or add transactions.<//>`}
       <//>
       <${Card} class="span-5" title="Wins & watch-outs" sub="What stood out, in plain words">
-        ${r.wins.length || r.watch.length ? html`<div class="ww">
-          ${r.wins.length > 0 && html`<div class="ww-col pos"><div class="ww-h"><${Icon} name="check_circle" fill />Wins</div><ul>${r.wins.map((w) => html`<li>${w}</li>`)}</ul></div>`}
-          ${r.watch.length > 0 && html`<div class="ww-col warn"><div class="ww-h"><${Icon} name="warning" fill />Watch-outs</div><ul>${r.watch.map((w) => html`<li>${w}</li>`)}</ul></div>`}
+        ${wins.length || watch.length ? html`<div class="ww">
+          ${wins.length > 0 && html`<div class="ww-col pos"><div class="ww-h"><${Icon} name="check_circle" fill />Wins</div><ul>${wins.map((w) => html`<li>${w}</li>`)}</ul></div>`}
+          ${watch.length > 0 && html`<div class="ww-col warn"><div class="ww-h"><${Icon} name="warning" fill />Watch-outs</div><ul>${watch.map((w) => html`<li>${w}</li>`)}</ul></div>`}
         </div>` : html`<p class="muted small">A quiet period — nothing stood out.</p>`}
-        ${(() => { const ds = dealSavings(s); return ds.count > 0 ? html`<div class="xs muted mt-12">Deals: saved <b>${money(ds.saved)}</b> across ${ds.count} matched orders${ds.overpaidCount ? ` · ${ds.overpaidCount} paid more than quoted` : ''}.</div>` : null; })()}
       <//>
       <${Card} class="span-4" title="Budgets" sub=${r.budgets.rows.length ? `${r.budgets.within.length} of ${r.budgets.rows.length} within limit` : 'No budgets set'}>
         ${r.budgets.rows.length ? html`<div class="col gap-12">${r.budgets.rows.slice(0, 7).map((b) => html`<div class="rep-budget">

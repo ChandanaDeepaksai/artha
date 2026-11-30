@@ -181,7 +181,7 @@ const tests = [
     ok(demo.transactions.every((t) => t.date <= '2026-11-28'), 'no future transactions');
     const D = derive(demo, '2026-11-28', 0);
     ok(D.sum.spend > 0 && D.sum.income > 0, 'spend & income');
-    ok(D.budgets.some((b) => b.cat.key === 'eating_out' && b.state === 'over'), 'diet category over budget in demo');
+    ok(D.budgets.some((b) => b.cat.key === 'eating_out' && b.state === 'over'), 'eating-out budget is over in the demo');
     ok(D.health.score > 0 && D.health.score <= 100, 'health score in range');
     const ins = generateInsights(D, demo);
     ok(ins.length >= 5, `insights generated (${ins.length})`);

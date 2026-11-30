@@ -129,7 +129,7 @@ performance stats drawdown looking outlook chart technical analysis trend signal
 risk exposure leverage funding hedge protect options stop stops alerts alert pending approval autopilot killswitch
 should advice suggest suggestions recommend insights tips help today safetospend daily equity market markets
 price prices reduce improve unrealized realized margin liquidation entry breakeven happening cutback restricted
-settings rules`.split(/\s+/);
+settings rules deals deal coupon coupons offer offers cheapest cheaper lowest cashback membership memberships prime gold usual usuals`.split(/\s+/);
 const VOCAB_SET = new Set(VOCAB);
 
 /** Optimal-string-alignment edit distance with an early exit once it exceeds `max`. */
@@ -198,6 +198,10 @@ const GREETING = /^ (hi+|hello|hey|namaste|yo|thanks|thank you|thankyou|thx|ok|o
 const HELP = / (help|commands|what can you (do|answer|tell)|who are you|how do you work) /;
 
 const A = {
+  // Deals: cheapest options, best card per app, memberships, coupons, alerts, usual orders, what Deals saved.
+  deals: / (deals?|cheapest|cheaper|lowest price|best price|best deal|coupons?|promo ?codes?|offers?|which card (should i use|to use|for|on)|best card|card (should i|to) use|use (which|what) card|memberships?|swiggy one|zomato gold|amazon prime|prime worth|worth it|usual orders?|my usuals?|price alerts?|price drops?) /,
+  // Broker holdings (Stocks page). Checked before trading, which is about crypto futures in Artha Trade.
+  stocks: / (stocks?|shares|share (market|prices?|portfolio)|holdings?|demat|brokers?|zerodha|kite|groww|upstox|angel ?one|dhan|fyers|nifty|sensex|equities) /,
   trading: / (trading|trade|trades|pnl|crypto|delta|futures|btc|eth|xrp|sol|positions?) /,
   // Planner questions (cash-flow forecast, debt payoff, financial independence). Kept narrow so the
   // existing intents keep answering everything they did before.
@@ -249,6 +253,8 @@ function arthaIntent(q, c) {
   if (!q.tokens.length) return 'help';
   if (GREETING.test(t) && q.tokens.length <= 4) return 'greeting';
   if (HELP.test(t)) return 'help';
+  if (A.deals.test(t)) return 'deals';
+  if (A.stocks.test(t)) return 'stocks';
   if (A.trading.test(t)) return 'trading';
   if (A.freedom.test(t)) return 'freedom';
   if (A.debt.test(t)) return 'debt';
@@ -390,10 +396,10 @@ function categoryLine(r) {
 }
 
 function weeklyText(r) {
-  if (r.weeklyCount == null) return r.weeklyLimit != null ? `limit ${plural(r.weeklyLimit, 'order')} a week` : 'no weekly data yet';
-  if (r.weeklyLimit == null) return `${plural(r.weeklyCount, 'order')} this week`;
-  if (r.weeklyCount > r.weeklyLimit) return `${plural(r.weeklyCount, 'order')} this week vs a limit of ${count(r.weeklyLimit)} — **over your weekly limit**`;
-  return `${count(r.weeklyCount)} of ${plural(r.weeklyLimit, 'order')} this week${r.weeklyCount === r.weeklyLimit ? ' — at the limit' : ''}`;
+  if (r.weeklyCount == null) return r.weeklyLimit != null ? `limit ${plural(r.weeklyLimit, 'payment')} a week` : 'no weekly data yet';
+  if (r.weeklyLimit == null) return `${plural(r.weeklyCount, 'payment')} this week`;
+  if (r.weeklyCount > r.weeklyLimit) return `${plural(r.weeklyCount, 'payment')} this week vs a limit of ${count(r.weeklyLimit)} — **over your weekly limit**`;
+  return `${count(r.weeklyCount)} of ${plural(r.weeklyLimit, 'payment')} this week${r.weeklyCount === r.weeklyLimit ? ' — at the limit' : ''}`;
 }
 
 function safeLine(m) {
@@ -459,7 +465,7 @@ function categoryAnswer(c, q) {
   if (rows.length > 1) lines.push(`**Together:** ${inr(sum(rows.map((r) => r.spent)))} in ${periodOf(c)}.`);
   const over = rows.find((r) => r.budget > 0 && r.spent > r.budget);
   const weekly = rows.find((r) => r.cutBack && r.weeklyLimit != null && r.weeklyCount > r.weeklyLimit);
-  if (weekly) lines.push(tip(`Tip: you're past your ${count(weekly.weeklyLimit)}-order weekly limit — plan home meals for the next few days.`));
+  if (weekly) lines.push(tip(`Tip: you're past your ${count(weekly.weeklyLimit)}-payment weekly cap — pause non-essential spends here for a few days.`));
   else if (over) lines.push(tip(`Tip: pausing ${over.name} for the rest of the month is the quickest way back on track.`));
   else lines.push(tip('Ask “How can I save more?” for ideas.'));
   return lines.join('\n');
@@ -618,7 +624,7 @@ function saveAnswer(c) {
   const target = wants.find((r) => r.budget > 0 && r.spent > r.budget) || wants[0];
   if (target) ideas.push(`**Trim ${target.name}** — ${inr(target.spent)} so far${target.budget > 0 ? ` against a ${inr(target.budget)} budget` : ''}; halving it frees about ${inr(target.spent / 2)} a month (${inr(target.spent * 6)} a year).`);
   for (const r of rows.filter((x) => x.cutBack && x.weeklyLimit != null && x.weeklyCount > x.weeklyLimit)) {
-    ideas.push(`**Stick to ${plural(r.weeklyLimit, 'order')} a week** for ${r.name} — you're at ${count(r.weeklyCount)} this week. Swap the extra ones for home-cooked meals.`);
+    ideas.push(`**Stick to ${plural(r.weeklyLimit, 'payment')} a week** for ${r.name} — you're at ${count(r.weeklyCount)} this week. Skipping the extra ones keeps your streak alive.`);
   }
   const frequent = list(c.topMerchants).filter((m) => toNum(m.count) >= 5 && toNum(m.amount) > 0).sort((a, b) => toNum(b.count) - toNum(a.count))[0];
   if (frequent) ideas.push(`**${text(frequent.merchant, 30)}: ${plural(toNum(frequent.count), 'payment')}, ${inr(frequent.amount)}** — frequent small spends add up; try a weekly cap.`);
@@ -644,12 +650,12 @@ function dietAnswer(c, q) {
   const rows = budgetRows(c).filter((r) => r.cutBack);
   if (!rows.length) {
     return categoryAnswer(c, q)
-      || 'No categories are in cut-back mode yet. In **Budgets**, mark one (e.g. Eating Out & Delivery) as cut-back and set a weekly limit — I’ll track orders and streaks for you.';
+      || 'No categories are in cut-back mode yet. In **Budgets**, enable it for any category you want to limit (e.g. Shopping, Dining Out, or Subscriptions) and set a weekly cap.';
   }
   const lines = ['**Cut-back mode**'];
   for (const r of rows) lines.push(`- **${r.name}**: ${weeklyText(r)} · ${inr(r.spent)}${r.budget > 0 ? ` of ${inr(r.budget)}` : ''} in ${periodOf(c)}`);
   const over = rows.some((r) => r.weeklyLimit != null && r.weeklyCount > r.weeklyLimit);
-  lines.push(tip(over ? 'Tip: plan home meals for the next few days — groceries cost far less per meal.' : 'You’re within your weekly limits — keep the streak going!'));
+  lines.push(tip(over ? 'Tip: pause non-essential spends in these categories for a few days to reset your streak.' : 'You’re within your weekly limits — keep the streak going!'));
   return lines.join('\n');
 }
 
@@ -694,6 +700,135 @@ function arthaTradingAnswer(c) {
   if (rate(t.winRate) != null) parts.push(`win rate ${pctText(rate(t.winRate))}`);
   if (toNum(t.open) != null) parts.push(plural(toNum(t.open), 'open position'));
   return `**Artha Trade${mode ? ` (${mode})` : ''}:** ${parts.join(' · ')}\n${tip('Open Artha Trade and ask its assistant for position-level detail.')}`;
+}
+
+/** Stocks from every connected broker: value, returns, today's move, brokers and the biggest positions. */
+function stocksAnswer(c) {
+  const s = obj(c.stocks);
+  const value = toNum(s.value);
+  if (value == null) return noData('your stock holdings', 'Open **Stocks** (under Markets), pick your broker and connect it or upload its holdings file — I’ll value it with live prices.');
+  const signedPct = (r) => (toNum(r) == null ? '' : `${toNum(r) > 0 ? '+' : ''}${pctText(toNum(r), 1)}`);
+  const label = (h) => text(h.symbol || h.name, 30) || 'Holding';
+  const live = s.livePrices !== false;
+  const pnl = toNum(s.pnl);
+  const lines = [`**Stocks: ${inr(value)}**${pnl != null ? ` · ${inr(pnl, { sign: true })}${toNum(s.pnlPct) != null ? ` (${signedPct(s.pnlPct)})` : ''} overall` : ''}`];
+  const parts = [];
+  if (toNum(s.invested) != null) parts.push(`Invested ${inr(s.invested)}`);
+  if (live && toNum(s.today) != null) parts.push(`today ${inr(s.today, { sign: true })}${toNum(s.todayPct) != null ? ` (${signedPct(s.todayPct)})` : ''}`);
+  if (parts.length) lines.push(`- ${parts.join(' · ')}`);
+  const brokers = list(s.brokers);
+  if (brokers.length) {
+    lines.push(`- ${brokers.length === 1 ? 'Broker' : 'Brokers'}: ${brokers.map((b) => `${text(b.name, 30) || 'Broker'} ${inr(b.value)} (${plural(toNum(b.holdings) || 0, 'holding')})`).join(' · ')}`);
+  }
+  const top = list(s.top);
+  if (top.length) lines.push(`- Biggest: ${top.slice(0, 3).map((h) => `${label(h)} ${inr(h.value)}${toNum(h.weight) != null ? ` (${pctText(toNum(h.weight))})` : ''}`).join(' · ')}`);
+  const moves = top.filter((h) => toNum(h.todayPct)).sort((a, b) => toNum(b.todayPct) - toNum(a.todayPct));
+  if (live && moves.length >= 2 && toNum(moves[0].todayPct) > 0 && toNum(moves[moves.length - 1].todayPct) < 0) {
+    lines.push(`- Today’s movers: ${label(moves[0])} ${signedPct(moves[0].todayPct)} · ${label(moves[moves.length - 1])} ${signedPct(moves[moves.length - 1].todayPct)}`);
+  }
+  const big = top.find((h) => toNum(h.weight) >= 0.25);
+  if (big) lines.push(tip(`${label(big)} is ${pctText(toNum(big.weight))} of your stocks. One company that large adds risk; spreading out lowers it.`));
+  else if (!live) lines.push(tip('These use prices from your last sync. Open **Stocks** to refresh them.'));
+  else lines.push(tip('Open **Stocks** to see every holding, by broker.'));
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------- Deals (context.deals)
+
+const rateWord = (r) => (toNum(r) == null ? '' : `${Math.round(toNum(r) * 10) / 10}%`); // context rates are percentages
+
+function dealsCardsAnswer(d, q) {
+  const rows = list(d.bestCardByApp).filter((a) => text(a.app));
+  if (!rows.length) return noData('enough app orders to compare cards', 'Once payments to Swiggy, Zomato, Amazon and others are recorded, I’ll tell you which card earns most on each. Add your cards in **Deals**.');
+  const asked = rows.filter((a) => q.text.includes(` ${text(a.app).toLowerCase().split(' ')[0]} `));
+  const show = (asked.length ? asked : rows).slice(0, 4);
+  const lines = [asked.length === 1 ? `**On ${text(asked[0].app)}, use ${text(asked[0].card) || 'any card'}**${asked[0].rate != null ? ` — ${rateWord(asked[0].rate)} back` : ''}` : '**Best card for each app:**'];
+  for (const a of (asked.length === 1 ? [] : show)) lines.push(`- ${text(a.app)}: ${text(a.card) || 'none of your cards has an offer'}${a.rate != null && a.card ? ` (${rateWord(a.rate)})` : ''}${toNum(a.monthlySpend) ? ` · you spend ${inr(a.monthlySpend)} a month` : ''}`);
+  const gain = show.filter((a) => toNum(a.gainPerYear) >= 100 && a.usedCard && a.usedCard !== a.card);
+  for (const a of gain.slice(0, 2)) lines.push(`- You mostly pay ${text(a.app)} with ${text(a.usedCard)} — switching earns about ${inr(a.gainPerYear)} more a year.`);
+  const missing = list(d.missingCards)[0];
+  if (missing && text(missing.card)) lines.push(tip(`A card you don’t have, ${text(missing.card)}, would earn about ${inr(missing.yearly)} a year on your orders. Estimates from your spending; not financial advice.`));
+  else lines.push(tip('Estimates from your own spending and the banks’ published rates and caps.'));
+  return lines.join('\n');
+}
+
+function dealsMembershipAnswer(d) {
+  const rows = list(d.memberships);
+  if (!rows.length) return noData('membership numbers', 'Open **Deals → My savings** to see whether Swiggy One, Zomato Gold or Amazon Prime pay off for you.');
+  const word = { worth: 'worth it', 'not-worth': 'not worth it', close: 'a close call', 'no-data': 'no orders yet' };
+  const lines = ['**Do your memberships pay off?**'];
+  for (const m of rows.slice(0, 4)) {
+    lines.push(`- ${text(m.name)}: **${word[m.verdict] || 'not sure'}**${m.verdict !== 'no-data' && toNum(m.savingsPerMonth) != null ? ` — saves about ${inr(m.savingsPerMonth)} a month vs ${inr(m.costPerMonth)} it costs` : ''}${m.have ? ' (you have it)' : ''}`);
+  }
+  lines.push(tip('Based on your last 3 months of orders.'));
+  return lines.join('\n');
+}
+
+function dealsCouponsAnswer(d) {
+  const rows = list(d.coupons);
+  if (!rows.length) return noData('any saved coupons', 'Paste a promo message in **Deals → Alerts & coupons**, or turn on coupons from brand SMS in the Android app.');
+  const lines = [`**You have ${plural(rows.length, 'coupon')}:**`];
+  for (const c of rows.slice(0, 5)) lines.push(`- ${text(c.app) || 'Any app'}: ${c.code ? `**${text(c.code, 20)}** · ` : ''}${text(c.title, 90)}${c.validUntil ? ` (till ${fmtDay(String(c.validUntil).slice(0, 10))})` : ''}`);
+  lines.push(tip('They’re applied automatically in Deals whenever they’re the best option.'));
+  return lines.join('\n');
+}
+
+function dealsAlertsAnswer(d) {
+  const rows = list(d.watches);
+  if (!rows.length) return noData('any price alerts', 'Tap the bell on any deal, or **New alert** in Deals → Alerts & coupons.');
+  const lines = [`**${plural(rows.length, 'price alert')}:**`];
+  for (const w of rows.slice(0, 5)) {
+    lines.push(w.kind === 'offer' ? `- New offers on ${text(w.app) || 'any app'}` : `- ${text(w.query)}${toNum(w.target) ? ` at ${inr(w.target)} or less` : ''}${toNum(w.lastValue) ? ` — now ${inr(w.lastValue)}` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+function dealsUsualsAnswer(d) {
+  const rows = list(d.usuals);
+  if (!rows.length) return noData('any usual orders', 'Tap the bookmark on any deal to save something you order often — I’ll re-price it every week.');
+  const lines = ['**Your usual orders:**'];
+  for (const u of rows.slice(0, 5)) {
+    const ch = obj(u.cheapest);
+    lines.push(`- ${text(u.title)}${text(u.app) ? ` (${text(u.app)})` : ''}${toNum(ch.final) ? ` — cheapest last time ${inr(ch.final)} on ${text(ch.app)}${toNum(u.saving) >= 10 ? `, ${inr(u.saving)} less than usual` : ''}` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+function dealsSavingsAnswer(d) {
+  const saved = toNum(d.savedThisMonth) || 0;
+  if (!saved && !toNum(d.ordersThisMonth)) return noData('Deals savings this month', 'Pick a deal and tap **Open in app** — when the payment SMS arrives I match it and add up what you saved.');
+  const lines = [`**Deals saved you ${inr(saved)} this month** on ${plural(toNum(d.ordersThisMonth) || 0, 'order')}.`];
+  if (toNum(d.vsNextBest) > 0) lines.push(`- That’s ${inr(d.vsNextBest)} less than the next cheapest app.`);
+  if (toNum(d.overpaid) > 0) lines.push(`- You paid ${inr(d.overpaid)} above the cheapest option once or more.`);
+  return lines.join('\n');
+}
+
+function dealsCheapestAnswer(d) {
+  const s = obj(d.lastSearch);
+  const top = list(s.top).filter((r) => toNum(r.final));
+  if (!top.length) return noData('a recent price comparison', 'Open **Deals**, search for what you want (e.g. “mushroom biryani”) and ask me again — I’ll use those results.');
+  const best = top[0];
+  const lines = [`**Cheapest “${text(s.query, 40)}”: ${inr(best.final)} on ${text(best.app)}${best.store ? ` (${text(best.store, 40)})` : ''}**${best.offers ? ` — ${text(best.offers, 120)}` : ''}`];
+  for (const r of top.slice(1, 3)) lines.push(`- ${text(r.app)}${r.store ? ` (${text(r.store, 40)})` : ''}: ${inr(r.final)}`);
+  if (best.card) lines.push(`- Pay with ${text(best.card)} for that price.`);
+  lines.push(tip(best.feesEstimated ? 'Fees are typical amounts (est.) — check the final bill in the app.' : 'Check the final amount in the app before paying.'));
+  return lines.join('\n');
+}
+
+function dealsAnswer(c, q) {
+  const d = obj(c.deals);
+  const t = q.text;
+  if (!Object.keys(d).length) return noData('anything from Deals yet', 'Open **Deals**, search for something you buy and I’ll compare every app’s final price for you.');
+  if (/ (cards?|cashback) /.test(t)) return dealsCardsAnswer(d, q);
+  if (/ (memberships?|swiggy one|zomato gold|prime|worth it) /.test(t)) return dealsMembershipAnswer(d);
+  if (/ (coupons?|promo|codes?|offers?) /.test(t)) return dealsCouponsAnswer(d);
+  if (/ (alerts?|price drops?) /.test(t)) return dealsAlertsAnswer(d);
+  if (/ (usual|usuals) /.test(t)) return dealsUsualsAnswer(d);
+  if (/ (saved|save|savings|saving) /.test(t)) return dealsSavingsAnswer(d);
+  if (/ (cheapest|cheaper|lowest|best price|best deal) /.test(t)) return dealsCheapestAnswer(d);
+  const parts = [dealsSavingsAnswer(d)];
+  if (list(d.coupons).length) parts.push(`- ${plural(list(d.coupons).length, 'coupon')} saved · ${plural(list(d.watches).length, 'price alert')}`);
+  return parts.join('\n');
 }
 
 function arthaAdviceAnswer(c) {
@@ -870,7 +1005,7 @@ function pnlAnswer(c) {
   const open = toNum(c.unrealized);
   const s = obj(c.stats);
   if (equity == null && realized == null && open == null && toNum(s.totalPnl) == null) {
-    return noData('P&L data', 'Once the worker (or the demo engine) reports equity, I’ll break your day down here.');
+    return noData('P&L data', 'Once your trading account reports equity, I’ll break your day down here.');
   }
   const lines = [];
   if (realized != null || open != null) {
@@ -1136,10 +1271,11 @@ function tradeAdviceAnswer(c, q) {
 const ARTHA_EXAMPLES = [
   '“How am I doing this month?” · “Am I over budget?”',
   '“How much did I spend on food?” (any category or merchant)',
-  '“What’s my net worth?” · “Show my account balances”',
+  '“What’s my net worth?” · “How are my stocks doing?”',
   '“How are my goals?” · “Which bills are due?”',
   '“What are my biggest expenses?” · “How can I save more?”',
   '“Will I run out of money before payday?” · “When will I be debt-free?”',
+  '“Which card should I use on Swiggy?” · “How much did Deals save me?”',
 ];
 const TRADE_EXAMPLES = [
   '“How is my P&L today?” · “Explain my open positions”',
@@ -1171,7 +1307,7 @@ const ARTHA_ANSWERS = {
   month: monthAnswer, category: categoryAnswer, merchant: merchantAnswer, budget: budgetAnswer, safe: safeAnswer,
   networth: netWorthAnswer, accounts: accountsAnswer, goals: goalsAnswer, bills: billsAnswer, biggest: biggestAnswer,
   save: saveAnswer, diet: dietAnswer, recent: recentAnswer, income: incomeAnswer, trading: arthaTradingAnswer, advice: arthaAdviceAnswer,
-  forecast: forecastAnswer, debt: debtAnswer, freedom: freedomAnswer,
+  forecast: forecastAnswer, debt: debtAnswer, freedom: freedomAnswer, stocks: stocksAnswer, deals: dealsAnswer,
 };
 const TRADE_ANSWERS = {
   pnl: pnlAnswer, positions: positionsAnswer, outlook: outlookAnswer, news: newsAnswer, winrate: winrateAnswer, risk: riskAnswer,

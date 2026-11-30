@@ -1,0 +1,42 @@
+{
+  "name": "Artha Vault",
+  "short_name": "Vault",
+  "description": "Important policies, gadget warranties, ID renewals, term & health coverage check and a printable In Case of Emergency (ICE) binder.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f5f1",
+  "theme_color": "#0e5a4a",
+  "icons": [
+    {
+      "src": "../icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "../icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "../icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Renewals & docs",
+      "url": "./#/"
+    },
+    {
+      "name": "Coverage check",
+      "url": "./#/coverage"
+    },
+    {
+      "name": "Emergency binder",
+      "url": "./#/binder"
+    }
+  ]
+}

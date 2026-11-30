@@ -50,7 +50,8 @@ export function fmtUsd(v, { sign = false, dp = 2, compact = false } = {}) {
   const n = Number(v) || 0;
   const abs = Math.abs(n);
   let body;
-  if (compact && abs >= 1e6) body = `$${(abs / 1e6).toFixed(2)}M`;
+  if (compact && abs >= 1e9) body = `$${(abs / 1e9).toFixed(2)}B`;
+  else if (compact && abs >= 1e6) body = `$${(abs / 1e6).toFixed(2)}M`;
   else if (compact && abs >= 1e4) body = `$${(abs / 1e3).toFixed(1)}K`;
   else body = `$${abs.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp })}`;
   if (n < 0) return `\u2212${body}`;
@@ -62,7 +63,7 @@ export const fmtPct = (r, dp = 2, sign = true) => {
   return `${sign && v > 0 ? '+' : v < 0 ? '\u2212' : ''}${Math.abs(v).toFixed(dp)}%`;
 };
 
-/** Normalise a Delta ticker (REST or WebSocket v2/ticker) into a compact shape. */
+/** Normalise a Delta ticker (REST /v2/tickers or the documented WebSocket v2/ticker) into a compact shape. */
 export function normTicker(t) {
   if (!t) return null;
   const num = (x) => (x == null || x === '' ? null : Number(x));
@@ -84,6 +85,46 @@ export function normTicker(t) {
     ask: num(t.quotes && t.quotes.best_ask),
     ts: num(t.timestamp),
   };
+}
+
+const numOrNull = (x) => (x == null || x === '' || !Number.isFinite(Number(x)) ? null : Number(x));
+
+/**
+ * Delta India's public socket sends compact `ticker` messages (about every 5 s per market):
+ * { type: 'ticker', sy, ts, d: [{ s, m, ohlc: [open, high, low, close], oi: [contracts, …], q: [ask, askSize, bid, bidSize],
+ * to: [turnover, turnoverUsd] }] }. Funding isn't included (it comes from REST). Same shape as normTicker.
+ */
+export function normCompactTicker(msg) {
+  const d = msg && Array.isArray(msg.d) ? msg.d[0] : null;
+  if (!d) return null;
+  const sym = d.s || msg.sy || msg.symbol;
+  const [open, high, low, close] = Array.isArray(d.ohlc) ? d.ohlc.map(numOrNull) : [];
+  const mark = numOrNull(d.m) ?? close ?? null;
+  if (!sym || mark == null) return null;
+  const mk = marketFor(sym);
+  const contracts = Array.isArray(d.oi) ? numOrNull(d.oi[0]) : null;
+  const q = Array.isArray(d.q) ? [numOrNull(d.q[0]), numOrNull(d.q[2])].filter((x) => x != null) : [];
+  return {
+    symbol: sym,
+    mark,
+    last: close ?? mark,
+    open: open ?? null,
+    high: high ?? null,
+    low: low ?? null,
+    change: open ? (close ?? mark) / open - 1 : null,
+    volumeUsd: Array.isArray(d.to) ? numOrNull(d.to[1] ?? d.to[0]) : null,
+    oiUsd: contracts != null && mk && mk.symbol === sym ? contracts * mk.contractValue * mark : null,
+    bid: q.length === 2 ? Math.min(...q) : null,
+    ask: q.length === 2 ? Math.max(...q) : null,
+    ts: numOrNull(msg.ts),
+  };
+}
+
+/** `mark_price` socket messages (about every 2 s): { type: 'mark_price', sy: 'MARK:BTCUSD', p: '59412.16' } → { symbol, mark }. */
+export function normMarkPrice(msg) {
+  const sym = String((msg && (msg.sy || msg.symbol)) || '').replace(/^MARK:/, '');
+  const p = numOrNull(msg && (msg.p ?? msg.price));
+  return sym && p != null ? { symbol: sym, mark: p } : null;
 }
 
 /** Delta candles come newest-first with `time` in seconds; return oldest-first numbers. */

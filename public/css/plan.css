@@ -263,3 +263,9 @@
   .rk-value { font-size: 20px; }
   a { color: inherit; text-decoration: none; }
 }
+
+/* Numbers in Inter with tabular figures, like the rest of Artha (see "numbers" in app.css). */
+.ps-value, .fc-mini-v, .strat-date, .rk-value, .yr-stats b {
+  font-family: var(--font-num); font-variation-settings: normal; font-weight: 650; letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1, "lnum" 1;
+}

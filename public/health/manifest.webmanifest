@@ -1,17 +1,20 @@
 {
   "name": "Artha Health",
   "short_name": "Health",
-  "start_url": "/health/",
-  "scope": "/health/",
+  "description": "Your diet, workouts, weight, medicines, sleep and steps — in Artha.",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#f6f5f1",
   "theme_color": "#0e5a4a",
   "icons": [
-    { "src": "../icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+    { "src": "../icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "../icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "../icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Log food", "url": "/health/#/food" },
-    { "name": "Log workout", "url": "/health/#/train" },
-    { "name": "Medicines", "url": "/health/#/meds" }
+    { "name": "Log food", "url": "./#/food?add=1" },
+    { "name": "Log workout", "url": "./#/train?log=1" },
+    { "name": "Medicines", "url": "./#/meds" }
   ]
 }

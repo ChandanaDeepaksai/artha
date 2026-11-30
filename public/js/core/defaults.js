@@ -6,11 +6,11 @@
  * type:    'expense' | 'income' | 'transfer'  (transfers never count as spending)
  * bucket:  'needs' | 'wants' | null            (used for the 50/30/20 view)
  * limit:   default monthly budget in INR (null = no budget)
- * restricted: "diet / cut-back" categories get stricter nudges and streak tracking
- * weekly:  max number of transactions per week for restricted categories
+ * restricted: optional "cut-back watchlist" categories get stricter nudges and streak tracking
+ * weekly:  max number of transactions per week for watchlist categories
  */
 export const DEFAULT_CATEGORIES = [
-  { key: 'eating_out', name: 'Eating Out & Delivery', type: 'expense', icon: 'restaurant', color: '#E2734F', bucket: 'wants', limit: 4000, restricted: true, weekly: 2 },
+  { key: 'eating_out', name: 'Eating Out & Delivery', type: 'expense', icon: 'restaurant', color: '#E2734F', bucket: 'wants', limit: 4000 },
   { key: 'groceries', name: 'Food & Groceries', type: 'expense', icon: 'local_grocery_store', color: '#3F9B68', bucket: 'needs', limit: 9000 },
   { key: 'shopping', name: 'Shopping', type: 'expense', icon: 'shopping_bag', color: '#8667D0', bucket: 'wants', limit: 6000 },
   { key: 'entertainment', name: 'Entertainment', type: 'expense', icon: 'movie', color: '#D4507F', bucket: 'wants', limit: 2000 },

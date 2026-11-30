@@ -1,0 +1,38 @@
+{
+  "name": "Artha Home",
+  "short_name": "Home",
+  "description": "Vehicle km/L mileage & fuel log, utility spike alerts and appliance servicing.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f5f1",
+  "theme_color": "#0e5a4a",
+  "icons": [
+    {
+      "src": "../icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "../icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "../icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Vehicle & fuel",
+      "url": "./#/"
+    },
+    {
+      "name": "Utilities & service",
+      "url": "./#/utilities"
+    }
+  ]
+}

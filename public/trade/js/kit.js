@@ -9,8 +9,8 @@ export function Icon({ name, fill, size, class: k = '', title }) {
 
 export function Mark() {
   return html`<span class="t-mark"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-    <path d="M4 15.5 8.5 11l3 3L17 8.5" stroke="#e3c27a" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M14.5 8.5H17v2.5" stroke="#2bd39a" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
+    <path d="M4 15.5 8.5 11l3 3L17 8.5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M14.5 8.5H17v2.5" stroke="#e9cf8f" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
 }
 
 export function Button({ variant = 'line', size, icon, loading, block, class: k, children, type = 'button', disabled, ...rest }) {
@@ -32,8 +32,8 @@ export function Seg({ options, value, onChange, block, class: k }) {
   </div>`;
 }
 
-export function Field({ label, hint, children, class: k }) {
-  return html`<div class=${cx('field', k)}>${label && html`<label>${label}</label>`}${children}${hint && html`<span class="hint">${hint}</span>`}</div>`;
+export function Field({ label, hint, error, children, class: k, htmlFor }) {
+  return html`<div class=${cx('field', k)}>${label && html`<label for=${htmlFor}>${label}</label>`}${children}${error ? html`<span class="error" role="alert">${error}</span>` : hint && html`<span class="hint">${hint}</span>`}</div>`;
 }
 
 export function Toggle({ checked, onChange, label, id }) {
