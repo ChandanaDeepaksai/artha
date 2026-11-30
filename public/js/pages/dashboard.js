@@ -9,6 +9,8 @@ import { fmtDayMonth, fmtDue, fmtRelative, greeting, nowParts, addDays } from '.
 import { goalInfo } from '../core/analytics.js';
 import { methodLabel } from '../core/defaults.js';
 import { ForecastCard } from './planner.js';
+import { DealsOverviewCard } from './deal-panels.js';
+import { dealSavings } from '../data/deals.js';
 
 export function TxRow({ tx, D, compact, onCategory }) {
   const cat = tx.category_id ? D.catMap.get(tx.category_id) : null;
@@ -264,6 +266,7 @@ export function Dashboard() {
             </div>`)}
           </div>` : html`<p class="muted small">Nothing due soon. Add rent, SIPs and subscriptions in Recurring to get reminders.</p>`}
         <//>
+        <${DealsOverviewCard} savings=${dealSavings(state)} budgets=${D.budgets} />
         <${Card} title="Goals" action=${html`<${CardLink} href="/goals">All goals<//>`}>
           ${goals.length ? html`<div class="col gap-16">${goals.map((g) => {
             const gi = goalInfo(g, D.today);

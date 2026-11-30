@@ -1,5 +1,5 @@
 // Artha service worker: network-first with an offline fallback to the last good copy.
-const CACHE = 'artha-v1';
+const CACHE = 'artha-v2';
 const SHELL = ['./', './index.html', './css/app.css', './js/main.js', './manifest.webmanifest', './icons/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -27,6 +27,6 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html'))),
+      .catch(() => caches.match(req).then((hit) => hit || caches.match(url.pathname.startsWith('/health/') ? './health/index.html' : './index.html'))),
   );
 });

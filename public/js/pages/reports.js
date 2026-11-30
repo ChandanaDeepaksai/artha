@@ -8,6 +8,7 @@ import { shiftPeriod, periodFor, periodLabel, addDays, fmtDayMonth, fmtFull, mon
 import { monthReport, yearOverview, spendingHabits, monthReportCsv } from '../core/reports.js';
 import { recurringMatcher } from '../core/planner.js';
 import { SectionHead } from './planner.js';
+import { dealSavings } from '../data/deals.js';
 
 const DAY_NAMES = { Mon: 'Mondays', Tue: 'Tuesdays', Wed: 'Wednesdays', Thu: 'Thursdays', Fri: 'Fridays', Sat: 'Saturdays', Sun: 'Sundays' };
 const midMonth = (p) => monthShort(addDays(p.start, Math.floor(p.days / 2)));
@@ -106,6 +107,7 @@ function MonthInReview({ s, D, r, offset, setOffset, minOffset }) {
           ${r.wins.length > 0 && html`<div class="ww-col pos"><div class="ww-h"><${Icon} name="check_circle" fill />Wins</div><ul>${r.wins.map((w) => html`<li>${w}</li>`)}</ul></div>`}
           ${r.watch.length > 0 && html`<div class="ww-col warn"><div class="ww-h"><${Icon} name="warning" fill />Watch-outs</div><ul>${r.watch.map((w) => html`<li>${w}</li>`)}</ul></div>`}
         </div>` : html`<p class="muted small">A quiet period — nothing stood out.</p>`}
+        ${(() => { const ds = dealSavings(s); return ds.count > 0 ? html`<div class="xs muted mt-12">Deals: saved <b>${money(ds.saved)}</b> across ${ds.count} matched orders${ds.overpaidCount ? ` · ${ds.overpaidCount} paid more than quoted` : ''}.</div>` : null; })()}
       <//>
       <${Card} class="span-4" title="Budgets" sub=${r.budgets.rows.length ? `${r.budgets.within.length} of ${r.budgets.rows.length} within limit` : 'No budgets set'}>
         ${r.budgets.rows.length ? html`<div class="col gap-12">${r.budgets.rows.slice(0, 7).map((b) => html`<div class="rep-budget">

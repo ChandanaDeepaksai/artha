@@ -229,8 +229,8 @@ export function Ring({ value = 0, size = 132, thickness = 12, color = '#1a7a63',
   return html`<div class="ring-wrap" style=${`width:${size}px;height:${size}px`}>
     <svg width=${size} height=${size} viewBox=${`0 0 ${size} ${size}`} style="transform:rotate(-90deg)" aria-hidden="true">
       <circle cx=${size / 2} cy=${size / 2} r=${r} fill="none" stroke=${track} stroke-width=${thickness} />
-      <circle cx=${size / 2} cy=${size / 2} r=${r} fill="none" stroke=${color} stroke-width=${thickness} stroke-linecap="round"
-        stroke-dasharray=${`${C * v} ${C}`} style="transition:stroke-dasharray .8s cubic-bezier(.2,.7,.2,1)" />
+      ${v > 0 && html`<circle cx=${size / 2} cy=${size / 2} r=${r} fill="none" stroke=${color} stroke-width=${thickness} stroke-linecap="round"
+        stroke-dasharray=${`${C * v} ${C}`} style="transition:stroke-dasharray .8s cubic-bezier(.2,.7,.2,1)" />`}
     </svg>
     <div class="ring-center">${children}</div>
   </div>`;

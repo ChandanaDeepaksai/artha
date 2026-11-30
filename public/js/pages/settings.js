@@ -10,6 +10,7 @@ import { parseSms } from '../core/sms-parser.js';
 import { buildTransaction, splitPattern } from '../core/categorize.js';
 import { UPI_APPS } from '../core/defaults.js';
 import { money, plural } from '../lib/format.js';
+import { setOfferSms } from '../data/deals.js';
 
 const SECTIONS = [
   { id: 'profile', label: 'Profile & preferences', icon: 'person' },
@@ -123,6 +124,10 @@ function CaptureSection() {
         <li>Add <b>Get Dictionary Value</b> for key <code>message</code>, then <b>Show Notification</b> with the result — instant budget alerts on your lock screen.</li>
       </ol>`}
       <div class="callout info mt-16"><${Icon} name="shield" /><span>Only SMS text is sent — never OTPs' context, contacts or other data. Artha discards anything that isn't a completed transaction.</span></div>
+      <div class="row between mt-16">
+        <div><b>Save coupons from brand SMS</b><div class="xs muted">Opt-in: forward promo SMS from Swiggy, Zomato, Blinkit, etc. to Deals</div></div>
+        <${Toggle} checked=${!!(s.profile && s.profile.settings && s.profile.settings.offerSms)} onChange=${(v) => { setOfferSms(v); updateSettings({ offerSms: v }); }} />
+      </div>
     <//>
 
     <${Card} title="Test the parser" sub="Exactly what the server does with an SMS">

@@ -1,0 +1,17 @@
+{
+  "name": "Artha Health",
+  "short_name": "Health",
+  "start_url": "/health/",
+  "scope": "/health/",
+  "display": "standalone",
+  "background_color": "#f6f5f1",
+  "theme_color": "#0e5a4a",
+  "icons": [
+    { "src": "../icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Log food", "url": "/health/#/food" },
+    { "name": "Log workout", "url": "/health/#/train" },
+    { "name": "Medicines", "url": "/health/#/meds" }
+  ]
+}

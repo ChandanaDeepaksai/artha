@@ -17,6 +17,8 @@ import { Recurring } from './pages/recurring.js';
 import { Reports } from './pages/reports.js';
 import { Planner } from './pages/planner.js';
 import { Settings } from './pages/settings.js';
+import { Deals, dealsMeta } from './pages/deals.js';
+import { DealWatchModal, DealCouponModal } from './pages/deal-panels.js';
 import { AuthPage } from './pages/auth.js';
 import { useStore, useDerived, openModal, closeModal, signOut, setState, auth } from './data/store.js';
 import { Assistant } from './components/assistant.js';
@@ -32,9 +34,10 @@ const ROUTES = {
   '/recurring': { page: Recurring, icon: 'event_repeat', label: 'Recurring', title: 'Recurring payments', sub: 'Bills, subscriptions, SIPs and EMIs' },
   '/planner': { page: Planner, icon: 'calculate', label: 'Planner', title: 'Planner', sub: 'Cash-flow forecast, debt payoff and financial freedom — from your real numbers' },
   '/reports': { page: Reports, icon: 'summarize', label: 'Reports', title: 'Reports', sub: 'Month in review, the year at a glance and anything unusual' },
+  '/deals': { page: Deals, icon: 'local_offer', label: 'Deals', title: 'Deals', sub: 'Compare the final price you will actually pay across apps' },
   '/settings': { page: Settings, icon: 'settings', label: 'Settings', title: 'Settings', sub: 'Preferences, auto-capture, categories and data' },
 };
-const MAIN_NAV = ['/', '/transactions', '/budgets', '/portfolio', '/goals', '/planner', '/insights', '/reports', '/recurring'];
+const MAIN_NAV = ['/', '/transactions', '/budgets', '/portfolio', '/goals', '/planner', '/insights', '/reports', '/recurring', '/deals'];
 
 function ModalHost() {
   const s = useStore();
@@ -52,6 +55,8 @@ function ModalHost() {
     case 'goal': return html`<${GoalEditor} ...${p} />`;
     case 'contribute': return html`<${ContributeModal} ...${p} />`;
     case 'bill': return html`<${BillEditor} ...${p} />`;
+    case 'deal-watch': return html`<${DealWatchModal} ...${p} />`;
+    case 'deal-coupon': return html`<${DealCouponModal} ...${p} />`;
     case 'more': return html`<${MoreSheet} />`;
     default: return null;
   }
@@ -59,11 +64,12 @@ function ModalHost() {
 
 function MoreSheet() {
   const s = useStore();
-  const items = [['/goals', 'flag', 'Goals'], ['/planner', 'calculate', 'Planner'], ['/insights', 'insights', 'Insights'], ['/reports', 'summarize', 'Reports'], ['/recurring', 'event_repeat', 'Recurring'], ['/settings', 'settings', 'Settings']];
+  const items = [['/goals', 'flag', 'Goals'], ['/planner', 'calculate', 'Planner'], ['/insights', 'insights', 'Insights'], ['/reports', 'summarize', 'Reports'], ['/recurring', 'event_repeat', 'Recurring'], ['/deals', 'local_offer', 'Deals'], ['/settings', 'settings', 'Settings']];
   return html`<${Modal} title="More" onClose=${closeModal}>
     <div class="list">
       ${items.map(([href, icon, label]) => html`<a class="list-row clickable" href=${'#' + href} onClick=${closeModal} style="color:var(--ink)"><${Icon} name=${icon} /><b class="grow">${label}</b><${Icon} name="chevron_right" class="faint" /></a>`)}
       <a class="list-row clickable" href=${s.mode === 'demo' ? 'trade/?demo' : 'trade/'} style="color:var(--ink)"><${Icon} name="candlestick_chart" /><b class="grow">Trading terminal</b><${Icon} name="north_east" class="faint" /></a>
+      <a class="list-row clickable" href=${s.mode === 'demo' ? 'health/?demo' : 'health/'} target="_blank" rel="noopener" onClick=${closeModal} style="color:var(--ink)"><${Icon} name="favorite" /><b class="grow">Health</b><${Icon} name="north_east" class="faint" /></a>
       <button class="list-row clickable" style="border:0;background:none;width:100%;text-align:left" onClick=${() => { closeModal(); openModal('import'); }}><${Icon} name="download" /><b class="grow">Import transactions</b></button>
       <button class="list-row clickable" style="border:0;background:none;width:100%;text-align:left" onClick=${() => { closeModal(); signOut(); }}><${Icon} name="logout" /><b class="grow">Sign out</b></button>
     </div>
@@ -88,6 +94,8 @@ function Sidebar({ path }) {
       ${MAIN_NAV.slice(4).map((r) => html`<a href=${'#' + r} class=${path === r ? 'active' : ''} title=${ROUTES[r].label}><${Icon} name=${ROUTES[r].icon} /><span class="t">${ROUTES[r].label}</span></a>`)}
       <div class="nav-section label">Markets</div>
       <a href=${s.mode === 'demo' ? 'trade/?demo' : 'trade/'} class="nav-trade" title="Trading terminal (Delta Exchange)"><${Icon} name="candlestick_chart" /><span class="t">Trading</span><${Icon} name="north_east" class="nav-ext" /></a>
+      <div class="nav-section label">Wellbeing</div>
+      <a href=${s.mode === 'demo' ? 'health/?demo' : 'health/'} target="_blank" rel="noopener" title="Artha Health"><${Icon} name="favorite" /><span class="t">Health</span><${Icon} name="north_east" class="nav-ext" /></a>
     </nav>
     <div class="sidebar-foot">
       <nav class="nav"><a href="#/settings" class=${path === '/settings' ? 'active' : ''} title="Settings"><${Icon} name="settings" /><span class="t">Settings</span></a></nav>

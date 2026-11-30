@@ -6,6 +6,11 @@
       "source": "/trade",
       "destination": "/trade/",
       "permanent": false
+    },
+    {
+      "source": "/health",
+      "destination": "/health/",
+      "permanent": false
     }
   ],
   "headers": [
@@ -46,14 +51,32 @@
           "value": "no-cache"
         }
       ]
+    },
+    {
+      "source": "/health/(.*)",
+      "headers": [
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(self), microphone=(), geolocation=()"
+        }
+      ]
     }
   ],
   "functions": {
     "api/chat.js": {
       "maxDuration": 60
     },
+    "api/health.js": {
+      "maxDuration": 60
+    },
     "api/news.js": {
       "maxDuration": 30
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/health?cron=reminders",
+      "schedule": "30 1 * * *"
+    }
+  ]
 }

@@ -10,6 +10,7 @@ import { buildTransaction, stripPrivate } from '../public/js/core/categorize.js'
 import { periodFor, startOfWeek, nowParts } from '../public/js/lib/dates.js';
 import { setCurrency, money, pct } from '../public/js/lib/format.js';
 import { uuid } from '../public/js/lib/util.js';
+import { parseOfferSms } from './_lib/offer-sms.js';
 
 const SB_URL = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SB_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '').trim();
@@ -103,6 +104,30 @@ export default async function handler(req, res) {
     const settings = profile.settings || {};
     const tz = settings.timezone || 'Asia/Kolkata';
     setCurrency(profile.currency || 'INR', profile.locale || undefined);
+
+    if (body && body.kind === 'offer') {
+      if (settings.offerSms === false) return send(res, 200, { ok: true, ignored: true, level: 'ok', message: 'Offer SMS capture is off.' });
+      const offer = parseOfferSms(text, sender ? String(sender) : '', receivedAt);
+      if (!offer) return send(res, 200, { ok: true, ignored: true, level: 'ok', message: 'Not a brand offer — ignored.' });
+      await sb('deal_user_offers', {
+        method: 'POST',
+        body: {
+          id: uuid(),
+          user_id: uid,
+          app: offer.app,
+          code: offer.code,
+          offer_type: offer.type,
+          value: offer.value,
+          max_discount: offer.max,
+          min_spend: offer.minSpend,
+          valid_until: offer.validUntil,
+          raw_text: offer.raw,
+          source: 'sms',
+        },
+        prefer: 'return=minimal',
+      });
+      return send(res, 200, { ok: true, kind: 'offer', level: 'ok', message: `Saved coupon ${offer.code || ''} for ${offer.app}.`, offer });
+    }
 
     const parsed = parseSms(text, { receivedAt, timeZone: tz, sender: sender ? String(sender) : undefined });
     if (!parsed) return send(res, 200, { ok: true, ignored: true, level: 'ok', message: 'Not a transaction — ignored.' });

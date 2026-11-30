@@ -15,8 +15,16 @@ import tradeScreenerSuite from './trade-screener.test.js';
 import tradeBacktestSuite from './trade-backtest.test.js';
 import plannerSuite from './planner.test.js';
 import reportsSuite from './reports.test.js';
+import dealInsightsSuite from './deal-insights.test.js';
+import basketSuite from './basket.test.js';
+import dealsSuite from './deals.test.js';
+import dealsApiSuite from './deals-api.test.js';
+import healthNutritionSuite from './health-nutrition.test.js';
+import healthTrainingSuite from './health-training.test.js';
+import healthApiSuite from './health-api.test.js';
+import healthCoachSuite from './health-coach.test.js';
 
-export const suites = [smsParserSuite, coreSuite, ingestSuite, tradeAnalyzerSuite, tradeIndicatorsSuite, tradeCoreSuite, tradeWorkerSuite, tradeLiveSuite, tradeAlertsSuite, assistantSuite, newsSuite, tradeTimingSuite, tradeScreenerSuite, tradeBacktestSuite, plannerSuite, reportsSuite];
+export const suites = [smsParserSuite, coreSuite, ingestSuite, tradeAnalyzerSuite, tradeIndicatorsSuite, tradeCoreSuite, tradeWorkerSuite, tradeLiveSuite, tradeAlertsSuite, assistantSuite, newsSuite, tradeTimingSuite, tradeScreenerSuite, tradeBacktestSuite, plannerSuite, reportsSuite, dealInsightsSuite, basketSuite, dealsSuite, dealsApiSuite, healthNutritionSuite, healthTrainingSuite, healthApiSuite, healthCoachSuite];
 
 export async function run(list = suites) {
   const t0 = Date.now();

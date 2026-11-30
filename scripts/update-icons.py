@@ -21,6 +21,7 @@ CODEPOINTS = ('https://raw.githubusercontent.com/google/material-design-icons/ma
 APPS = [
     ([ROOT / 'public' / 'js'], ROOT / 'public' / 'index.html'),
     ([ROOT / 'public' / 'trade' / 'js', ROOT / 'public' / 'js' / 'components' / 'assistant.js'], ROOT / 'public' / 'trade' / 'index.html'),
+    ([ROOT / 'public' / 'health' / 'js', ROOT / 'public' / 'js' / 'components' / 'assistant.js'], ROOT / 'public' / 'health' / 'index.html'),
 ]
 
 
