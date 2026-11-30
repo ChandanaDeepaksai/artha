@@ -1,4 +1,4 @@
-// GET /api/quotes — live prices for the Stocks page (no API key needed).
+// GET /api/quotes — latest available reference prices for the Stocks page (no API key needed).
 //   ?symbols=RELIANCE.NS,TCS.NS,500325.BO   Yahoo Finance tickers (NSE = .NS, BSE = .BO)
 //   ?isins=INE002A01018,INF879O01027         ISINs from broker files without a ticker (stocks, ETFs, mutual funds)
 // Reply: { quotes: { 'RELIANCE.NS': { price, prevClose, currency, name, time } , 'ISIN:INF…': {…} },

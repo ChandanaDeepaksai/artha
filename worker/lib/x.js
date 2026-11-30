@@ -1,11 +1,16 @@
 // X (Twitter) API v2 — recent search for posts from the followed accounts.
 // Pay-per-use pricing: you are billed per post returned, so polling with since_id is cheap.
-export function createX({ bearer, fetchImpl = (...a) => fetch(...a), base = 'https://api.x.com/2' } = {}) {
+import { fetchWithTimeout } from './http.js';
+
+export function createX({ bearer, fetchImpl: rawFetchImpl = (...a) => fetch(...a), base = 'https://api.x.com/2', timeoutMs = 10000 } = {}) {
   const configured = !!bearer;
+  const fetchImpl = (url, options) => fetchWithTimeout(rawFetchImpl, url, options, { timeoutMs, message: `X API request timed out after ${timeoutMs}ms` });
 
   async function recentFromUsers(handles, { sinceId, startTime } = {}) {
     if (!configured) throw new Error('X_BEARER_TOKEN not configured');
-    const list = handles.map((h) => String(h).replace(/^@/, '')).filter(Boolean);
+    const list = (Array.isArray(handles) ? handles : [])
+      .map((h) => String(h).replace(/^@/, ''))
+      .filter((h) => /^[A-Za-z0-9_]{1,15}$/.test(h));
     if (!list.length) return { tweets: [], newestId: null };
     const params = new URLSearchParams({
       query: `(${list.map((h) => `from:${h}`).join(' OR ')}) -is:retweet`,

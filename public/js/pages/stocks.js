@@ -1,4 +1,4 @@
-// Stocks: every holding from every broker, valued live, plus "connect your broker".
+// Stocks: every holding from every broker, valued with the latest available prices.
 import { html, useState, useMemo, useEffect, useRef, cx } from '../lib/ui.js';
 import { Card, Icon, Button, Badge, Empty, Modal, Field, Segmented } from '../components/common.js';
 import { Donut } from '../components/charts.js';
@@ -46,7 +46,20 @@ export function Stocks() {
   const sum = useSummary(s);
   const hasBrokers = Object.keys(pf.brokers).length > 0;
 
-  useEffect(() => { refreshQuotes(); }, []);
+  useEffect(() => {
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== 'hidden') refreshQuotes();
+    };
+    refreshQuotes();
+    const timer = setInterval(refreshWhenVisible, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    window.addEventListener('focus', refreshWhenVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.removeEventListener('focus', refreshWhenVisible);
+    };
+  }, []);
   useEffect(() => {
     if (route.query.connect) completeBrokerLogin(route.query).finally(() => setQuery({ connect: null, code: null, state: null, error: null, request_token: null, auth_code: null, auth_token: null, status: null }));
   }, [route.query.connect]);
@@ -77,7 +90,7 @@ export function Stocks() {
             <button class="btn btn-sm btn-glass" onClick=${() => openModal('broker')}><${Icon} name="add_link" />Add broker</button>
           </div>
         </div>
-        <p class="xs mt-16" style="color:rgba(244,247,245,.7)">${q.loading ? 'Getting the latest prices…' : q.error ? q.error : liveCount ? `Live prices for ${liveCount} of ${sum.combined.length} holdings · updated ${timeAgo(q.savedAt)} · may be delayed up to 15 minutes` : 'Showing the last known prices from your broker'} · Counted in your net worth under Portfolio → Investments.</p>
+        <p class="xs mt-16" style="color:rgba(244,247,245,.7)">${q.loading ? 'Getting the latest prices…' : q.error ? q.error : liveCount ? `Latest available prices for ${liveCount} of ${sum.combined.length} holdings · updated ${timeAgo(q.savedAt)} · may be delayed up to 15 minutes` : 'Showing the last known prices from your broker'} · Counted in your net worth under Portfolio → Investments.</p>
       </section>
 
       <${Card} class="span-5" title="Allocation" sub="Share of your stock portfolio">

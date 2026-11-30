@@ -2,8 +2,9 @@
 // run the worker on a server with a fixed public IP and whitelist it in Delta → API Management.
 import { DELTA_ENV, MARKETS, normCandles } from '../../public/trade/js/core/markets.js';
 import { signRequest, buildQuery } from '../../public/trade/js/core/delta-sign.js';
+import { fetchWithTimeout } from './http.js';
 
-export function createDelta({ env = 'prod', apiKey, apiSecret, fetchImpl = (...a) => fetch(...a), userAgent = 'artha-trade-worker/1.0' } = {}) {
+export function createDelta({ env = 'prod', apiKey, apiSecret, fetchImpl = (...a) => fetch(...a), userAgent = 'artha-trade-worker/1.0', timeoutMs = 12000 } = {}) {
   const cfg = DELTA_ENV[env] || DELTA_ENV.prod;
   const base = cfg.rest;
   const authed = !!(apiKey && apiSecret);
@@ -17,7 +18,9 @@ export function createDelta({ env = 'prod', apiKey, apiSecret, fetchImpl = (...a
       const { signature, timestamp } = await signRequest({ secret: apiSecret, method, path, query: q, body: payload });
       Object.assign(headers, { 'api-key': apiKey, signature, timestamp });
     }
-    const r = await fetchImpl(`${base}${path}${q}`, { method, headers, body: payload || undefined });
+    const write = method !== 'GET';
+    const timeoutMessage = `Delta ${method} ${path} timed out after ${timeoutMs}ms${write ? '; the exchange may have accepted the request, so reconcile orders before retrying' : ''}`;
+    const r = await fetchWithTimeout(fetchImpl, `${base}${path}${q}`, { method, headers, body: payload || undefined }, { timeoutMs, message: timeoutMessage });
     const text = await r.text();
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }

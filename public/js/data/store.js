@@ -619,7 +619,7 @@ export const getQuotes = () => quoteState;
 const HOLDING_KEYS = ['symbol', 'exchange', 'isin', 'name', 'qty', 'avg', 'ltp', 'prev', 'kind'];
 const cleanHolding = (h) => Object.fromEntries(HOLDING_KEYS.map((k) => [k, h[k] ?? null]));
 
-/** Fetch live prices for every holding (at most every 5 minutes unless forced). */
+/** Fetch the latest available prices for every holding (at most every 5 minutes unless forced). */
 export async function refreshQuotes({ force = false } = {}) {
   const all = Object.values(getPortfolio().brokers).flatMap((b) => b.holdings || []);
   if (!all.length || quoteState.loading) return quoteState;
@@ -633,7 +633,7 @@ export async function refreshQuotes({ force = false } = {}) {
     if (symbols.length) qs.set('symbols', symbols.join(','));
     if (isins.length) qs.set('isins', isins.join(','));
     const r = await fetch(`api/quotes?${qs}`);
-    if (!r.ok) throw new Error(r.status === 404 ? 'Live prices aren’t available on this preview — showing the last known prices.' : 'Live prices are unavailable right now — showing the last known prices.');
+    if (!r.ok) throw new Error(r.status === 404 ? 'Price updates aren’t available on this preview — showing the last known prices.' : 'Price updates are unavailable right now — showing the last known prices.');
     const d = await r.json();
     quoteState = { quotes: { ...quoteState.quotes, ...(d.quotes || {}) }, resolved: { ...quoteState.resolved, ...(d.resolved || {}) }, at: Date.now(), savedAt: Date.now(), loading: false, error: null };
     try { localStorage.setItem('artha.quotes', JSON.stringify({ quotes: quoteState.quotes, resolved: quoteState.resolved, at: quoteState.at })); } catch { /* full */ }
