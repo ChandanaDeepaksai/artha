@@ -1,7 +1,7 @@
 // Tests for Artha Trade core: risk engine, decision engine, paper broker, options, hedges, stats and signing.
 import { eq, ok, near } from './assert.js';
 import { DEFAULT_RISK, entryRef, sizePosition, liquidationPrice, rewardRisk, checkPlan } from '../public/trade/js/core/risk.js';
-import { buildPlan, onTweet, resolveTarget, describeAction } from '../public/trade/js/core/engine.js';
+import { buildPlan, onTweet, resolveTarget, describeAction, isAutoTradingEnabled, isAutoUpdateEnabled } from '../public/trade/js/core/engine.js';
 import { paperExecute, paperStep, paperClose, applyAction, unrealizedPnl } from '../public/trade/js/core/paper.js';
 import { parseOptionSymbol, blackScholes, payoffAt, strategyMetrics, suggestHedge, buildStrategy } from '../public/trade/js/core/options.js';
 import { chainRows, groupChain, syntheticChain, planHedge, makeHedge, closeHedge, hedgeMark, hedgeNeedsClose, wantsHedge } from '../public/trade/js/core/hedge.js';
@@ -96,6 +96,17 @@ const tests = [
   } },
   { name: 'onTweet ignores accounts you do not follow', fn() {
     eq(onTweet({ tweet: tweet('stranger'), analysis: longBtc(), settings: settings(), price: 59100, equity: 10000 }).decision, 'ignored');
+  } },
+  { name: 'automatic trading requires explicit global and source opt-in', fn() {
+    const st = settings();
+    eq(isAutoTradingEnabled(st, st.sources[0]), true);
+    eq(isAutoTradingEnabled(settings({ auto_execute: false }), st.sources[0]), false);
+    eq(isAutoTradingEnabled(settings({ bot_enabled: false }), st.sources[0]), false);
+    eq(isAutoTradingEnabled(settings({ kill_switch: true }), st.sources[0]), false);
+    eq(isAutoTradingEnabled(st, { ...st.sources[0], auto: false }), false);
+    eq(isAutoTradingEnabled(st, { handle: 'alpha', enabled: true }), false, 'missing source opt-in defaults off');
+    eq(isAutoUpdateEnabled(st, st.sources[0]), true);
+    eq(isAutoUpdateEnabled(settings({ risk: { ...DEFAULT_RISK, follow_updates: false } }), st.sources[0]), false);
   } },
   { name: 'onTweet auto-executes a clean plan from an auto source', fn() {
     const r = onTweet({ tweet: tweet(), analysis: longBtc(), settings: settings(), plans: [], price: 59100, equity: 10000, now: NOW });
