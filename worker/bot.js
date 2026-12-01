@@ -4,7 +4,7 @@
 import { analyzeTweet, buildLlmRequest, mergeWithLlm } from '../public/trade/js/core/tweet-analyzer.js';
 import { onTweet, buildPlan, ACTIVE_STATUSES, describeAction, findSource, isAutoTradingEnabled, isAutoUpdateEnabled } from '../public/trade/js/core/engine.js';
 import { paperStep, applyAction as paperApply, unrealizedPnl } from '../public/trade/js/core/paper.js';
-import { mergeRisk, checkPlan } from '../public/trade/js/core/risk.js';
+import { mergeRisk, checkPlan, entryRef, sizePosition } from '../public/trade/js/core/risk.js';
 import { confluence as techConfluence } from '../public/trade/js/core/indicators.js';
 import { MARKETS } from '../public/trade/js/core/markets.js';
 import { planHedge, makeHedge, hedgeMark, closeHedge, hedgeNeedsClose, wantsHedge, hedgePnl, chainRows } from '../public/trade/js/core/hedge.js';
@@ -196,7 +196,17 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
           await event('risk', `Automatic execution permission is off — ${describeAction(action, plan)} remains unexecuted`, null, plan.id);
           return null;
         }
-        const check = checkPlan(plan, { settings, price, openPlans: plans, dailyPnl: await dailyPnl(), equity: equityNow(), auto: true, analysis: { confidence: Number(plan.confidence) || 0 } });
+        const market = MARKETS[plan.asset];
+        const ref = entryRef(plan, price, settings.risk.zone_entry);
+        const sizing = sizePosition({ equity: equityNow(), riskPct: settings.risk.risk_pct, entry: ref, stop: plan.stop_loss, contractValue: market ? market.contractValue : 1, leverage: plan.leverage, maxLeverage: Math.min(settings.risk.max_leverage, market ? market.maxLeverage : settings.risk.max_leverage), maxNotional: settings.risk.max_notional_usd });
+        const check = checkPlan(plan, { settings, price, openPlans: plans, dailyPnl: await dailyPnl(), equity: equityNow(), confluence: plan.confluence, auto: true, analysis: { confidence: Number(plan.confidence) || 0 }, sizing });
+        const actualNotional = Math.abs(Number(plan.size_contracts) || 0) * (market ? market.contractValue : 1) * (Number(ref) || 0);
+        const extraBlockers = [];
+        if (Number(plan.leverage) > Number(settings.risk.max_leverage)) extraBlockers.push(`Leverage exceeds your current ${settings.risk.max_leverage}x limit`);
+        if (sizing.contracts < 1 || Number(plan.size_contracts) > sizing.contracts) extraBlockers.push('Trade size exceeds your current risk-based position limit');
+        if (settings.risk.max_notional_usd > 0 && actualNotional > settings.risk.max_notional_usd) extraBlockers.push('Trade notional exceeds your current maximum');
+        check.blockers.push(...extraBlockers);
+        check.ok = check.blockers.length === 0;
         if (!check.ok) {
           await savePlan({ ...plan, status: 'blocked', blockers: check.blockers, notes: check.blockers.join('; ') });
           await event('risk', `Automatic trade blocked at execution: ${check.blockers.join('; ')}`, { blockers: check.blockers }, plan.id);
