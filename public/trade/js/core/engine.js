@@ -15,7 +15,7 @@ export function findSource(settings, author) {
 
 /** Automatic execution requires the user's global opt-in and an enabled source-level opt-in. */
 export function isAutoTradingEnabled(settings = {}, source = null) {
-  return !!(settings.bot_enabled && settings.auto_execute && !settings.kill_switch && source && source.enabled !== false && source.auto !== false);
+  return !!(settings.bot_enabled === true && settings.auto_execute === true && !settings.kill_switch && source && source.enabled !== false && source.auto === true);
 }
 
 /** Signal-driven changes to existing orders need the same opt-in plus follow-up permission. */
