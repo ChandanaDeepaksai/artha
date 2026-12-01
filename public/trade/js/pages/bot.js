@@ -162,10 +162,10 @@ export default function Bot() {
             ${draft.sources.map((x, i) => html`<div class="src-edit" key=${i}>
               <div class="grow col gap-4"><div class="ig"><span class="prefix">@</span><input class="input mono" value=${x.handle} placeholder="handle" aria-invalid=${!!srcErr[i]} onInput=${(e) => { setSrc(i, { handle: e.currentTarget.value }); if (srcErr[i]) setSrcErr((m) => ({ ...m, [i]: '' })); }} aria-label="X handle" /></div>${srcErr[i] && html`<span class="field-error" role="alert">${srcErr[i]}</span>`}</div>
               <${Toggle} checked=${x.enabled !== false} onChange=${(v) => setSrc(i, { enabled: v })} label="Read" />
-              <${Toggle} checked=${x.auto !== false} onChange=${(v) => setSrc(i, { auto: v })} label="Auto-trade" />
+              <${Toggle} checked=${x.auto === true} onChange=${(v) => setSrc(i, { auto: v })} label="Auto-trade" />
               <button class="icon-btn" title="Remove" onClick=${() => setDraft((d) => ({ ...d, sources: d.sources.filter((_, j) => j !== i) }))}><${Icon} name="delete" /></button>
             </div>`)}
-            <p class="xs faint">“Read” analyses every post. “Auto-trade” lets that account’s plans execute without asking (if auto-execute is on). Updates like “cancel” or “move SL to entry” are matched to that author’s open plans.</p>
+            <p class="xs faint">“Read” analyses every post. “Auto-trade” is an explicit per-source permission and works only when global Auto-execute and Autopilot are also on. Otherwise plans and trade updates wait for your approval.</p>
           </div>
         <//>
         <${Panel} title="Options protection" icon="shield">
