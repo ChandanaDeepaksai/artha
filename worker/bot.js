@@ -2,7 +2,7 @@
 // processes dashboard commands and keeps Supabase + Artha in sync. All I/O is injected so the
 // whole loop is testable with fakes.
 import { analyzeTweet, buildLlmRequest, mergeWithLlm } from '../public/trade/js/core/tweet-analyzer.js';
-import { onTweet, buildPlan, ACTIVE_STATUSES, describeAction } from '../public/trade/js/core/engine.js';
+import { onTweet, buildPlan, ACTIVE_STATUSES, describeAction, findSource, isAutoTradingEnabled, isAutoUpdateEnabled } from '../public/trade/js/core/engine.js';
 import { paperStep, applyAction as paperApply, unrealizedPnl } from '../public/trade/js/core/paper.js';
 import { mergeRisk, checkPlan } from '../public/trade/js/core/risk.js';
 import { confluence as techConfluence } from '../public/trade/js/core/indicators.js';
@@ -159,7 +159,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (result.plan && ['plan_created', 'pending_approval', 'blocked'].includes(result.decision)) await savePlan(result.plan);
     if (result.decision === 'update_pending' && result.plan) await savePlan({ ...result.plan, pending_update: result.pendingUpdate });
     for (const e of result.events) await event(e.kind, e.message, e.data || null, result.plan ? result.plan.id : null);
-    for (const a of result.actions) await runAction(a);
+    for (const a of result.actions) await runAction({ ...a, automatic: true });
     await notifyDecision(t, analysis, result);
     return result;
   }
@@ -188,6 +188,25 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (!plan) plan = (await db.select('trade_plans', { id: `eq.${action.planId}`, user_id: `eq.${userId}` }))[0];
     if (!plan) return null;
     const price = prices[plan.asset];
+    // Signal-originated actions must still be authorised at execution time; settings may have changed since analysis.
+    if (action.automatic) {
+      const source = findSource(settings, plan.author);
+      if (action.type === 'execute') {
+        if (!isAutoTradingEnabled(settings, source)) {
+          await event('risk', `Automatic execution permission is off — ${describeAction(action, plan)} remains unexecuted`, null, plan.id);
+          return null;
+        }
+        const check = checkPlan(plan, { settings, price, openPlans: plans, dailyPnl: await dailyPnl(), equity: equityNow(), auto: true, analysis: { confidence: Number(plan.confidence) || 0 } });
+        if (!check.ok) {
+          await savePlan({ ...plan, status: 'blocked', blockers: check.blockers, notes: check.blockers.join('; ') });
+          await event('risk', `Automatic trade blocked at execution: ${check.blockers.join('; ')}`, { blockers: check.blockers }, plan.id);
+          return null;
+        }
+      } else if (!isAutoUpdateEnabled(settings, source)) {
+        await event('risk', `Automatic update permission is off — ${describeAction(action, plan)} was not applied`, null, plan.id);
+        return null;
+      }
+    }
     let res;
     try {
       if (plan.mode === 'live') {
@@ -531,7 +550,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
         const { plan, sizing } = buildPlan(analysis, { settings: s2, price: prices[p.asset], equity: equityNow(), source: 'manual', now: iso() });
         if (Number(p.size_contracts) >= 1) plan.size_contracts = plan.remaining = Math.floor(Number(p.size_contracts));
         const check = checkPlan(plan, { settings, price: prices[p.asset], openPlans: plans, dailyPnl: await dailyPnl(), equity: equityNow(), sizing: { ...sizing, contracts: plan.size_contracts } });
-        if (!check.ok && !p.force) throw new Error(check.blockers.join('; '));
+        if (!check.ok) throw new Error(check.blockers.join('; '));
         plan.status = 'approved';
         plan.notes = check.warnings.join(' · ') || null;
         await savePlan(plan);
@@ -543,7 +562,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
         const plan = plans.find((q) => q.id === p.planId);
         if (!plan || plan.status !== 'pending_approval') throw new Error('This plan is no longer awaiting approval');
         const check = checkPlan(plan, { settings, price: prices[plan.asset], openPlans: plans, dailyPnl: await dailyPnl(), equity: equityNow() });
-        if (!check.ok && !p.force) throw new Error(check.blockers.join('; '));
+        if (!check.ok) throw new Error(check.blockers.join('; '));
         await savePlan({ ...plan, status: 'approved', mode: settings.mode });
         const saved = await runAction({ type: 'execute', planId: plan.id });
         return { status: saved ? saved.status : 'error' };
