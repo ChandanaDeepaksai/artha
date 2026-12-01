@@ -143,6 +143,36 @@ const tests = [
     eq(p.status, 'open');
     eq(p.entry_fill, 1653.5);
   } },
+  { name: 'automation disabled means signal trades and updates wait for explicit approval', async fn() {
+    const h = harness({ settings: { auto_execute: false } });
+    await h.bot.start();
+    h.post('alpha', PLAN);
+    await h.tick();
+    let p = h.plan('BTC');
+    eq(p.status, 'pending_approval');
+    eq(h.tweets()[0].decision, 'pending_approval');
+
+    // Even an action queued as automatic must be rejected if permission is off at execution time.
+    await h.bot.runAction({ type: 'execute', planId: p.id, automatic: true });
+    eq(h.plan('BTC').status, 'pending_approval');
+    eq(h.sent.length, 0);
+
+    const approval = await h.command('approve_plan', { planId: p.id });
+    eq(approval.status, 'done');
+    p = h.plan('BTC');
+    eq(p.status, 'open', 'manual approval still executes after risk checks');
+
+    h.post('alpha', 'Move SL to entry on the $BTC long, risk off.');
+    await h.tick();
+    p = h.plan('BTC');
+    eq(h.tweets()[1].decision, 'update_pending');
+    eq(p.stop_loss, 58500, 'unapproved update did not change the stop');
+    ok(p.pending_update && p.pending_update.type === 'move_sl', 'update is queued for review');
+
+    const apply = await h.command('apply_update', { planId: p.id });
+    eq(apply.status, 'done');
+    eq(h.plan('BTC').stop_loss, h.plan('BTC').entry_fill, 'explicitly approved update is applied');
+  } },
   { name: 'stale posts and unknown accounts are never traded', async fn() {
     const h = harness();
     await h.bot.start();
