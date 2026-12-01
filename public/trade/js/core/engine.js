@@ -119,7 +119,6 @@ export function onTweet(input) {
     if (!target) return { decision: 'ignored', actions, events: [{ kind: 'info', message: `Update "${analysis.update.action}" has no matching open plan` }] };
     const action = updateToAction(analysis.update, target, settings, price);
     if (!action) return { decision: 'ignored', actions, events: [{ kind: 'info', message: `Noted "${analysis.update.action}" for ${target.asset} — nothing to change` }], plan: target };
-    const r = mergeRisk(settings.risk);
     const autoUpdates = isAutoUpdateEnabled(settings, src);
     if (action.type === 'invalid') {
       return { decision: 'ignored', plan: target, actions, events: [{ kind: 'risk', message: action.reason }] };
