@@ -75,13 +75,13 @@ function ModalHost() {
 }
 
 const LIFE_APPS = [
-  { id: 'health', label: 'Health', icon: 'favorite', title: 'Artha Health — diet, workouts, weight and medicines', sub: 'Health — diet, workouts, medicines', group: 'life', cls: 'nav-trade nav-health' },
-  { id: 'focus', label: 'Focus', icon: 'timer', title: 'Artha Focus — habits, Pomodoro timer and daily journal', sub: 'Focus — habits, Pomodoro, journal', group: 'life', cls: 'nav-trade' },
-  { id: 'split', label: 'Split', icon: 'group', title: 'Artha Split — split bills, simplify debts and UPI QR settle-up', sub: 'Split — shared bills & UPI settle-up', group: 'life', cls: 'nav-trade' },
-  { id: 'travel', label: 'Travel', icon: 'flight_takeoff', title: 'Artha Travel — trips, card lounges, forex and packing', sub: 'Travel — trips, lounges & forex', group: 'life', cls: 'nav-trade' },
-  { id: 'home', label: 'Home', icon: 'home_work', title: 'Artha Home — vehicle mileage, fuel log, utilities and appliance service', sub: 'Home — fuel, bills & appliance care', group: 'life', cls: 'nav-trade' },
-  { id: 'tax', label: 'Tax', icon: 'receipt', title: 'Artha Tax — Old vs New regime, capital gains and crypto VDA', sub: 'Tax — regimes, STCG/LTCG & VDA', group: 'wealth', cls: 'nav-trade' },
-  { id: 'vault', label: 'Vault', icon: 'shield', title: 'Artha Vault — policies, warranties, renewals and ICE binder', sub: 'Vault — policies, warranties & ICE binder', group: 'wealth', cls: 'nav-trade' },
+  { id: 'health', label: 'Health', detail: 'diet, workouts, medicines', icon: 'favorite', title: 'Artha Health — diet, workouts, weight and medicines', group: 'life', cls: 'nav-trade nav-health' },
+  { id: 'focus', label: 'Focus', detail: 'habits, Pomodoro, journal', icon: 'timer', title: 'Artha Focus — habits, Pomodoro timer and daily journal', group: 'life', cls: 'nav-trade' },
+  { id: 'split', label: 'Split', detail: 'shared bills & UPI settle-up', icon: 'group', title: 'Artha Split — split bills, simplify debts and UPI QR settle-up', group: 'life', cls: 'nav-trade' },
+  { id: 'travel', label: 'Travel', detail: 'trips, lounges & forex', icon: 'flight_takeoff', title: 'Artha Travel — trips, card lounges, forex and packing', group: 'life', cls: 'nav-trade' },
+  { id: 'home', label: 'Home', detail: 'fuel, bills & appliance care', icon: 'home_work', title: 'Artha Home — vehicle mileage, fuel log, utilities and appliance service', group: 'life', cls: 'nav-trade' },
+  { id: 'tax', label: 'Tax', detail: 'regimes, STCG/LTCG & VDA', icon: 'receipt', title: 'Artha Tax — Old vs New regime, capital gains and crypto VDA', group: 'wealth', cls: 'nav-trade' },
+  { id: 'vault', label: 'Vault', detail: 'policies, warranties & ICE binder', icon: 'shield', title: 'Artha Vault — policies, warranties, renewals and ICE binder', group: 'wealth', cls: 'nav-trade' },
 ];
 
 function MoreSheet() {
@@ -92,7 +92,7 @@ function MoreSheet() {
     <div class="list">
       ${items.map(([href, icon, label]) => html`<a class="list-row clickable" href=${'#' + href} onClick=${closeModal} style="color:var(--ink)"><${Icon} name=${icon} /><b class="grow">${label}</b><${Icon} name="chevron_right" class="faint" /></a>`)}
       <a class="list-row clickable" href=${`trade/${q}`} style="color:var(--ink)"><${Icon} name="candlestick_chart" /><b class="grow">Trading terminal</b><${Icon} name="north_east" class="faint" /></a>
-      ${LIFE_APPS.map((a) => html`<a class="list-row clickable" key=${a.id} href=${`${a.id}/${q}`} style="color:var(--ink)"><${Icon} name=${a.icon} /><b class="grow">${a.sub}</b><${Icon} name="north_east" class="faint" /></a>`)}
+      ${LIFE_APPS.map((a) => html`<a class="list-row clickable" key=${a.id} href=${`${a.id}/${q}`} style="color:var(--ink)"><${Icon} name=${a.icon} /><b class="grow">${a.label}<span class="more-app-detail"> — ${a.detail}</span></b><${Icon} name="north_east" class="faint" /></a>`)}
       <button class="list-row clickable" style="border:0;background:none;width:100%;text-align:left" onClick=${() => { closeModal(); openModal('account'); }}><${Icon} name="add_card" /><b class="grow">Add bank account or card</b></button>
       <button class="list-row clickable" style="border:0;background:none;width:100%;text-align:left" onClick=${() => { closeModal(); openModal('import'); }}><${Icon} name="download" /><b class="grow">Import transactions</b></button>
       <button class="list-row clickable" style="border:0;background:none;width:100%;text-align:left" onClick=${() => { closeModal(); signOut(); }}><${Icon} name="logout" /><b class="grow">Sign out</b></button>

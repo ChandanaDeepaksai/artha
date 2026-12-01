@@ -282,7 +282,7 @@ img, svg { display: block; }
 .hero .chip-glass {
   display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; border-radius: 99px;
   background: rgba(255, 255, 255, 0.12); color: #eaf5ef; font-size: 12.5px; font-weight: 600;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.12); white-space: nowrap;
 }
 .hero .chip-glass .ms { font-size: 16px; }
 .hero-split { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 22px; }
@@ -910,6 +910,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   .settings-layout { grid-template-columns: minmax(0, 1fr) !important; }
   .settings-nav { display: none; }
   .show-sm { display: block; }
+  .more-app-detail { display: none; }
   .summary-strip { gap: 18px; }
   .acct-row { grid-template-columns: 40px minmax(0, 1fr) auto; }
   .acct-row .a-actions { display: none; }
