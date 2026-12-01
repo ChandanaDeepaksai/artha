@@ -117,7 +117,7 @@ export function AuthPage() {
     <${Art} />
     <div class="auth-form-wrap">
       ${s.cloudEnabled ? html`<form class="auth-form" noValidate onSubmit=${submit}>
-        <h1>${mode === 'signup' ? 'Create your account' : mode === 'reset' ? 'Reset password' : 'Welcome back'}</h1>
+        <h1>${mode === 'signup' ? 'Create your account' : mode === 'reset' ? 'Reset password' : 'Welcome'}</h1>
         <p class="sub">${mode === 'signup' ? 'Your private money HQ — set up in a minute.' : mode === 'reset' ? "We'll email you a secure reset link." : 'Sign in to see where your money stands.'}</p>
         ${mode !== 'reset' && html`<div class="mb-16"><${Segmented} block options=${[{ value: 'signin', label: 'Sign in' }, { value: 'signup', label: 'Create account' }]} value=${mode} onChange=${(v) => { setMode(v); setMsg(null); setErrors({}); }} /></div>`}
         <div class="col gap-12">
