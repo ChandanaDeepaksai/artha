@@ -40,7 +40,8 @@ This document is the release-gate checklist for the current implementation. Pass
 - Do not launch public multi-user live trading until these are designed, implemented, and independently tested.
 
 ### Live order lifecycle and recovery
-- Entry submission reconciliation by client order ID and paginated order/fill recovery are still incomplete.
+- Entry submission reconciliation by stable client order ID is implemented for ambiguous POST outcomes, but paginated order/fill recovery and full partial-fill lifecycle handling are still incomplete.
+- Live close requests now persist a stable close intent before submission and refuse a second close while the prior intent is unresolved. Automated reconciliation of those close intents is still required; unresolved closes need operator intervention.
 - Close requests still need a durable persisted idempotency intent before network submission.
 - Partial fill attribution, target recovery, and hedge expiry settlement still need a durable execution ledger.
 - Persist order intent before every exchange mutation, including entry, close, stop changes, take-profit placement/cancellation, and hedge actions.
