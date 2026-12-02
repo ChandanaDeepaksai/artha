@@ -614,10 +614,16 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     await db.update('trade_settings', { user_id: `eq.${userId}` }, { kill_switch: true });
     await event('risk', `KILL SWITCH — ${reason}`);
     for (const p of [...plans]) {
-      if (p.status === 'pending_approval' || p.status === 'approved') await savePlan({ ...p, status: 'cancelled', close_reason: 'kill_switch', closed_at: iso() });
-      else if (p.status === 'placed' || p.status === 'open') await runAction({ type: p.status === 'open' ? 'close' : 'cancel', planId: p.id, percent: 100, reason: 'kill_switch' });
+      try {
+        if (p.status === 'pending_approval' || p.status === 'approved') await savePlan({ ...p, status: 'cancelled', close_reason: 'kill_switch', closed_at: iso() });
+        else if (p.status === 'placed' || p.status === 'open') await runAction({ type: p.status === 'open' ? 'close' : 'cancel', planId: p.id, percent: 100, reason: 'kill_switch' });
+      } catch (e) {
+        await event('error', `Kill switch could not resolve ARTHA plan ${p.id}: ${e.message}`, null, p.id);
+      }
     }
-    if (settings.mode === 'live' && liveTrading && delta.authed) await live.killAll();
+    // Deliberately do not call Delta's portfolio-wide close_all/cancel_all endpoints here:
+    // they can affect positions and orders the user opened outside ARTHA. The switch
+    // only acts on ARTHA-tracked plans; unresolved exposure is surfaced as an error.
     if (notify && notify.configured && settings.telegram_chat_id) await notify.send(settings.telegram_chat_id, `🛑 Artha Trade kill switch: ${reason}`).catch(() => {});
   }
 
@@ -782,7 +788,10 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   async function processCommands() {
     const cmds = await db.select('trade_commands', { user_id: `eq.${userId}`, status: 'eq.pending', order: 'created_at.asc', limit: 10 });
     for (const c of cmds) {
-      await db.update('trade_commands', { id: `eq.${c.id}` }, { status: 'running' });
+      // Conditional claim is atomic at the database row: only one worker can move
+      // a pending command to running. A stale select must never execute twice.
+      const claimed = await db.update('trade_commands', { id: `eq.${c.id}`, status: 'eq.pending', user_id: `eq.${userId}` }, { status: 'running' });
+      if (!claimed || !claimed.length) continue;
       try {
         const result = await handleCommand(c.type, c.payload || {});
         await db.update('trade_commands', { id: `eq.${c.id}` }, { status: 'done', result: result || {}, completed_at: iso() });
