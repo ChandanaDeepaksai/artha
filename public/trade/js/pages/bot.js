@@ -145,7 +145,7 @@ export default function Bot() {
         <${Panel} title="Controls" icon="smart_toy">
           <div class="panel-body pilot">
             <div class="pilot-row"><div><b>Read posts & manage trades</b><span class="xs muted">${demo ? 'Demo feed with sample posts' : 'Artha checks your X sources every few seconds'}</span></div><${Toggle} checked=${st.bot_enabled} onChange=${(v) => now({ bot_enabled: v }, v ? 'Autopilot is watching' : 'Autopilot paused')} /></div>
-            <div class="pilot-row"><div><b>Execution</b><span class="xs muted">Auto-execute plans that pass every risk check, or ask you first</span></div><${Seg} options=${[{ value: true, label: 'Auto-execute', icon: 'bolt' }, { value: false, label: 'Ask me first', icon: 'pan_tool' }]} value=${!!st.auto_execute} onChange=${(v) => now({ auto_execute: v }, v ? 'Plans will execute automatically' : 'Plans will wait for your approval')} /></div>
+            <div class="pilot-row"><div><b>Automatic trading permission</b><span class="xs muted">When enabled, only sources marked Auto-trade can execute qualifying plans automatically. Otherwise, ask you before each trade.</span></div><${Seg} options=${[{ value: true, label: 'Auto-execute', icon: 'bolt' }, { value: false, label: 'Ask me first', icon: 'pan_tool' }]} value=${!!st.auto_execute} onChange=${(v) => now({ auto_execute: v }, v ? 'Plans will execute automatically' : 'Plans will wait for your approval')} /></div>
             <div class="pilot-row"><div><b>Trading mode</b><span class="xs muted">Paper = live prices, simulated fills. Live = real orders on Delta.</span></div><${Seg} class="modes" options=${[{ value: 'paper', label: 'Paper', class: 'm-paper' }, { value: 'live', label: 'Live', class: 'm-live' }]} value=${st.mode || 'paper'} onChange=${setMode} /></div>
             <div class="pilot-row"><div><b>Kill switch</b><span class="xs muted">Closes everything and blocks new trades until released</span></div><button class=${`kill ${st.kill_switch ? 'on' : ''}`} onClick=${kill}><${Icon} name="power_settings_new" />${st.kill_switch ? 'HALTED — release' : 'KILL ALL'}</button></div>
           </div>
@@ -162,10 +162,10 @@ export default function Bot() {
             ${draft.sources.map((x, i) => html`<div class="src-edit" key=${i}>
               <div class="grow col gap-4"><div class="ig"><span class="prefix">@</span><input class="input mono" value=${x.handle} placeholder="handle" aria-invalid=${!!srcErr[i]} onInput=${(e) => { setSrc(i, { handle: e.currentTarget.value }); if (srcErr[i]) setSrcErr((m) => ({ ...m, [i]: '' })); }} aria-label="X handle" /></div>${srcErr[i] && html`<span class="field-error" role="alert">${srcErr[i]}</span>`}</div>
               <${Toggle} checked=${x.enabled !== false} onChange=${(v) => setSrc(i, { enabled: v })} label="Read" />
-              <${Toggle} checked=${x.auto !== false} onChange=${(v) => setSrc(i, { auto: v })} label="Auto-trade" />
+              <${Toggle} checked=${x.auto === true} onChange=${(v) => setSrc(i, { auto: v })} label="Auto-trade" />
               <button class="icon-btn" title="Remove" onClick=${() => setDraft((d) => ({ ...d, sources: d.sources.filter((_, j) => j !== i) }))}><${Icon} name="delete" /></button>
             </div>`)}
-            <p class="xs faint">“Read” analyses every post. “Auto-trade” lets that account’s plans execute without asking (if auto-execute is on). Updates like “cancel” or “move SL to entry” are matched to that author’s open plans.</p>
+            <p class="xs faint">“Read” analyses every post. “Auto-trade” is an explicit per-source permission and works only when global Auto-execute and Autopilot are also on. Otherwise plans and trade updates wait for your approval.</p>
           </div>
         <//>
         <${Panel} title="Options protection" icon="shield">

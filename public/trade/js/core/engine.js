@@ -13,6 +13,16 @@ export function findSource(settings, author) {
   return (settings.sources || []).find((s) => norm(s.handle) === norm(author)) || null;
 }
 
+/** Automatic execution requires the user's global opt-in and an enabled source-level opt-in. */
+export function isAutoTradingEnabled(settings = {}, source = null) {
+  return !!(settings.bot_enabled === true && settings.auto_execute === true && !settings.kill_switch && source && source.enabled !== false && source.auto === true);
+}
+
+/** Signal-driven changes to existing orders need the same opt-in plus follow-up permission. */
+export function isAutoUpdateEnabled(settings = {}, source = null) {
+  return isAutoTradingEnabled(settings, source) && mergeRisk(settings.risk).follow_updates;
+}
+
 /** Build a sized plan from an analysis (does not decide approval). */
 export function buildPlan(analysis, { tweet = null, settings = {}, price, equity, now = new Date().toISOString(), source = 'tweet' } = {}) {
   const r = mergeRisk(settings.risk);
@@ -83,7 +93,7 @@ export function onTweet(input) {
       return { decision: 'ignored', actions, events: [{ kind: 'info', message: `Plan for ${analysis.symbol || 'an unknown asset'} — not tradable on your setup` }] };
     }
     const { plan, sizing } = buildPlan(analysis, { tweet, settings, price, equity, now });
-    const auto = !!(settings.bot_enabled && settings.auto_execute && src && src.auto !== false);
+    const auto = isAutoTradingEnabled(settings, src);
     const check = checkPlan(plan, { settings, price, openPlans: plans, dailyPnl, equity, confluence, analysis, sizing, auto });
     plan.blockers = check.blockers;
     plan.confluence = confluence;
@@ -109,12 +119,11 @@ export function onTweet(input) {
     if (!target) return { decision: 'ignored', actions, events: [{ kind: 'info', message: `Update "${analysis.update.action}" has no matching open plan` }] };
     const action = updateToAction(analysis.update, target, settings, price);
     if (!action) return { decision: 'ignored', actions, events: [{ kind: 'info', message: `Noted "${analysis.update.action}" for ${target.asset} — nothing to change` }], plan: target };
-    const r = mergeRisk(settings.risk);
-    const autoUpdates = settings.bot_enabled && r.follow_updates && (!src || src.auto !== false);
+    const autoUpdates = isAutoUpdateEnabled(settings, src);
     if (action.type === 'invalid') {
       return { decision: 'ignored', plan: target, actions, events: [{ kind: 'risk', message: action.reason }] };
     }
-    if (autoUpdates || target.status === 'pending_approval') {
+    if (autoUpdates) {
       actions.push(action);
       events.push({ kind: 'modify', message: `${describeAction(action, target)} (from @${tweet ? tweet.author : '?'})`, data: action });
       return { decision: 'update_applied', plan: target, actions, events };

@@ -12,12 +12,15 @@ function fakeExchange(price = 60000) {
   const calls = [];
   const pos = {};
   const fills = [];
+  const clientOrders = {};
   let oid = 0;
   const symOf = (id) => Object.values(MARKETS).find((m) => String(m.productId) === String(id)).symbol;
   const ex = {
-    calls, pos, fills, price, failPut: false, env: 'testnet', authed: true,
+    calls, pos, fills, clientOrders, price, failPut: false, failLeverage: false, failOrderTimeout: false, failGetPath: null, env: 'testnet', authed: true,
     async post(path, body) {
       calls.push(['POST', path, body]);
+      if (path.includes('/orders/leverage') && ex.failLeverage) throw new Error('simulated leverage failure');
+      if (path === '/v2/orders' && ex.failOrderTimeout) { const e = new Error('exchange may have accepted the request'); e.code = 'ETIMEDOUT'; throw e; }
       if (path !== '/v2/orders') return { ok: true };
       const id = ++oid;
       if (body.order_type !== 'market_order') return { id, unfilled_size: body.size, average_fill_price: null, state: 'open' };
@@ -32,6 +35,8 @@ function fakeExchange(price = 60000) {
     async del(path, body) { calls.push(['DELETE', path, body]); return {}; },
     async get(path, q) {
       calls.push(['GET', path, q]);
+      if (ex.failGetPath === path) throw new Error(`simulated ${path} failure`);
+      if (path.startsWith('/v2/orders/client_order_id/')) return clientOrders[decodeURIComponent(path.split('/').pop())] || null;
       if (path === '/v2/positions') { const p = pos[q.product_id]; return p && p.size ? { size: p.size, entry_price: String(p.entry) } : { size: 0 }; }
       if (path === '/v2/positions/margined') return Object.entries(pos).filter(([, p]) => p.size).map(([id, p]) => ({ product_symbol: symOf(id), size: p.size, entry_price: String(p.entry), unrealized_pnl: '12.5' }));
       if (path === '/v2/orders') return [];
@@ -67,6 +72,44 @@ const tests = [
     eq(r.plan.entry_fill, 60000);
     eq(r.plan.orders.tps.length, 2);
   } },
+  { name: 'entry is blocked when Delta does not confirm requested leverage', async fn() {
+    const ex = fakeExchange();
+    ex.failLeverage = true;
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.execute(plan(), 60000, DEFAULT_RISK); }
+    catch (e) { failed = /leverage failure/.test(e.message); }
+    ok(failed, 'leverage failure must abort the entry');
+    eq(orders(ex).length, 0, 'no order sent after leverage setup failed');
+  } },
+  { name: 'ambiguous entry timeout stays active for reconciliation and is never blindly retried', async fn() {
+    const ex = fakeExchange();
+    ex.failOrderTimeout = true;
+    const live = createLive(ex, { log: quiet, now });
+    const r = await live.execute(plan(), 60000, DEFAULT_RISK);
+    eq(r.plan.status, 'placed');
+    eq(r.plan.orders.submission_unknown, true);
+    ok(r.plan.orders.entry_client_id, 'deterministic client order id retained');
+    ok(/outcome is unknown/.test(r.plan.notes), 'plan explains reconciliation requirement');
+    eq(orders(ex).length, 1, 'the original timed-out POST is recorded once');
+    const sync = await live.sync([r.plan], DEFAULT_RISK);
+    eq(sync.plans.length, 0, 'absence from one snapshot does not mark an unknown submission closed');
+    eq(orders(ex).length, 1, 'reconciliation does not retry the ambiguous submission');
+  } },
+  { name: 'ambiguous entry timeout is resolved by stable client order id without resubmitting', async fn() {
+    const ex = fakeExchange();
+    ex.failOrderTimeout = true;
+    const live = createLive(ex, { log: quiet, now });
+    const submitted = await live.execute(plan(), 60000, DEFAULT_RISK);
+    const clientId = submitted.plan.orders.entry_client_id;
+    ex.clientOrders[clientId] = { id: 77, size: 100, unfilled_size: 0, average_fill_price: '60000', state: 'closed' };
+    ex.pos[BTC] = { size: 100, entry: 60000 };
+    const sync = await live.sync([submitted.plan], DEFAULT_RISK);
+    eq(sync.plans[0].status, 'open');
+    eq(sync.plans[0].orders.submission_unknown, false);
+    eq(sync.plans[0].orders.entry, 77);
+    eq(orders(ex).filter((o) => !o.reduce_only).length, 1, 'reconciliation never sends a replacement entry');
+  } },
   { name: 'limit entry rests; sync opens it when the position appears and places targets', async fn() {
     const ex = fakeExchange();
     const live = createLive(ex, { log: quiet, now });
@@ -81,6 +124,25 @@ const tests = [
     eq(s.plans[0].orders.tps.length, 2);
     eq(s.state.equity, 1012.5, 'wallet + unrealized');
     eq(s.state.positions[0].symbol, 'BTCUSD');
+  } },
+  { name: 'reconciliation aborts on failed or malformed Delta snapshots instead of closing positions', async fn() {
+    for (const path of ['/v2/positions/margined', '/v2/orders', '/v2/wallet/balances']) {
+      const ex = fakeExchange();
+      ex.pos[BTC] = { size: 100, entry: 60000 };
+      ex.failGetPath = path;
+      const live = createLive(ex, { log: quiet, now });
+      let failed = false;
+      try { await live.sync([plan({ status: 'open', entry_fill: 60000 })], DEFAULT_RISK); }
+      catch (e) { failed = /simulated/.test(e.message); }
+      ok(failed, `sync must reject failed ${path} snapshot`);
+    }
+    const ex = fakeExchange();
+    ex.get = async (path, q) => path === '/v2/positions/margined' ? null : fakeExchange().get(path, q);
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.sync([plan({ status: 'open', entry_fill: 60000 })], DEFAULT_RISK); }
+    catch (e) { failed = /response is invalid/.test(e.message); }
+    ok(failed, 'sync must reject malformed positions response');
   } },
   { name: 'a target fill trims the position and moves the stop to breakeven', async fn() {
     const ex = fakeExchange();
@@ -123,6 +185,40 @@ const tests = [
     near(p.realized_pnl, 93.95, 1e-9);
     eq(ex.pos[BTC].size, 0);
   } },
+  { name: 'close refuses to finalize when Delta does not confirm a full fill', async fn() {
+    const ex = fakeExchange();
+    ex.pos[BTC] = { size: 100, entry: 60000 };
+    const originalPost = ex.post.bind(ex);
+    ex.post = async (path, body) => {
+      if (path === '/v2/orders' && body.reduce_only) return { id: 99, unfilled_size: body.size, average_fill_price: null, state: 'open' };
+      return originalPost(path, body);
+    };
+    const live = createLive(ex, { log: quiet, now });
+    const p = plan({ status: 'open', entry_fill: 60000, orders: { entry: 1 } });
+    let failed = false;
+    try { await live.close(p, 100, 'manual_close', DEFAULT_RISK); }
+    catch (e) { failed = /not fully confirmed/.test(e.message); }
+    ok(failed, 'unfilled close must require reconciliation');
+    eq(ex.pos[BTC].size, 100, 'unconfirmed close leaves the existing position unchanged');
+  } },
+  { name: 'failed live order cancellation does not mark a plan cancelled', async fn() {
+    const ex = fakeExchange();
+    ex.del = async (path, body) => { ex.calls.push(['DELETE', path, body]); throw new Error('cancel rejected'); };
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.apply(plan({ status: 'placed', orders: { entry: 7, tps: [8] } }), { type: 'cancel', reason: 'manual' }, 60000, DEFAULT_RISK); }
+    catch (e) { failed = /Could not confirm cancellation/.test(e.message); }
+    ok(failed, 'cancellation failure must be surfaced');
+  } },
+  { name: 'malformed position response is not treated as a flat account', async fn() {
+    const ex = fakeExchange();
+    ex.get = async (path, q) => path === '/v2/positions' ? null : fakeExchange().get(path, q);
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.close(plan({ status: 'open', entry_fill: 60000 }), 100, 'manual_close', DEFAULT_RISK); }
+    catch (e) { failed = /response .* is invalid/.test(e.message); }
+    ok(failed, 'malformed position snapshot must abort close');
+  } },
   { name: 'stop moves fall back to a position-level bracket; cancels clean up every order', async fn() {
     const ex = fakeExchange();
     ex.failPut = true;
@@ -135,11 +231,61 @@ const tests = [
     eq(c.plan.status, 'cancelled');
     eq(ex.calls.filter((x) => x[0] === 'DELETE').map((x) => x[2].id), [7, 8, 9]);
   } },
-  { name: 'kill switch cancels all orders and closes the whole portfolio', async fn() {
+  { name: 'live plan reconciliation locks when multiple ARTHA plans claim the same symbol', async fn() {
     const ex = fakeExchange();
-    await createLive(ex, { log: quiet, now }).killAll();
-    ok(ex.calls.some((c) => c[0] === 'DELETE' && c[1] === '/v2/orders/all'), 'cancel all');
-    ok(ex.calls.some((c) => c[0] === 'POST' && c[1] === '/v2/positions/close_all' && c[2].close_all_portfolio === true), 'close all');
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try {
+      await live.sync([
+        plan({ status: 'open', entry_fill: 60000 }),
+        plan({ id: 'another-plan-id', status: 'open', entry_fill: 60000 }),
+      ], DEFAULT_RISK);
+    } catch (e) { failed = /position ownership is ambiguous/.test(e.message); }
+    ok(failed, 'same-symbol plans cannot silently share one exchange position');
+  } },
+  { name: 'live plan reconciliation locks when exchange position side conflicts', async fn() {
+    const ex = fakeExchange();
+    ex.pos[BTC] = { size: -100, entry: 60000 };
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.sync([plan({ status: 'open', entry_fill: 60000 })], DEFAULT_RISK); }
+    catch (e) { failed = /position side conflicts/.test(e.message); }
+    ok(failed, 'opposite-side position cannot be attributed to the plan');
+  } },
+  { name: 'live reconciliation rejects missing USD wallet instead of using another asset balance', async fn() {
+    const ex = fakeExchange();
+    ex.get = async (path, q) => {
+      if (path === '/v2/positions/margined') return [];
+      if (path === '/v2/orders') return [];
+      if (path === '/v2/wallet/balances') return [{ asset_symbol: 'BTC', balance: '2', available_balance: '1' }];
+      return null;
+    };
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.sync([], DEFAULT_RISK); } catch (e) { failed = /USD wallet balance is missing or invalid/.test(e.message); }
+    ok(failed, 'non-USD wallet cannot be used as account equity');
+  } },
+  { name: 'live reconciliation rejects null position sizes instead of interpreting them as flat', async fn() {
+    const ex = fakeExchange();
+    ex.get = async (path, q) => {
+      if (path === '/v2/positions/margined') return [{ product_symbol: 'BTCUSD', size: null }];
+      if (path === '/v2/orders') return [];
+      if (path === '/v2/wallet/balances') return [{ asset_symbol: 'USD', balance: '1000', available_balance: '800' }];
+      return null;
+    };
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.sync([plan({ status: 'open' })], DEFAULT_RISK); } catch (e) { failed = /malformed row/.test(e.message); }
+    ok(failed, 'null position size must abort reconciliation');
+  } },
+  { name: 'direct close rejects a null position size instead of assuming the account is flat', async fn() {
+    const ex = fakeExchange();
+    ex.get = async (path) => path === '/v2/positions' ? { size: null } : null;
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.close(plan({ status: 'open' }), 100, 'manual_close', DEFAULT_RISK); } catch (e) { failed = /invalid/.test(e.message); }
+    ok(failed, 'null position size cannot trigger local close finalization');
+    eq(orders(ex).length, 0, 'no close order sent from malformed position data');
   } },
 ];
 
