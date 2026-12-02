@@ -107,7 +107,14 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   async function dailyPnl() {
     const start = `${iso().slice(0, 10)}T00:00:00Z`;
     const closed = await db.select('trade_plans', { user_id: `eq.${userId}`, mode: `eq.${settings.mode}`, closed_at: `gte.${start}`, select: 'realized_pnl' });
-    const partial = plans.filter((p) => p.mode === settings.mode && String(p.updated_at || '') >= start).reduce((a, p) => a + (Number(p.realized_pnl) || 0), 0);
+    // For still-open plans, count only exit fills timestamped today. Summing the
+    // plan's cumulative realized_pnl here would re-count earlier days whenever the
+    // plan was edited today (e.g. a stop move or target update).
+    const partial = plans.filter((p) => p.mode === settings.mode).reduce((sum, p) => {
+      const fills = Array.isArray(p.fills) ? p.fills : [];
+      return sum + fills.filter((f) => f && f.type !== 'entry' && String(f.at || '') >= start)
+        .reduce((a, f) => a + (Number(f.pnl) || 0), 0);
+    }, 0);
     realizedToday = closed.reduce((a, p) => a + (Number(p.realized_pnl) || 0), 0) + partial;
     const unreal = settings.mode === 'live' ? (liveState ? liveState.unrealized : 0) : unrealizedPaper();
     return realizedToday + unreal;
