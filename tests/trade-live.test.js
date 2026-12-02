@@ -171,6 +171,7 @@ const tests = [
   } },
   { name: 'close refuses to finalize when Delta does not confirm a full fill', async fn() {
     const ex = fakeExchange();
+    ex.pos[BTC] = { size: 100, entry: 60000 };
     const originalPost = ex.post.bind(ex);
     ex.post = async (path, body) => {
       if (path === '/v2/orders' && body.reduce_only) return { id: 99, unfilled_size: body.size, average_fill_price: null, state: 'open' };
