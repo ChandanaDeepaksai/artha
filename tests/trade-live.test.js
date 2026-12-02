@@ -12,10 +12,11 @@ function fakeExchange(price = 60000) {
   const calls = [];
   const pos = {};
   const fills = [];
+  const clientOrders = {};
   let oid = 0;
   const symOf = (id) => Object.values(MARKETS).find((m) => String(m.productId) === String(id)).symbol;
   const ex = {
-    calls, pos, fills, price, failPut: false, failLeverage: false, failOrderTimeout: false, failGetPath: null, env: 'testnet', authed: true,
+    calls, pos, fills, clientOrders, price, failPut: false, failLeverage: false, failOrderTimeout: false, failGetPath: null, env: 'testnet', authed: true,
     async post(path, body) {
       calls.push(['POST', path, body]);
       if (path.includes('/orders/leverage') && ex.failLeverage) throw new Error('simulated leverage failure');
@@ -35,6 +36,7 @@ function fakeExchange(price = 60000) {
     async get(path, q) {
       calls.push(['GET', path, q]);
       if (ex.failGetPath === path) throw new Error(`simulated ${path} failure`);
+      if (path.startsWith('/v2/orders/client_order_id/')) return clientOrders[decodeURIComponent(path.split('/').pop())] || null;
       if (path === '/v2/positions') { const p = pos[q.product_id]; return p && p.size ? { size: p.size, entry_price: String(p.entry) } : { size: 0 }; }
       if (path === '/v2/positions/margined') return Object.entries(pos).filter(([, p]) => p.size).map(([id, p]) => ({ product_symbol: symOf(id), size: p.size, entry_price: String(p.entry), unrealized_pnl: '12.5' }));
       if (path === '/v2/orders') return [];
@@ -93,6 +95,20 @@ const tests = [
     const sync = await live.sync([r.plan], DEFAULT_RISK);
     eq(sync.plans.length, 0, 'absence from one snapshot does not mark an unknown submission closed');
     eq(orders(ex).length, 1, 'reconciliation does not retry the ambiguous submission');
+  } },
+  { name: 'ambiguous entry timeout is resolved by stable client order id without resubmitting', async fn() {
+    const ex = fakeExchange();
+    ex.failOrderTimeout = true;
+    const live = createLive(ex, { log: quiet, now });
+    const submitted = await live.execute(plan(), 60000, DEFAULT_RISK);
+    const clientId = submitted.plan.orders.entry_client_id;
+    ex.clientOrders[clientId] = { id: 77, size: 100, unfilled_size: 0, average_fill_price: '60000', state: 'closed' };
+    ex.pos[BTC] = { size: 100, entry: 60000 };
+    const sync = await live.sync([submitted.plan], DEFAULT_RISK);
+    eq(sync.plans[0].status, 'open');
+    eq(sync.plans[0].orders.submission_unknown, false);
+    eq(sync.plans[0].orders.entry, 77);
+    eq(orders(ex).length, 1, 'reconciliation never sends a replacement entry');
   } },
   { name: 'limit entry rests; sync opens it when the position appears and places targets', async fn() {
     const ex = fakeExchange();
