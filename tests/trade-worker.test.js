@@ -112,7 +112,6 @@ const tests = [
     eq(p.size_contracts, 84, 'risk-sized, capped by max notional');
     h.px.BTC = 59400;
     await h.tick();
-    h.px.BTC = 59400; // Move above entry so a breakeven stop is a valid update.
     h.post('alpha', 'Move SL to entry on the $BTC long, risk off.');
     await h.tick();
     p = h.plan('BTC');
@@ -163,6 +162,8 @@ const tests = [
     p = h.plan('BTC');
     eq(p.status, 'open', 'manual approval still executes after risk checks');
 
+    h.px.BTC = 59400;
+    await h.tick();
     h.post('alpha', 'Move SL to entry on the $BTC long, risk off.');
     await h.tick();
     p = h.plan('BTC');
