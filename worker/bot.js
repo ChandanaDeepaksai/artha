@@ -861,12 +861,13 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (t - timers.sync >= 5000) {
       timers.sync = t;
       if (settings.mode === 'live') await liveTick();
+      // Commands run after the live snapshot attempt, but before paper advancement so
+      // a manually approved resting paper entry can be evaluated in this same tick.
+      await processCommands();
       await paperTick();
       await expirePending();
       await riskMonitor();
     }
-    // Process user commands only after this tick's live reconciliation attempt.
-    await processCommands();
     await writeState();
     if (t - timers.hedges >= 60000) { timers.hedges = t; try { await sweepHedges(); } catch (e) { log.warn(`hedge sweep failed: ${e.message}`); } }
     if (t - timers.equity >= 60000) { timers.equity = t; await equitySnapshot(); await syncArtha(); }
