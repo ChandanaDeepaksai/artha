@@ -169,6 +169,39 @@ const tests = [
     near(p.realized_pnl, 93.95, 1e-9);
     eq(ex.pos[BTC].size, 0);
   } },
+  { name: 'close refuses to finalize when Delta does not confirm a full fill', async fn() {
+    const ex = fakeExchange();
+    const originalPost = ex.post.bind(ex);
+    ex.post = async (path, body) => {
+      if (path === '/v2/orders' && body.reduce_only) return { id: 99, unfilled_size: body.size, average_fill_price: null, state: 'open' };
+      return originalPost(path, body);
+    };
+    const live = createLive(ex, { log: quiet, now });
+    const p = plan({ status: 'open', entry_fill: 60000, orders: { entry: 1 } });
+    let failed = false;
+    try { await live.close(p, 100, 'manual_close', DEFAULT_RISK); }
+    catch (e) { failed = /not fully confirmed/.test(e.message); }
+    ok(failed, 'unfilled close must require reconciliation');
+    eq(ex.pos[BTC], undefined, 'no simulated position was closed');
+  } },
+  { name: 'failed live order cancellation does not mark a plan cancelled', async fn() {
+    const ex = fakeExchange();
+    ex.del = async (path, body) => { ex.calls.push(['DELETE', path, body]); throw new Error('cancel rejected'); };
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.apply(plan({ status: 'placed', orders: { entry: 7, tps: [8] } }), { type: 'cancel', reason: 'manual' }, 60000, DEFAULT_RISK); }
+    catch (e) { failed = /Could not confirm cancellation/.test(e.message); }
+    ok(failed, 'cancellation failure must be surfaced');
+  } },
+  { name: 'malformed position response is not treated as a flat account', async fn() {
+    const ex = fakeExchange();
+    ex.get = async (path, q) => path === '/v2/positions' ? null : fakeExchange().get(path, q);
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.close(plan({ status: 'open', entry_fill: 60000 }), 100, 'manual_close', DEFAULT_RISK); }
+    catch (e) { failed = /response .* is invalid/.test(e.message); }
+    ok(failed, 'malformed position snapshot must abort close');
+  } },
   { name: 'stop moves fall back to a position-level bracket; cancels clean up every order', async fn() {
     const ex = fakeExchange();
     ex.failPut = true;
