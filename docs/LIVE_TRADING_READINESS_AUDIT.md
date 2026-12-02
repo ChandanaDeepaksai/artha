@@ -85,6 +85,7 @@ This document is the release-gate checklist for the current implementation. Pass
 - Prevent duplicate hedge orders across worker restarts and concurrent ticks.
 
 ### API, database, and application security
+- Added a tenant-integrity migration that adds composite user/plan foreign keys for trade events and tweets, an allow-list for worker command types, bounded object payload validation, and tenant-oriented indexes. Existing historical rows must be inspected before validating the NOT VALID constraints.
 - Remove capture tokens from URLs and request bodies; use authenticated headers, rotation/revocation, replay protection, and rate limits.
 - Replace per-instance in-memory AI quotas with persistent atomic quotas.
 - Restrict CORS to approved origins and redact secrets/personal data from logs.
