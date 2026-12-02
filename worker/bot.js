@@ -274,7 +274,8 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     const size = Number(order && order.size);
     const unfilled = Number(order && order.unfilled_size);
     const price = Number(order && order.average_fill_price);
-    return !!(order && order.id != null && order.state === 'closed'
+    return !!(order && order.id != null && order.size != null && order.unfilled_size != null && order.unfilled_size !== ''
+      && order.average_fill_price != null && order.average_fill_price !== '' && order.state === 'closed'
       && Number.isFinite(size) && size === Number(expectedSize)
       && Number.isFinite(unfilled) && unfilled === 0
       && Number.isFinite(price) && price > 0);
@@ -370,7 +371,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (!h || !['open', 'closing_unknown'].includes(h.status)) return plan;
     const expired = Date.parse(h.expiry) <= now().getTime();
     let exit = hedgeMark(h, { chain: (chains[plan.asset] || {}).rows, spot: prices[plan.asset], nowMs: now().getTime() });
-    if (h.mode === 'live' && !expired) {
+    if (h.mode === 'live' && (!expired || h.status === 'closing_unknown')) {
       if (!liveTrading || !delta.authed) {
         await event('risk', `Hedge ${h.symbol} could not be sold — live trading is off on the worker. Close it on Delta.`, null, plan.id);
         return plan;
@@ -758,7 +759,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
       }
       case 'close_hedge': {
         const plan = plans.find((q) => q.id === p.planId);
-        if (!plan || !plan.hedge || plan.hedge.status !== 'open') throw new Error('No open hedge on this plan');
+        if (!plan || !plan.hedge || !['open', 'closing_unknown'].includes(plan.hedge.status)) throw new Error('No open hedge on this plan');
         const saved = await settleHedge(plan, 'manual');
         return { hedge: saved.hedge };
       }
