@@ -5,6 +5,7 @@ import {
   minDate, periodLabel, nextMonthlyDate,
 } from '../lib/dates.js';
 import { ACCOUNT_TYPES, isLiability } from './defaults.js';
+import { suspectCardBills } from './categorize.js';
 
 /** Contribution of a transaction to spending (refunds into an expense category are negative). */
 export function spendValue(tx, catMap) {
@@ -349,6 +350,8 @@ export function derive(state, today, periodOffset = 0) {
   const avg = averages(monthly, 3);
   const nw = netWorth(state.accounts);
   const cards = creditCards(state.accounts, today);
+  const cardBillChecks = suspectCardBills(txs, state.categories, state.accounts, { today });
+  const checkIds = new Set(cardBillChecks.map((c) => c.tx.id));
   const restricted = state.categories
     .filter((c) => c.is_restricted && !c.archived && c.type === 'expense')
     .map((c) => ({ cat: c, stats: restrictedStats(txs, c, today, period) }));
@@ -367,5 +370,9 @@ export function derive(state, today, periodOffset = 0) {
     health: healthScore({ avg, budgets, nw, cards }),
     uncategorized: txs.filter((t) => !t.category_id && t.type !== 'transfer').length,
     unlinkedAccounts: txs.filter((t) => !t.account_id && !t.to_account_id && t.affects_balance !== false).length,
+    // Spending that looks like a credit card bill (e.g. a card bill paid in the Amazon Pay app).
+    cardBillChecks,
+    // Transactions the Quick review queue will show (each counted once).
+    reviewCount: txs.filter((t) => (!t.category_id && t.type !== 'transfer') || (!t.account_id && !t.to_account_id && t.affects_balance !== false) || checkIds.has(t.id)).length,
   };
 }

@@ -137,14 +137,21 @@ create table if not exists public.trade_equity (
 );
 
 -- ---------------------------------------------------------------- security
+-- Least privilege: a signed-in browser can READ its own rows; only the worker (service role, which
+-- bypasses RLS) writes trading state. The few browser writes the app needs (queueing commands and
+-- editing settings) are granted by migrations/20261203_trade_least_privilege.sql — run the files in
+-- supabase/migrations/ in order after this one. Re-running this file never re-opens write access.
+-- (Versions before December 2026 created a FOR ALL "own rows" policy here; it is dropped below.)
 do $$
 declare t text;
 begin
   foreach t in array array['trade_settings','trade_state','trade_tweets','trade_plans','trade_events','trade_commands','trade_equity'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists "own rows" on public.%I', t);
-    execute format('create policy "own rows" on public.%I for all to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()))', t);
-    execute format('grant select, insert, update, delete on public.%I to authenticated, service_role', t);
+    execute format('drop policy if exists "own rows read" on public.%I', t);
+    execute format('create policy "own rows read" on public.%I for select to authenticated using (user_id = (select auth.uid()))', t);
+    execute format('grant select on public.%I to authenticated', t);
+    execute format('grant select, insert, update, delete on public.%I to service_role', t);
   end loop;
 end $$;
 

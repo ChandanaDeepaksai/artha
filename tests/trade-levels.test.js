@@ -229,10 +229,10 @@ const tests = [
     near(s.askUsd, 2500, 1e-9, 'asks at or below 100.5');
     near(s.buyPct, 0.583333, 1e-5);
     near(s.buyPct + s.sellPct, 1, 1e-12);
-    eq([s.walls.bid.price, s.walls.bid.usd], [99.0, 5000], 'biggest bid within 1% (98.0 is outside)');
-    near(s.walls.bid.x, 3.333333, 1e-5, '× the median level (1,500)');
-    eq([s.walls.ask.price, s.walls.ask.usd], [100.6, 4000], 'biggest ask within 1% (101.5 is outside)');
-    near(s.walls.ask.x, 2.666667, 1e-5);
+    eq([s.walls.bid.price, s.walls.bid.usd, s.walls.bid.levels], [99.0, 5000, 4], 'biggest bid within 1% (98.0 is outside)');
+    near(s.walls.bid.share, 0.588235, 1e-5, '5,000 of the 8,500 bid dollars in the band');
+    eq([s.walls.ask.price, s.walls.ask.usd, s.walls.ask.levels], [100.6, 4000, 3], 'biggest ask within 1% (101.5 is outside)');
+    near(s.walls.ask.share, 0.615385, 1e-5);
     near(s.reach, 0.015, 1e-9);
     eq([s.complete, s.wallsComplete], [true, true]);
     const thin = bookStats({ bids: [lvl(99.99, 10)], asks: [lvl(100.01, 30)] });

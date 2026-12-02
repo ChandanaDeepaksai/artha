@@ -83,7 +83,8 @@ export function Modal({ title, onClose, children, footer, wide }) {
     return () => window.removeEventListener('keydown', on);
   }, []);
   return createPortal(html`<div class="overlay" onMouseDown=${(e) => { down.current = e.target === e.currentTarget; }} onClick=${(e) => { if (down.current && e.target === e.currentTarget) onClose && onClose(); }}>
-    <div class=${cx('modal', wide && 'wide')} role="dialog" aria-modal="true" aria-label=${title}>
+    <div class=${cx('modal', wide && 'wide')} role="dialog" aria-modal="true" aria-label=${title}
+      onScroll=${(e) => { if (e.currentTarget.scrollTop) e.currentTarget.scrollTop = 0; }}>
       <div class="modal-head"><h2>${title}</h2><button class="icon-btn" aria-label="Close" onClick=${onClose}><${Icon} name="close" /></button></div>
       <div class="modal-body">${children}</div>
       ${footer && html`<div class="modal-foot">${footer}</div>`}

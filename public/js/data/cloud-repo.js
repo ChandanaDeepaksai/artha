@@ -164,6 +164,9 @@ export async function createCloudRepo(config) {
       check(await sb.from('profiles').update({ ingest_token: token }).eq('id', uid));
       return token;
     },
+    async fetchProfile() {
+      return check(await sb.from('profiles').select('*').eq('id', uid).single());
+    },
     async fetchAccounts() {
       return fetchAll('accounts', 'sort', true);
     },
@@ -180,7 +183,7 @@ export async function createCloudRepo(config) {
       const txs = strip(data.transactions).map((t) => ({ ...t, affects_balance: false }));
       for (let i = 0; i < txs.length; i += 500) check(await sb.from('transactions').insert(txs.slice(i, i + 500)));
       if (data.profile) {
-        const { id, ingest_token, ...p } = data.profile;
+        const { id, ingest_token, email_token, email_status, ...p } = data.profile;
         await repo.updateProfile(p);
       }
     },

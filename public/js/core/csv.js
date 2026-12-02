@@ -1,6 +1,6 @@
 // CSV statement import: tolerant parser + column mapping + row conversion.
 import { merchantFromNarration } from './sms-parser.js';
-import { categorize } from './categorize.js';
+import { classifyPayment } from './categorize.js';
 import { hashString, round2 } from '../lib/util.js';
 import { pad } from '../lib/dates.js';
 
@@ -121,10 +121,11 @@ export function parseCsvAmount(s) {
 
 /**
  * Convert CSV rows (after the header) into transaction drafts.
- * opts: { mapping, order, accountId, rules, categories, affectsBalance }
+ * opts: { mapping, order, accountId, accounts, rules, categories, affectsBalance }
  */
 export function rowsToTransactions(rows, opts) {
-  const { mapping: mp, order = 'dmy', accountId = null, rules = [], categories = [], affectsBalance = false } = opts;
+  const { mapping: mp, order = 'dmy', accountId = null, accounts = [], rules = [], categories = [], affectsBalance = false } = opts;
+  const account = accountId ? (accounts || []).find((a) => a.id === accountId) || null : null;
   const out = [];
   for (const r of rows) {
     const date = parseDateFlexible(r[mp.date], order);
@@ -151,9 +152,10 @@ export function rowsToTransactions(rows, opts) {
     }
     if (!amount) continue;
     const info = merchantFromNarration(desc) || {};
-    const merchant = info.merchant || desc.slice(0, 60) || 'Unknown';
-    const m = categorize({ merchant, vpa: info.vpa, text: desc, direction }, rules, categories);
-    const cat = m ? m.category : null;
+    const fromCard = !!((account && account.type === 'credit_card') || info.method === 'card');
+    const c = classifyPayment({ merchant: info.merchant || desc.slice(0, 60) || 'Unknown', merchantRaw: desc, vpa: info.vpa, text: desc, direction, fromCard }, { rules, categories });
+    const merchant = c.merchant || 'Unknown';
+    const cat = c.category;
     let type = direction === 'credit' ? 'income' : 'expense';
     if (cat && cat.type === 'transfer') type = 'transfer';
     const refRaw = (mp.ref >= 0 && r[mp.ref]) || info.ref || null;

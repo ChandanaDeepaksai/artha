@@ -2,12 +2,14 @@
 import { html, useState, useMemo, useEffect, useRef, cx } from '../lib/ui.js';
 import { Modal, Button, Icon, Field, Segmented, CatIcon, Toggle } from './common.js';
 import {
-  useStore, closeModal, addTransaction, updateTransaction, deleteTransaction, learnRule, today, confirmDialog,
+  useStore, closeModal, addTransaction, updateTransaction, deleteTransaction, learnRule, learnImpact, today, confirmDialog,
 } from '../data/store.js';
 import { money, pct, parseMoneyInput, currencySymbol } from '../lib/format.js';
 import { periodFor, nowParts } from '../lib/dates.js';
 import { byId } from '../lib/util.js';
-import { categorize, buildTransaction, suggestTransaction } from '../core/categorize.js';
+import {
+  categorize, buildTransaction, suggestTransaction, learnPolicy, paymentAppOf, paymentContext, findCardPaymentMatch, NOT_CARD_BILL_TAG,
+} from '../core/categorize.js';
 import { parseSms } from '../core/sms-parser.js';
 import { summarize, inRange } from '../core/analytics.js';
 import { UPI_APPS, METHODS, ACCOUNT_TYPES } from '../core/defaults.js';
@@ -17,6 +19,12 @@ const TYPE_OPTS = [
   { value: 'income', label: 'Income', icon: 'south_west', class: 't-income' },
   { value: 'transfer', label: 'Transfer', icon: 'swap_horiz', class: 't-transfer' },
 ];
+
+// Money that leaves an account without being spending: one tap switches the type to Transfer.
+const NOT_SPENDING = {
+  expense: [['cc_bill', 'Credit card bill'], ['self', 'To my own account'], ['invest', 'Investment'], ['atm', 'Cash withdrawal']],
+  income: [['self', 'From my own account']],
+};
 
 export function CategoryGrid({ categories, value, onChange, suggested }) {
   return html`<div class="pick-grid">
@@ -58,6 +66,7 @@ export function TransactionModal({ tx, preset = {} }) {
   }));
   const [manualCat, setManualCat] = useState(editing || !!preset.category_id);
   const [remember, setRemember] = useState(false);
+  const [applyPast, setApplyPast] = useState(false);
   const [showSms, setShowSms] = useState(!!preset.sms);
   const [sms, setSms] = useState('');
   const [smsMsg, setSmsMsg] = useState(null);
@@ -76,16 +85,25 @@ export function TransactionModal({ tx, preset = {} }) {
     return active.filter((c) => c.type === 'expense');
   }, [s.categories, f.type]);
 
+  // The row as it stands (for payment-app and card-bill checks).
+  const raw = tx ? tx.raw || '' : f._raw || '';
+  const draft = useMemo(() => ({
+    id: tx ? tx.id : '_draft', type: f.type, amount: parseMoneyInput(f.amount), date: f.date, time: f.time, method: f.method,
+    merchant: f.merchant, note: f.note, raw, account_id: f.account_id, category_id: f.category_id, tags: (tx && tx.tags) || [],
+  }), [tx, f.type, f.amount, f.date, f.time, f.method, f.merchant, f.note, raw, f.account_id, f.category_id]);
+  // Paid through a payment app (Amazon Pay, Paytm…): its name says nothing about what was bought.
+  const via = useMemo(() => paymentAppOf(draft, s.accounts), [draft, s.accounts]);
+
   const suggestion = useMemo(() => {
     if (!f.merchant || f.merchant.length < 2) return null;
-    const m = categorize({ merchant: f.merchant, note: f.note, direction: f.type === 'income' ? 'credit' : 'debit' }, s.rules, s.categories);
+    const m = categorize({ merchant: f.merchant, note: f.note, text: raw, direction: f.type === 'income' ? 'credit' : 'debit', via: via ? via.name : null }, s.rules, s.categories);
     if (m && cats.some((c) => c.id === m.category.id)) return m;
-    const h = suggestTransaction({ merchant: f.merchant, note: f.note, amount: parseMoneyInput(f.amount), type: f.type, date: f.date, time: f.time, method: f.method }, s.categories, s.transactions, { userName: (s.profile && s.profile.name) || '' });
+    const h = suggestTransaction(draft, s.categories, s.transactions, { userName: (s.profile && s.profile.name) || '', accounts: s.accounts });
     if (h && h.category && h.confidence !== 'low' && cats.some((c) => c.id === h.category.id)) {
       return { category: h.category, keyword: h.reason, fromHeuristic: true };
     }
     return null;
-  }, [f.merchant, f.note, f.amount, f.type, f.date, f.time, f.method, s.rules, s.categories, s.transactions, cats]);
+  }, [draft, via, raw, s.rules, s.categories, s.transactions, s.accounts, cats]);
 
   useEffect(() => {
     if (!manualCat) set({ category_id: suggestion ? suggestion.category.id : null });
@@ -113,7 +131,46 @@ export function TransactionModal({ tx, preset = {} }) {
     return { spent, lim, ratio: spent / lim };
   }, [f.type, cat, amount, f.date, s.transactions]);
 
-  const learnable = f.merchant && cat && f.type !== 'transfer' && (!suggestion || suggestion.fromHeuristic || suggestion.category.id !== cat.id);
+  // "Always categorise": never for payment apps / UPI IDs, off by default for marketplaces (Amazon, Flipkart…).
+  const policy = via ? learnPolicy(via.name, { type: f.type }) : learnPolicy(f.merchant, { type: f.type });
+  const learnable = !!(policy.allowed && f.merchant.trim() && cat && f.type !== 'transfer' && (!suggestion || suggestion.fromHeuristic || suggestion.category.id !== cat.id));
+  const pastCount = useMemo(() => (learnable && remember ? learnImpact(f.merchant.trim(), cat.id, { exceptId: tx ? tx.id : null }) : 0), [learnable, remember, f.merchant, cat, s.transactions, s.rules]);
+
+  // Looks like a credit card bill counted as spending?
+  const ccCat = s.categories.find((c) => c.key === 'cc_bill' && !c.archived) || null;
+  const cardHint = useMemo(() => {
+    if (!ccCat || f.type !== 'expense' || !(draft.amount > 0) || draft.tags.includes(NOT_CARD_BILL_TAG)) return null;
+    const m = findCardPaymentMatch(draft, s.transactions, s.categories, s.accounts);
+    if (m) return `Same amount as the payment received on ${m.card ? m.card.name : 'your credit card'} (${m.credit.date}).`;
+    if (f.method !== 'card' && paymentContext(raw) === 'cc_bill') return 'The SMS says this was a credit card bill.';
+    if (via && (draft.amount >= 1000 || !f.category_id)) return `Paid through ${via.name}, which is also used to pay card bills.`;
+    return null;
+  }, [ccCat, f.type, f.method, f.category_id, draft, raw, via, s.transactions, s.categories, s.accounts]);
+  // The card's own "payment received" SMS is already saved: don't add the card as "To account" too.
+  const cardSideSaved = useMemo(() => {
+    if (!ccCat || f.type !== 'transfer' || f.category_id !== ccCat.id || !(draft.amount > 0)) return false;
+    return !!findCardPaymentMatch({ ...draft, type: 'expense' }, s.transactions, s.categories, s.accounts);
+  }, [ccCat, f.type, f.category_id, draft, s.transactions, s.categories, s.accounts]);
+
+  function pickCategory(id) {
+    setManualCat(true);
+    setApplyPast(false);
+    set({ category_id: id });
+    setRemember(!!(policy.defaultOn && f.merchant.trim() && (!suggestion || suggestion.category.id !== id)));
+  }
+
+  function markNotSpending(key) {
+    const c = s.categories.find((x) => x.key === key && !x.archived);
+    if (!c) return;
+    setManualCat(true);
+    setRemember(false);
+    const fromAcc = f.account_id ? s.accounts.find((a) => a.id === f.account_id) : null;
+    // Income → transfer: the account the money came INTO becomes the transfer's "To account". A card bill
+    // recorded against the card itself is money INTO the card, too (a card can't pay its own bill).
+    if (f.type === 'income' || (key === 'cc_bill' && fromAcc && fromAcc.type === 'credit_card')) set({ type: 'transfer', category_id: c.id, account_id: null, to_account_id: f.account_id || null });
+    else set({ type: 'transfer', category_id: c.id, to_account_id: key === 'self' || key === 'atm' ? f.to_account_id : null });
+    clearErr('account');
+  }
 
   function fillFromSms() {
     if (!sms.trim()) { setErrors((x) => ({ ...x, sms: 'Paste a bank or card SMS first' })); return; }
@@ -134,7 +191,8 @@ export function TransactionModal({ tx, preset = {} }) {
     if (e) e.preventDefault();
     const next = {};
     if (!(amount > 0)) next.amount = 'Enter an amount greater than 0';
-    if (f.type === 'transfer' && !f.account_id && !f.to_account_id) next.account = 'Pick at least one account for a transfer';
+    // A transfer needs an account — unless it's a known kind (card bill, own account…) captured without one.
+    if (f.type === 'transfer' && !f.account_id && !f.to_account_id && !f.category_id) next.account = 'Pick at least one account for a transfer';
     setErrors(next);
     if (Object.keys(next).length) return;
     setBusy(true);
@@ -148,7 +206,8 @@ export function TransactionModal({ tx, preset = {} }) {
     try {
       if (editing) await updateTransaction(tx.id, row);
       else await addTransaction(row);
-      if (remember && learnable) await learnRule(row.merchant, row.category_id, { applyToPast: true });
+      // Learn for the future; rewrite past transactions only when the user asked for it.
+      if (remember && learnable) await learnRule(row.merchant, row.category_id, { applyToPast: applyPast && pastCount > 0 });
       closeModal();
     } catch (ex) {
       setErrors({ form: ex.message || 'Could not save' });
@@ -169,8 +228,8 @@ export function TransactionModal({ tx, preset = {} }) {
     : null;
 
   const footer = html`
-    ${editing && html`<${Button} variant="danger" class="left" icon="delete" onClick=${remove}>Delete<//>`}
-    ${splitHref && html`<a class="btn btn-soft" href=${splitHref} title="Split this expense with friends in Artha Split"><${Icon} name="group" size=${16} />Split bill</a>`}
+    ${editing && html`<${Button} variant="danger" class="left" icon="delete" onClick=${remove} aria-label="Delete transaction" title="Delete transaction"><span class="hide-sm">Delete</span><//>`}
+    ${splitHref && html`<a class="btn btn-soft" href=${splitHref} title="Split this expense with friends in Artha Split"><${Icon} name="group" size=${16} /><span>Split<span class="hide-sm"> bill</span></span></a>`}
     <${Button} variant="ghost" onClick=${closeModal}>Cancel<//>
     <${Button} variant="primary" icon="check" loading=${busy} onClick=${submit}>${editing ? 'Save changes' : 'Add transaction'}<//>`;
 
@@ -206,16 +265,35 @@ export function TransactionModal({ tx, preset = {} }) {
         </div>
       <//>
 
+      ${cardHint && html`<div class="callout info" data-test="cardbill-hint">
+        <${Icon} name="credit_score" />
+        <div class="grow" style="min-width:0">
+          <div><b>Was this a credit card bill?</b> ${cardHint}</div>
+          <div class="xs mt-4">A card bill only moves money to the card, so it’s a transfer — counting it as spending would count your card purchases twice.</div>
+          <div class="mt-8"><${Button} size="sm" variant="secondary" icon="credit_score" onClick=${() => markNotSpending('cc_bill')}>Mark as card bill<//></div>
+        </div>
+      </div>`}
+
       <div class="field">
         <div class="row between">
           <span class="field-label">Category</span>
           ${suggestion && !manualCat && html`<span class="badge brand"><${Icon} name="auto_awesome" />Auto-matched "${suggestion.keyword}"</span>`}
         </div>
         <${CategoryGrid} categories=${cats} value=${f.category_id} suggested=${suggestion && suggestion.category.id}
-          onChange=${(id) => { setManualCat(true); set({ category_id: id }); setRemember(!!(f.merchant && (!suggestion || suggestion.category.id !== id))); }} />
+          onChange=${pickCategory} />
+        ${NOT_SPENDING[f.type] && html`<div class="not-spending" data-test="not-spending">
+          <span class="xs muted">${f.type === 'income' ? 'Not income?' : 'Not spending?'}</span>
+          ${NOT_SPENDING[f.type].filter(([k]) => s.categories.some((c) => c.key === k && !c.archived)).map(([k, label]) => html`<button type="button" class="chip" key=${k} style="--c:#5F6F80" data-key=${k} onClick=${() => markNotSpending(k)}>${label}</button>`)}
+        </div>`}
       </div>
 
-      ${learnable && html`<${Toggle} id="tx-remember" checked=${remember} onChange=${setRemember} label=${`Always categorise "${f.merchant.trim()}" as ${cat.name}`} />`}
+      ${learnable ? html`<div class="col gap-4" data-test="remember-block">
+        <${Toggle} id="tx-remember" checked=${remember} onChange=${setRemember} label=${`Always categorise "${f.merchant.trim()}" as ${cat.name}`} />
+        ${policy.why && html`<span class="xs muted remember-note">${policy.why}</span>`}
+        ${remember && pastCount > 0 && html`<div class="remember-past"><${Toggle} id="tx-remember-past" checked=${applyPast} onChange=${setApplyPast}
+          label=${`Also move ${pastCount} past “${f.merchant.trim()}” ${pastCount === 1 ? 'transaction' : 'transactions'} to ${cat.name}`} /></div>`}
+      </div>` : policy.why && cat && f.type !== 'transfer' ? html`<div class="xs muted row gap-6 start" data-test="remember-why"><${Icon} name="info" size=${16} /><span>${policy.why}</span></div>` : null}
+      ${cardSideSaved && html`<div class="callout info"><${Icon} name="info" /><span>The card’s own “payment received” SMS is already saved, so leave <b>To account</b> empty — otherwise this payment counts twice on the card.</span></div>`}
 
       ${impact && html`<div class=${cx('callout', impact.ratio >= 1 ? 'neg' : impact.ratio >= (Number(cat.alert_at) || 80) / 100 ? 'warn' : 'pos')}>
         <${Icon} name=${impact.ratio >= 1 ? 'error' : impact.ratio >= 0.8 ? 'warning' : 'check_circle'} fill />

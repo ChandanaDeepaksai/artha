@@ -11,7 +11,7 @@ import {
   SCREEN_TFS, INSIGHT_RULES, screenRow, correlationMatrix, betasVs, normalizedSeries, completedCandles, fundingApr,
   insights as makeInsights, buildSummary,
 } from '../core/screener.js';
-import { hourlyRanges, seasonalityNotes, rangePct, hhmm, WEEKDAYS } from '../core/seasonality.js';
+import { hourlyRanges, seasonalityNotes, heatScale, rangePct, hhmm, WEEKDAYS } from '../core/seasonality.js';
 import { chartColors, cssVar } from '../theme.js';
 import { LC, baseOptions } from '../components/chart.js';
 
@@ -379,8 +379,8 @@ function MarketHours({ data, asset, stale }) {
   const notes = useMemo(() => (st ? seasonalityNotes(st) : []), [st]);
   if (!st || !st.count) return html`<${Empty} icon="schedule" title="No hourly history">Delta returned no 1-hour candles for ${MARKETS[asset].symbol}. Try Refresh.<//>`;
   const m = st.minute;
-  const span = st.max - st.min || 1;
-  const k = (v) => Math.round(6 + ((v - st.min) / span) * 72);
+  const sc = heatScale(st);
+  const k = (v) => Math.round(7 + sc.level(v) * 85);
   const hot = new Set(st.busiest);
   const cool = new Set(st.quietest);
   const sym = MARKETS[data.asset].symbol;
@@ -400,9 +400,10 @@ function MarketHours({ data, asset, stale }) {
           </div>`)}
         </div>
       </div>
+      <div class="mh-swipe" aria-hidden="true">Swipe the grid for all 24 hours →</div>
       <div class="mh-legend">
         <span>Quiet</span><i class="mh-ramp" aria-hidden="true"></i><span>Busy</span>
-        <span class="mh-scale num">${rangePct(st.min)} – ${rangePct(st.max)} per hour</span>
+        <span class="mh-scale num" title=${`Colour scale from the quietest slot to the 92nd percentile; the single busiest slot averaged ${rangePct(sc.max)}`}>${rangePct(sc.lo)} → ${rangePct(sc.hi)}${sc.clipped ? '+' : ''} per hour</span>
         <span class="mh-key"><i class="hot"></i>busiest hours</span><span class="mh-key"><i class="cool"></i>quietest</span>
       </div>
       <p class="mk-note">Average high–low range of each 1-hour candle as a % of its open — last ${Math.round(st.days)} days of ${sym} (${st.count} candles), by weekday and hour in India time (IST, UTC+5:30).${m ? ` Delta’s hourly candles open at :${String(m).padStart(2, '0')} IST, so column “19” is 19:${String(m).padStart(2, '0')}–20:${String(m).padStart(2, '0')}.` : ''}</p>

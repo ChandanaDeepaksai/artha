@@ -56,15 +56,15 @@ const fmtDist = (d) => (d == null ? '' : `${d > 0 ? '+' : d < 0 ? '\u2212' : ''}
 
 function LevelRow({ l, P }) {
   return html`<div class=${`kl-row g-${l.group}`} title=${`${l.name} · ${P(l.price)}`}>
-    <i class="kl-dot"></i><b class="kl-lab">${l.label}</b><span class="kl-name">${l.name}</span>
-    <span class="kl-px num">${P(l.price)}</span><span class="kl-dist num">${fmtDist(l.dist)}</span>
+    <i class="kl-dot"></i><b class="kl-lab">${l.label}</b> <span class="kl-name">${l.name}</span>
+    <span class="kl-px num">${P(l.price)}</span> <span class="kl-dist num">${fmtDist(l.dist)}</span>
   </div>`;
 }
 
 function Near({ title, l, P, icon }) {
   return html`<div class="kl-near-cell">
-    <span class="label"><${Icon} name=${icon} />${title}</span>
-    ${l ? html`<b title=${l.name}>${l.label}</b><span class="num">${P(l.price)} <em>${fmtDist(l.dist)}</em></span>` : html`<span class="xs faint">none</span>`}
+    <span class="label"><${Icon} name=${icon} />${title}</span>${' '}
+    ${l ? html`<b title=${l.name}>${l.label}</b> <span class="num">${P(l.price)} <em>${fmtDist(l.dist)}</em></span>` : html`<span class="xs faint">none</span>`}
   </div>`;
 }
 
@@ -134,7 +134,7 @@ export function KeyLevelsPanel({ asset, data, price, resolution, onChart, setOnC
       </div>
       <div class="kl-list" role="list">
         ${shownUp.map((l) => html`<${LevelRow} l=${l} P=${P} key=${l.label} />`)}
-        ${px ? html`<div class="kl-now"><span>Price now</span><b class="num">${P(px)}</b></div>` : ''}
+        ${px ? html`<div class="kl-now"><span>Price now</span> <b class="num">${P(px)}</b></div>` : ''}
         ${shownDown.map((l) => html`<${LevelRow} l=${l} P=${P} key=${l.label} />`)}
         ${!list.length ? html`<p class="xs muted">No daily history yet.</p>` : ''}
       </div>

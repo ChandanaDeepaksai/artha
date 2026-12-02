@@ -5,12 +5,12 @@ import { html, useState, useMemo, cx } from '../lib/ui.js';
 import { Modal, Button, Icon, Badge, Segmented, Toggle, Field, Empty } from './common.js';
 import { CategoryGrid, AccountSelect } from './tx-modal.js';
 import {
-  useStore, closeModal, openModal, updateTransaction, learnRule, toast,
+  useStore, useDerived, closeModal, openModal, updateTransaction, learnRule, toast, markCardBill, markNotCardBill,
 } from '../data/store.js';
 import { arthaToken } from '../data/assistant-context.js';
 import { money, plural } from '../lib/format.js';
 import { fmtDayMonth } from '../lib/dates.js';
-import { suggestTransaction, extractLast4 } from '../core/categorize.js';
+import { suggestTransaction, extractLast4, learnPolicy, paymentAppOf, NOT_CARD_BILL_TAG } from '../core/categorize.js';
 
 const TYPE_OPTS = [
   { value: 'expense', label: 'Expense', icon: 'north_east' },
@@ -40,23 +40,34 @@ export async function fetchAiClassifications(items, categories) {
 
 export function ReviewQueueModal({ filter = 'all' }) {
   const s = useStore();
+  const D = useDerived();
   const [skipped, setSkipped] = useState([]);
   const [aiMap, setAiMap] = useState({});
   const [aiBusy, setAiBusy] = useState(false);
-  const [remember, setRemember] = useState(true);
+  const [rememberOver, setRememberOver] = useState({});
   const [typeOver, setTypeOver] = useState({});
   const [accOver, setAccOver] = useState({});
 
-  const queue = useMemo(() => (s.transactions || []).filter((t) => {
-    if (skipped.includes(t.id)) return false;
-    const needCat = !t.category_id && t.type !== 'transfer';
-    const needAcc = !t.account_id && !t.to_account_id && t.affects_balance !== false;
-    if (filter === 'category') return needCat;
-    if (filter === 'account') return needAcc;
-    return needCat || needAcc;
-  }), [s.transactions, skipped, filter, s.dataVersion]);
+  // Spending that looks like a credit card bill (e.g. a card bill paid in the Amazon Pay app).
+  const checks = useMemo(() => new Map((D.cardBillChecks || []).map((c) => [c.tx.id, c])), [D.cardBillChecks]);
+
+  const queue = useMemo(() => {
+    const list = (s.transactions || []).filter((t) => {
+      if (skipped.includes(t.id)) return false;
+      const needCat = !t.category_id && t.type !== 'transfer';
+      const needAcc = !t.account_id && !t.to_account_id && t.affects_balance !== false;
+      const needCheck = checks.has(t.id);
+      if (filter === 'category') return needCat;
+      if (filter === 'account') return needAcc;
+      if (filter === 'cardbill') return needCheck;
+      return needCat || needAcc || needCheck;
+    });
+    // Money mistakes first: possible card bills counted as spending.
+    return [...list.filter((t) => checks.has(t.id)), ...list.filter((t) => !checks.has(t.id))];
+  }, [s.transactions, skipped, filter, s.dataVersion, checks]);
 
   const tx = queue[0] || null;
+  const check = tx ? checks.get(tx.id) || null : null;
   const activeCats = useMemo(() => (s.categories || []).filter((c) => !c.archived), [s.categories]);
   const txType = tx ? (typeOver[tx.id] || tx.type) : 'expense';
   const txAcc = tx ? (accOver[tx.id] !== undefined ? accOver[tx.id] : tx.account_id) : null;
@@ -68,7 +79,12 @@ export function ReviewQueueModal({ filter = 'all' }) {
   }, [activeCats, txType]);
 
   const userName = (s.profile && s.profile.name) || '';
-  const localSug = useMemo(() => (tx ? suggestTransaction({ ...tx, type: txType }, activeCats, s.transactions, { userName }) : null), [tx && tx.id, txType, activeCats, s.transactions, userName]);
+  const localSug = useMemo(() => (tx ? suggestTransaction({ ...tx, type: txType }, activeCats, s.transactions, { userName, accounts: s.accounts }) : null), [tx && tx.id, txType, activeCats, s.transactions, userName, s.accounts]);
+  // "Remember" is never offered for payment apps / UPI IDs, and starts off for marketplaces.
+  const via = tx ? paymentAppOf({ ...tx, type: txType }, s.accounts) : null;
+  const policy = !tx ? { allowed: false, defaultOn: false, why: '' } : via ? learnPolicy(via.name, { type: txType }) : learnPolicy(tx.merchant, { type: txType });
+  const remember = tx && rememberOver[tx.id] !== undefined ? rememberOver[tx.id] : policy.defaultOn;
+  const setRemember = (v) => { if (tx) setRememberOver((m) => ({ ...m, [tx.id]: v })); };
 
   const suggestion = useMemo(() => {
     if (!tx) return null;
@@ -103,13 +119,18 @@ export function ReviewQueueModal({ filter = 'all' }) {
   async function applyPick(catId, overrideType = null) {
     if (!tx) return;
     const cat = activeCats.find((c) => c.id === catId);
-    const nextType = overrideType || (cat && cat.type === 'transfer' ? 'transfer' : txType);
+    const nextType = overrideType || (cat && cat.type === 'transfer' ? 'transfer' : cat && cat.type === 'expense' && txType === 'transfer' ? 'expense' : txType);
     const patch = { category_id: catId || tx.category_id, type: nextType };
+    if (nextType !== 'transfer' && tx.to_account_id) patch.to_account_id = null;
     if (txAcc) patch.account_id = txAcc;
-    await updateTransaction(tx.id, patch, { silent: remember && !!catId });
-    if (remember && catId && tx.merchant && tx.merchant.toLowerCase() !== 'unknown') {
-      await learnRule(tx.merchant, catId, { applyToPast: true });
+    // Picking a spending category for a "was this a card bill?" item answers it: no.
+    if (check && nextType === 'expense') {
+      const tags = Array.isArray(tx.tags) ? tx.tags : [];
+      if (!tags.includes(NOT_CARD_BILL_TAG)) patch.tags = [...tags, NOT_CARD_BILL_TAG];
     }
+    const learn = remember && policy.allowed && !!catId && nextType !== 'transfer';
+    await updateTransaction(tx.id, patch, { silent: learn });
+    if (learn) await learnRule(tx.merchant, catId, { applyToPast: true });
   }
 
   async function saveAccountOnly() {
@@ -120,7 +141,7 @@ export function ReviewQueueModal({ filter = 'all' }) {
   if (!tx) {
     return html`<${Modal} title="Review transactions" size="narrow" onClose=${closeModal}
       footer=${html`<${Button} icon="check" onClick=${closeModal}>Done<//>`}>
-      <${Empty} icon="celebration" title="All caught up!">Every transaction has a category and account. Artha will remember your picks automatically.<//>
+      <${Empty} icon="celebration" title="All caught up!">Every transaction has a category and an account, and nothing looks like a card bill counted as spending.<//>
     <//>`;
   }
 
@@ -132,8 +153,8 @@ export function ReviewQueueModal({ filter = 'all' }) {
   return html`<${Modal} title=${`Review transactions (${queue.length} left)`} onClose=${closeModal}
     footer=${html`
       <${Button} variant="ghost" class="left" onClick=${() => setSkipped((xs) => [...xs, tx.id])}>Skip<//>
-      ${txType === 'expense' && html`<a class="btn btn-soft" href=${splitHref} title="Split this bill with friends in Artha Split"><${Icon} name="group" size=${16} />Split bill</a>`}
-      <${Button} variant="secondary" icon="auto_awesome" loading=${aiBusy} onClick=${askAi} title="Use AI to classify remaining unfamiliar merchants">Ask AI<//>
+      ${txType === 'expense' && !check && html`<a class="btn btn-soft" href=${splitHref} title="Split this bill with friends in Artha Split"><${Icon} name="group" size=${16} /><span>Split<span class="hide-sm"> bill</span></span></a>`}
+      ${!check && html`<${Button} variant="secondary" icon="auto_awesome" loading=${aiBusy} onClick=${askAi} title="Use AI to classify remaining unfamiliar merchants">Ask AI<//>`}
       ${!missingCat && missingAcc && txAcc && html`<${Button} icon="check" onClick=${saveAccountOnly}>Link account<//>`}
     `}>
     <div class="col gap-16" data-test="review-modal">
@@ -144,6 +165,7 @@ export function ReviewQueueModal({ filter = 'all' }) {
               <b style="font-size:16px">${tx.merchant || 'Unknown merchant'}</b>
               ${missingCat && html`<${Badge} tone="warn">No category<//>`}
               ${missingAcc && html`<${Badge} tone="info">No account<//>`}
+              ${check && html`<${Badge} tone="neg">Card bill?<//>`}
             </div>
             <div class="xs muted mt-4">${fmtDayMonth(tx.date)}${tx.time ? ` · ${tx.time}` : ''}${tx.method ? ` · ${tx.method.toUpperCase()}` : ''}${tx.app ? ` (${tx.app})` : ''}</div>
             ${tx.note && html`<div class="xs muted mt-4">Note: ${tx.note}</div>`}
@@ -153,7 +175,19 @@ export function ReviewQueueModal({ filter = 'all' }) {
         ${tx.raw && html`<div class="xs muted mt-8" style="background:var(--bg);padding:8px 10px;border-radius:10px;font-family:var(--font-mono);word-break:break-word">${tx.raw}</div>`}
       </div>
 
-      ${suggestion && suggestion.category && html`<div class="callout pos" data-test="review-suggestion">
+      ${check && html`<div class="callout warn" data-test="review-cardbill">
+        <${Icon} name="credit_score" />
+        <div class="grow" style="min-width:0">
+          <div><b>Was this a credit card bill?</b></div>
+          <div class="xs muted">${check.reason}. Paying a card bill only moves money to the card — counting it as spending would count your card purchases twice.</div>
+          <div class="row wrap gap-8 mt-8">
+            <${Button} size="sm" icon="check" onClick=${() => markCardBill(tx)} data-test="confirm-cardbill">Yes, card bill<//>
+            <${Button} size="sm" variant="secondary" onClick=${() => markNotCardBill(tx)} data-test="deny-cardbill">No, it was spending<//>
+          </div>
+        </div>
+      </div>`}
+
+      ${!check && suggestion && suggestion.category && html`<div class="callout pos" data-test="review-suggestion">
         <${Icon} name="auto_awesome" />
         <div class="grow">
           <div><b>Suggested: ${suggestion.category.name}</b>${suggestion.type !== tx.type ? ` (switch to ${suggestion.type})` : ''} <span class="xs muted">· ${suggestion.source === 'ai' ? 'AI' : suggestion.source === 'history' ? 'From your history' : 'Smart guess'}</span></div>
@@ -184,9 +218,10 @@ export function ReviewQueueModal({ filter = 'all' }) {
           onChange=${(id) => applyPick(id)} />
       </div>
 
-      ${tx.merchant && tx.merchant.toLowerCase() !== 'unknown' && html`
+      ${policy.allowed && txType !== 'transfer' ? html`<div class="col gap-4">
         <${Toggle} id="rev-remember" checked=${remember} onChange=${setRemember} label=${`Remember "${tx.merchant}" for future & similar past transactions`} />
-      `}
+        ${policy.why && html`<span class="xs muted">${policy.why}</span>`}
+      </div>` : policy.why ? html`<div class="xs muted row gap-6"><${Icon} name="info" size=${16} /><span>${policy.why}</span></div>` : null}
     </div>
   <//>`;
 }

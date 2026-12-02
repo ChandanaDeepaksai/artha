@@ -9,6 +9,84 @@ const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 // Boilerplate that must never trigger a rule when we fall back to matching the raw text.
 const TEXT_NOISE = /(airtel payments bank|paytm payments bank|jio payments bank|fino payments bank|india post payments bank|not you\?.*$|call \d[\d ]+|sms block.*$)/gi;
 
+// ---------------------------------------------------------------- payment apps (intermediaries)
+// When the payee is a payment app or gateway, its name says nothing about what was paid for: an
+// "Amazon Pay" UPI payment can be a credit card bill, an electricity bill, a wallet top-up or an
+// Amazon order. Keyword rules on the app's name ("amazon" → groceries) must not decide those.
+export const INTERMEDIARIES = [
+  { name: 'Amazon Pay', re: /^amazon ?pay\b|^amazonpay\b/i, store: 'Amazon', wallet: /amazon ?pay/i, words: /amazon\s*pay|amazonpay|amzn\s*pay|\bamazon\b/gi },
+  { name: 'Paytm', re: /^paytm\b/i, wallet: /paytm/i, words: /paytm|one97/gi },
+  { name: 'PhonePe', re: /^phone ?pe\b/i, wallet: /phone ?pe/i, words: /phone\s*pe/gi },
+  { name: 'Google Pay', re: /^(?:google ?pay|g ?pay)\b/i, words: /google\s*pay|\bg\s*pay\b/gi },
+  { name: 'MobiKwik', re: /^mobikwik\b/i, wallet: /mobikwik/i, words: /mobikwik/gi },
+  { name: 'Freecharge', re: /^freecharge\b/i, wallet: /freecharge/i, words: /freecharge/gi },
+  { name: 'BHIM', re: /^bhim\b/i, words: /\bbhim\b/gi },
+  { name: 'BillDesk', re: /^bill ?desk\b/i, words: /bill\s*desk/gi },
+  { name: 'Razorpay', re: /^razorpay\b/i, words: /razorpay/gi },
+  { name: 'PayU', re: /^payu\b/i, words: /\bpayu\b/gi },
+  { name: 'CCAvenue', re: /^cc ?avenue\b/i, words: /cc\s*avenue/gi },
+  { name: 'Cashfree', re: /^cashfree\b/i, words: /cashfree/gi },
+  { name: 'Juspay', re: /^juspay\b/i, words: /juspay/gi },
+  { name: 'BBPS', re: /^(?:bbps|bharat ?bill ?pay(?:ment)?)\b/i, words: /\bbbps\b|bharat\s*bill\s*pay(?:ment)?/gi },
+];
+
+/** The payment app a merchant name stands for (e.g. 'Amazon Pay'), or null for a real merchant. */
+export function intermediaryOf(merchant) {
+  const m = String(merchant || '').trim();
+  if (!m) return null;
+  return INTERMEDIARIES.find((i) => i.re.test(m)) || null;
+}
+
+const AMAZON_PAY_TEXT = /amazon\s*pay|amazonpay|amzn\s*pay/i;
+
+// Stores that sell many kinds of things: one rule for every order is rarely right.
+const MARKETPLACE_RE = /^(?:amazon|flipkart|meesho|snapdeal|jiomart|tata cliq|dmart|paytm mall|reliance digital|croma|myntra|ajio)$/i;
+
+/**
+ * Should "Always categorise <merchant>" be offered, and switched on by default?
+ * Returns { allowed, defaultOn, why }.
+ */
+export function learnPolicy(merchant, { type = 'expense' } = {}) {
+  const m = String(merchant || '').trim();
+  if (!m || /^(?:unknown|untitled|upi merchant)$/i.test(m) || /@/.test(m) || /^\+?\d[\d\s-]{6,}$/.test(m)) {
+    return { allowed: false, defaultOn: false, why: '' };
+  }
+  if (type === 'transfer') return { allowed: false, defaultOn: false, why: '' };
+  const via = intermediaryOf(m);
+  if (via) {
+    return { allowed: false, defaultOn: false, why: `${via.name} is a payment app, so Artha can’t tell what each ${via.name} payment was for — only this one changes.` };
+  }
+  if (MARKETPLACE_RE.test(m)) {
+    return { allowed: true, defaultOn: false, why: `${m} sells many kinds of things — switch this on only if every ${m} order belongs here.` };
+  }
+  return { allowed: true, defaultOn: true, why: '' };
+}
+
+// What a payment was for, read from the SMS / email text (order matters: most specific first).
+const CONTEXT_RULES = [
+  ['cc_bill', /credit\s*card\s*(?:bill|payment|dues?|repay)|\bcc\s*(?:bill|payment|pymt)\b|\bcard\s*bill\b|\bcredit\s*card\b.{0,40}\b(?:bill|repay)|(?:bill\s*pay(?:ment)?|payment)\s+(?:for|of|towards|to)\s+(?:your\s+|ur\s+)?(?:[a-z]+\s+){0,3}credit\s*card|\b(?:to|towards)\s+(?:your\s+|ur\s+)?(?:[a-z]+\s+){0,3}credit\s*card\b/],
+  ['wallet', /\badd(?:ed|ing)?\s+money\b|wallet\s*(?:top[\s-]?up|load|recharge)|\b(?:top[\s-]?up|load(?:ed|ing)?)\s+(?:of\s+|to\s+|your\s+)*(?:amazon\s*pay|paytm|phone\s*pe|mobikwik|freecharge)?\s*(?:balance|wallet)\b|amazon\s*pay\s*balance|paytm\s*(?:wallet|balance)|\badded\s+to\s+(?:your\s+)?(?:wallet|amazon\s*pay|paytm|phone\s*pe)\b|\bgift\s*card\b/],
+  ['transport', /fastag|fast\s*tag/],
+  ['insurance', /\binsurance\b|\bpremium\b/],
+  ['emi', /\bemi\b|loan\s*(?:repayment|emi|instal|payment)|\bpay\s*later\b|\blazypay\b/],
+  ['invest', /mutual\s*fund|\bsip\b|digital\s*gold|safegold|digigold/],
+  ['bills', /electricity|power\s*bill|\brecharge\b|broadband|fibernet|\bdth\b|postpaid|prepaid|mobile\s*bill|water\s*bill|gas\s*bill|piped\s*gas|\blpg\b|cylinder|municipal|property\s*tax|\bbbps\b|bill\s*pay(?:ment)?|\butility\b/],
+];
+
+/**
+ * What a payment was for, from its text: 'cc_bill' | 'wallet' | 'transport' | 'insurance' | 'emi' |
+ * 'invest' | 'bills' | null. cardSpend: the money left a credit card (then it can't be a card bill).
+ */
+export function paymentContext(text, { cardSpend = false } = {}) {
+  const t = norm(String(text || '').replace(TEXT_NOISE, ' '));
+  if (!t) return null;
+  for (const [kind, re] of CONTEXT_RULES) {
+    if (kind === 'cc_bill' && cardSpend) continue;
+    if (re.test(t)) return kind;
+  }
+  return null;
+}
+
 export function splitPattern(pattern) {
   return String(pattern || '')
     .split(/[|,\n]/)
@@ -69,13 +147,29 @@ function bestMatch(haystack, compiled, catMap, direction, tier) {
 
 /**
  * Pick the best category for a transaction.
- * input: { merchant, merchantRaw, vpa, note, text, direction: 'debit'|'credit' }
+ * input: { merchant, merchantRaw, vpa, note, text, direction: 'debit'|'credit', via? }
+ * via: name of the payment app that was the payee (see intermediaryOf). Then the app's own name never
+ * decides the category (only a user rule naming the app explicitly, the note, or other words in the text).
  * Returns { category, rule, keyword, tier } or null.
  */
 export function categorize(input, rules, categories) {
   const compiled = compileRules(rules);
   const catMap = new Map((categories || []).map((c) => [c.id, c]));
   const direction = input.direction === 'credit' ? 'credit' : 'debit';
+  const via = input.via ? INTERMEDIARIES.find((i) => i.name === input.via) || intermediaryOf(input.via) : null;
+  if (via) {
+    // A rule the user wrote for the app itself ("amazon pay" → Bills) is a deliberate choice: honour it.
+    const appName = norm(via.name);
+    const own = compiled.filter((c) => !c.rule.is_default && c.alts.some((a) => a.alt.includes(appName) || appName.includes(a.alt) && a.alt.includes(' ')));
+    const ownHit = bestMatch(norm([input.merchant, input.merchantRaw].filter(Boolean).join(' ')), own, catMap, direction, 'primary');
+    if (ownHit) return { ...ownHit, tier: 'primary' };
+    const note = norm(input.note || '');
+    const p = note ? bestMatch(note, compiled, catMap, direction, 'primary') : null;
+    if (p) return { ...p, tier: 'primary' };
+    const text = norm(String(input.text || '').replace(TEXT_NOISE, ' ').replace(via.words, ' '));
+    const s = bestMatch(text, compiled, catMap, direction, 'secondary');
+    return s ? { ...s, tier: 'secondary' } : null;
+  }
   const primary = norm([input.merchant, input.merchantRaw, input.vpa, input.note].filter(Boolean).join(' '));
   const p = bestMatch(primary, compiled, catMap, direction, 'primary');
   if (p) return { ...p, tier: 'primary' };
@@ -132,32 +226,71 @@ function findTransferCounterpart(category, parsed, accounts, account) {
 }
 
 /**
+ * Decide the payee and category of one payment. Tells payment apps (Amazon Pay, Paytm…) apart from real
+ * merchants and reads what the text says the money was for, so "a card bill paid in the Amazon Pay app"
+ * is a Credit Card Bill transfer and never "Amazon → Groceries". Shared by SMS / email capture and
+ * statement import.
+ * input: { merchant, merchantRaw, vpa, text, direction: 'debit'|'credit', fromCard, isAtm, isCardBill }
+ * Returns { merchant, category, matchedBy, via, walletTopUp }.
+ */
+export function classifyPayment(input, { rules = [], categories = [] } = {}) {
+  const byKey = (k) => (categories || []).find((c) => c.key === k && !c.archived) || null;
+  const direction = input.direction === 'credit' ? 'credit' : 'debit';
+  const fromCard = !!input.fromCard;
+  const text = String(input.text || '');
+  // "AMAZON PAY IN" on a card is an Amazon order; "Amazon Pay" as a UPI / net-banking payee is the
+  // payment app (credit card bills, utility bills, recharges, wallet top-ups) — keep the two apart.
+  let merchant = input.merchant || null;
+  if (merchant === 'Amazon' && !fromCard && AMAZON_PAY_TEXT.test(`${input.merchantRaw || ''} ${input.vpa || ''}`)) merchant = 'Amazon Pay';
+  const via = fromCard ? null : intermediaryOf(merchant);
+
+  let category = null;
+  let matchedBy = null;
+  if (input.isAtm) category = byKey('atm');
+  else if (input.isCardBill) category = byKey('cc_bill');
+  if (category) matchedBy = 'system';
+  let walletTopUp = false;
+  if (!category && direction === 'debit' && !fromCard) {
+    // What the text says the money was for beats the payee's name (a bill paid through any app).
+    const kind = paymentContext(`${text} ${input.merchantRaw || ''}`);
+    if (kind === 'cc_bill') { category = byKey('cc_bill'); matchedBy = 'context: credit card bill'; }
+    else if (via && kind) {
+      walletTopUp = kind === 'wallet';
+      category = byKey(walletTopUp ? 'self' : kind);
+      matchedBy = `context: ${kind}`;
+    }
+  }
+  if (!category) {
+    const m = categorize({
+      merchant, merchantRaw: input.merchantRaw, vpa: input.vpa, note: input.note,
+      text, direction, via: via ? via.name : null,
+    }, rules, categories);
+    if (m) { category = m.category; matchedBy = m.keyword; }
+  }
+  return { merchant, category, matchedBy, via, walletTopUp };
+}
+
+/**
  * Turn a parsed SMS (see sms-parser.js) into a transaction row (without id/user_id).
  * ctx: { rules, categories, accounts, defaultUpiApp, raw, source }
  */
 export function buildTransaction(parsed, ctx = {}) {
   const { rules = [], categories = [], accounts = [], defaultUpiApp = null, raw = '', source = 'sms' } = ctx;
-  const byKey = (k) => categories.find((c) => c.key === k && !c.archived) || null;
   const account = matchAccount(parsed, accounts);
-
-  let category = null;
-  if (parsed.isAtmWithdrawal) category = byKey('atm');
-  else if (parsed.isCardBillPayment) category = byKey('cc_bill');
-  let matchedBy = category ? 'system' : null;
-  if (!category) {
-    const m = categorize({
-      merchant: parsed.merchant, merchantRaw: parsed.merchantRaw, vpa: parsed.vpa,
-      text: raw, direction: parsed.direction,
-    }, rules, categories);
-    if (m) { category = m.category; matchedBy = m.keyword; }
-  }
+  const fromCard = !!(parsed.isCard || (account && account.type === 'credit_card'));
+  const { merchant, category, matchedBy, via, walletTopUp } = classifyPayment({
+    merchant: parsed.merchant, merchantRaw: parsed.merchantRaw, vpa: parsed.vpa, text: raw,
+    direction: parsed.direction, fromCard, isAtm: parsed.isAtmWithdrawal, isCardBill: parsed.isCardBillPayment,
+  }, { rules, categories });
 
   let type = parsed.direction === 'credit' ? 'income' : 'expense';
   let accountId = account ? account.id : null;
   let toAccountId = null;
   if (category && category.type === 'transfer') {
     type = 'transfer';
-    const other = findTransferCounterpart(category, parsed, accounts, account);
+    const other = walletTopUp
+      ? (accounts || []).find((a) => !a.archived && a.type === 'wallet' && a.id !== accountId && via.wallet && via.wallet.test(`${a.name} ${a.institution || ''} ${a.subtype || ''}`)) || null
+      : findTransferCounterpart(category, parsed, accounts, account);
     if (parsed.direction === 'credit') {
       toAccountId = accountId;
       accountId = other ? other.id : null;
@@ -178,7 +311,7 @@ export function buildTransaction(parsed, ctx = {}) {
     category_id: category ? category.id : null,
     account_id: accountId,
     to_account_id: toAccountId,
-    merchant: parsed.merchant || (category && category.type === 'transfer' ? category.name : null) || parsed.vpa || 'Unknown',
+    merchant: merchant || (category && category.type === 'transfer' ? category.name : null) || parsed.vpa || 'Unknown',
     note: parsed.currency && parsed.currency !== 'INR' ? `Foreign currency (${parsed.currency})` : '',
     method,
     app: parsed.app || (method === 'upi' ? defaultUpiApp || null : null),
@@ -189,6 +322,7 @@ export function buildTransaction(parsed, ctx = {}) {
     tags: [],
     _matchedBy: matchedBy,
     _account: account || null,
+    _via: via ? via.name : null,
   };
 }
 
@@ -212,12 +346,166 @@ export function recategorize(transactions, rules, categories, opts = {}) {
     if (t.type === 'transfer') continue;
     if (onlyUncategorized && t.category_id) continue;
     if (m && norm(t.merchant) !== m) continue;
-    const res = categorize({ merchant: t.merchant, note: t.note, text: t.raw, direction: t.type === 'income' ? 'credit' : 'debit' }, rules, categories);
+    const via = t.type === 'income' ? (t.method !== 'card' ? intermediaryOf(t.merchant) : null) : paymentAppOf(t);
+    const res = categorize({ merchant: t.merchant, note: t.note, text: t.raw, direction: t.type === 'income' ? 'credit' : 'debit', via: via ? via.name : null }, rules, categories);
     if (!res || res.category.id === t.category_id) continue;
     const cat = catMap.get(res.category.id);
     changes.push({ id: t.id, category_id: cat.id, type: cat.type === 'transfer' ? 'transfer' : t.type });
   }
   return changes;
+}
+
+const dayIndex = (iso) => Math.floor(Date.parse(`${String(iso).slice(0, 10)}T00:00:00Z`) / 864e5);
+
+/**
+ * The payment app a saved transaction was paid through (Amazon Pay, Paytm, PhonePe…), or null when the
+ * payee is a real merchant or the money left a credit card (a card spend at "AMAZON PAY IN" is an order).
+ * Also recognises rows saved before payment apps were told apart: merchant "Amazon" + "Amazon Pay" in the SMS.
+ */
+export function paymentAppOf(tx, accounts = []) {
+  if (!tx || tx.type === 'income' || tx.method === 'card') return null;
+  const acc = tx.account_id ? (accounts || []).find((a) => a.id === tx.account_id) : null;
+  if (acc && acc.type === 'credit_card') return null;
+  const direct = intermediaryOf(tx.merchant);
+  if (direct) return direct;
+  if (/^amazon$/i.test(String(tx.merchant || '').trim()) && AMAZON_PAY_TEXT.test(String(tx.raw || ''))) return INTERMEDIARIES[0];
+  return null;
+}
+
+// Card-side "payment received" wording (used when the card itself isn't set up in Artha).
+const CARD_CREDIT_WORDS = /\b(?:received|credited|thank you for (?:your |the )?payment)\b/i;
+const DEBIT_WORDS = /\b(?:debited|sent|paid from|withdrawn|spent)\b/i;
+
+function cardSideCredit(c, cc, accMap) {
+  if (!c || c.type !== 'transfer' || c.category_id !== cc.id || c.account_id) return null;
+  const card = c.to_account_id ? accMap.get(c.to_account_id) : null;
+  if (card) return card.type === 'credit_card' ? { card } : null;
+  const raw = String(c.raw || '');
+  if (raw && CARD_CREDIT_WORDS.test(raw) && !DEBIT_WORDS.test(raw)) return { card: null };
+  return null;
+}
+
+/** Card-side payment credits not yet explained by a bank-side "card bill" transfer. */
+function cardCreditPool(transactions, categories, accounts, windowDays) {
+  const cc = (categories || []).find((c) => c.key === 'cc_bill' && !c.archived);
+  if (!cc) return null;
+  const accMap = new Map((accounts || []).map((a) => [a.id, a]));
+  const credits = [];
+  const debits = [];
+  for (const t of transactions || []) {
+    const side = cardSideCredit(t, cc, accMap);
+    if (side) { credits.push({ tx: t, card: side.card, day: dayIndex(t.date), amount: Number(t.amount) || 0 }); continue; }
+    if (t && t.type === 'transfer' && t.category_id === cc.id && t.account_id) {
+      const from = accMap.get(t.account_id);
+      if (!from || from.type !== 'credit_card') debits.push({ day: dayIndex(t.date), amount: Number(t.amount) || 0 });
+    }
+  }
+  // A card payment that already has its bank-side "card bill" debit is spoken for.
+  const claimed = new Set();
+  for (const d of debits) {
+    let best = null;
+    for (const c of credits) {
+      if (claimed.has(c.tx.id) || Math.abs(c.amount - d.amount) > 1) continue;
+      const gap = Math.abs(c.day - d.day);
+      if (gap <= windowDays && (!best || gap < best.gap)) best = { c, gap };
+    }
+    if (best) claimed.add(best.c.tx.id);
+  }
+  return { cc, accMap, credits: credits.filter((c) => !claimed.has(c.tx.id)) };
+}
+
+function matchInPool(tx, pool, windowDays, exclude) {
+  if (!pool || !tx || tx.type === 'income' || tx.method === 'card' || !(Number(tx.amount) > 0)) return null;
+  const from = tx.account_id ? pool.accMap.get(tx.account_id) : null;
+  if (from && from.type === 'credit_card') return null; // a card can't pay a card bill
+  const d = dayIndex(tx.date);
+  const amt = Number(tx.amount);
+  let best = null;
+  for (const c of pool.credits) {
+    if (c.tx.id === tx.id || (exclude && exclude.has(c.tx.id))) continue;
+    if (Math.abs(c.amount - amt) > 1) continue;
+    const gap = Math.abs(c.day - d);
+    if (!(gap <= windowDays)) continue;
+    if (!best || gap < best.gap || (gap === best.gap && c.card && !best.card)) best = { ...c, gap };
+  }
+  return best ? { credit: best.tx, card: best.card } : null;
+}
+
+const cardLabel = (card) => (card ? `${card.name}${card.last4 ? ` ••${card.last4}` : ''}` : 'your credit card');
+
+/**
+ * Find the card-side "payment received" credit that pairs with a bank-side debit: same amount (±₹1),
+ * within `windowDays`. A credit card bill paid through any app (Amazon Pay, CRED, PhonePe, net banking)
+ * then reads as a transfer, never as spending. Returns { credit, card } (card is null when the card
+ * isn't set up in Artha) or null.
+ */
+export function findCardPaymentMatch(tx, transactions, categories, accounts, { windowDays = 3, exclude = null } = {}) {
+  return matchInPool(tx, cardCreditPool(transactions, categories, accounts, windowDays), windowDays, exclude);
+}
+
+/**
+ * Bank-side debits that are really credit card bill payments (paired with a card-side payment credit).
+ * Only debits with no category, paid through a payment app, or whose text says "card bill" change
+ * automatically; anything else is left for the user (see suspectCardBills). Returns
+ * [{ id, patch: { type: 'transfer', category_id }, reason }].
+ */
+export function linkCardPayments(transactions, categories, accounts, { windowDays = 3, ids = null } = {}) {
+  const pool = cardCreditPool(transactions, categories, accounts, windowDays);
+  if (!pool) return [];
+  const used = new Set();
+  const out = [];
+  for (const t of transactions || []) {
+    if (!t || t.type !== 'expense' || (ids && !ids.has(t.id))) continue;
+    const via = paymentAppOf(t, accounts);
+    const saysBill = paymentContext(t.raw) === 'cc_bill';
+    if (!(!t.category_id || via || saysBill)) continue;
+    const m = matchInPool(t, pool, windowDays, used);
+    if (!m || !(m.card || via || saysBill)) continue;
+    used.add(m.credit.id);
+    out.push({ id: t.id, patch: { type: 'transfer', category_id: pool.cc.id }, reason: `Paid ${cardLabel(m.card)} — matches the card’s payment on ${m.credit.date}` });
+  }
+  return out;
+}
+
+/** Tag a user puts on a transaction after confirming "this was real spending, not a card bill". */
+export const NOT_CARD_BILL_TAG = 'not-card-bill';
+
+/**
+ * Spending that is probably a credit card bill counted as spending by mistake (the classic: a card bill
+ * paid in the Amazon Pay app filed under Groceries). Checks recent non-card expenses that pair with a
+ * card-side payment, whose text says "card bill", or that are large payments to a payment app.
+ * Returns [{ tx, reason, confidence: 'high'|'medium', card }] (newest first).
+ */
+export function suspectCardBills(transactions, categories, accounts, { today = null, days = 120, windowDays = 3, minAppAmount = 2000 } = {}) {
+  const pool = cardCreditPool(transactions, categories, accounts, windowDays);
+  if (!pool) return [];
+  const catName = new Map((categories || []).map((c) => [c.id, c.name]));
+  const since = today ? dayIndex(today) - days : -Infinity;
+  const used = new Set();
+  const out = [];
+  for (const t of transactions || []) {
+    if (!t || t.type !== 'expense' || t.method === 'card') continue;
+    if (Array.isArray(t.tags) && t.tags.includes(NOT_CARD_BILL_TAG)) continue;
+    if (dayIndex(t.date) < since) continue;
+    const from = t.account_id ? pool.accMap.get(t.account_id) : null;
+    if (from && from.type === 'credit_card') continue;
+    const counted = t.category_id ? `counted as ${catName.get(t.category_id) || 'spending'}` : 'counted as spending';
+    const m = matchInPool(t, pool, windowDays, used);
+    if (m) {
+      used.add(m.credit.id);
+      out.push({ tx: t, card: m.card, confidence: 'high', reason: `Same amount as the payment received on ${cardLabel(m.card)} (${m.credit.date}) — ${counted}` });
+      continue;
+    }
+    if (paymentContext(t.raw) === 'cc_bill') {
+      out.push({ tx: t, card: null, confidence: 'high', reason: `The SMS says it’s a credit card bill — ${counted}` });
+      continue;
+    }
+    const via = paymentAppOf(t, accounts);
+    if (via && t.category_id && (Number(t.amount) || 0) >= minAppAmount && !paymentContext(t.raw)) {
+      out.push({ tx: t, card: null, confidence: 'medium', reason: `Paid through ${via.name}, which is also used for card bills — ${counted}` });
+    }
+  }
+  return out;
 }
 
 const GENERIC_TOKENS = new Set(['upi', 'paytm', 'gpay', 'phonepe', 'bharatpe', 'razorpay', 'billdesk', 'india', 'indian', 'pvt', 'ltd', 'private', 'limited', 'services', 'online', 'digital', 'payments', 'payment', 'bank', 'store', 'shop', 'traders', 'enterprises', 'unknown', 'merchant', 'transfer', 'debit', 'credit']);
@@ -251,7 +539,7 @@ export function extractLast4(tx) {
  * Smart offline suggestion for an uncategorised transaction (history similarity + India-first heuristics).
  * Returns { category, type, confidence: 'high'|'medium'|'low', reason, source: 'history'|'heuristic', splitHint? } or null.
  */
-export function suggestTransaction(tx, categories = [], transactions = [], { userName = '' } = {}) {
+export function suggestTransaction(tx, categories = [], transactions = [], { userName = '', accounts = [] } = {}) {
   if (!tx) return null;
   const active = (categories || []).filter((c) => !c.archived);
   const byKey = (k) => active.find((c) => c.key === k) || null;
@@ -259,6 +547,49 @@ export function suggestTransaction(tx, categories = [], transactions = [], { use
   const amt = Number(tx.amount) || 0;
   const hay = `${tx.merchant || ''} ${tx.note || ''} ${tx.raw || ''}`.trim();
   const mText = `${tx.merchant || ''} ${tx.note || ''}`.trim();
+
+  // 0. A debit that pairs with a card's "payment received" is that card's bill — a transfer, not spending.
+  if (tx.type !== 'income' && byKey('cc_bill')) {
+    const m = findCardPaymentMatch(tx, transactions, active, accounts);
+    if (m) {
+      return {
+        category: byKey('cc_bill'), type: 'transfer', confidence: m.card ? 'high' : 'medium', source: 'heuristic',
+        reason: `Matches the ₹${Math.round(amt).toLocaleString('en-IN')} payment received on ${cardLabel(m.card)} (${m.credit.date}) — a card bill is a transfer, not spending`,
+      };
+    }
+    if (tx.method !== 'card' && paymentContext(tx.raw) === 'cc_bill') {
+      return { category: byKey('cc_bill'), type: 'transfer', confidence: 'high', source: 'heuristic', reason: 'The SMS says it’s a credit card bill — a transfer, not spending' };
+    }
+  }
+
+  // 0b. Paid through a payment app: the app's name says nothing — read what the text says instead.
+  const via = paymentAppOf(tx, accounts);
+  if (via) {
+    const kind = paymentContext(tx.raw || tx.note || '');
+    const CTX = {
+      cc_bill: ['cc_bill', 'transfer', 'Says it’s a credit card bill — a transfer, not spending'],
+      wallet: ['self', 'transfer', `Loads money into your ${via.name} balance — a transfer between your own accounts`],
+      bills: ['bills', 'expense', `A bill or recharge paid through ${via.name}`],
+      transport: ['transport', 'expense', `A FASTag recharge paid through ${via.name}`],
+      insurance: ['insurance', 'expense', `An insurance premium paid through ${via.name}`],
+      emi: ['emi', 'expense', `A loan / pay-later repayment through ${via.name}`],
+      invest: ['invest', 'transfer', `An investment made through ${via.name}`],
+    }[kind];
+    if (CTX && byKey(CTX[0])) return { category: byKey(CTX[0]), type: CTX[1], confidence: 'high', reason: CTX[2], source: 'heuristic' };
+    if (amt >= 2000 && byKey('cc_bill')) {
+      return { category: byKey('cc_bill'), type: 'transfer', confidence: 'low', source: 'heuristic', reason: `Paid through ${via.name} — if this was a credit card bill, mark it as a transfer so it isn’t counted as spending` };
+    }
+    if (via.store) {
+      const store = norm(via.store);
+      const past = (transactions || []).filter((p) => p && p.id !== tx.id && p.category_id && p.type === 'expense' && norm(p.merchant) === store);
+      const counts = new Map();
+      for (const p of past) counts.set(p.category_id, (counts.get(p.category_id) || 0) + 1);
+      const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+      if (top && byId.get(top[0])) return { category: byId.get(top[0]), type: 'expense', confidence: 'low', source: 'history', reason: `Paid through ${via.name} — an ${via.store} order? Your ${via.store} orders usually go here` };
+    }
+    const misc = byKey('misc');
+    return misc ? { category: misc, type: 'expense', confidence: 'low', source: 'heuristic', reason: `Paid through ${via.name} — pick what it was for (card bill, bill, shopping…)` } : null;
+  }
 
   // 1. Check user's own categorised history for similar merchant tokens or VPA prefix
   const toks = significantTokens(tx.merchant);

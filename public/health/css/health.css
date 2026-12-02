@@ -2,8 +2,15 @@
    Artha Health — shell & shared widgets (on top of Artha's design system in ../css/app.css)
    ========================================================================== */
 .h-app .main { padding-bottom: 40px; }
-.h-disclaimer { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 26px auto 0; max-width: 760px; text-align: center; font-size: 12px; color: var(--faint); }
+.h-disclaimer { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 26px auto 0; max-width: 760px; text-align: center; font-size: 12px; color: var(--muted); }
 .h-disclaimer .ms { color: var(--brand-300); }
+/* Phones: the disclaimer under each page sat behind the fixed bottom nav. Move the clearance from the page to the
+   end of <main> so the disclaimer ends just above the nav (and its raised "+" button). */
+@media (max-width: 760px) {
+  .h-app .page { padding-bottom: 8px; }
+  .h-app .main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+  .h-disclaimer { padding: 0 16px; }
+}
 .h-sheet-row { border: 0; background: none; width: 100%; text-align: left; color: var(--ink); font: inherit; }
 
 /* sign-in / onboarding */

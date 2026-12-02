@@ -19,6 +19,13 @@ create table if not exists public.profiles (
   created_at        timestamptz not null default now()
 );
 
+-- Email capture (docs/EMAIL_CAPTURE.md): private forwarding-address token + last-email status.
+alter table public.profiles add column if not exists email_token text;
+alter table public.profiles add column if not exists email_status jsonb not null default '{}'::jsonb;
+create unique index if not exists profiles_email_token_key on public.profiles (email_token) where email_token is not null;
+alter table public.profiles drop constraint if exists profiles_email_token_format;
+alter table public.profiles add constraint profiles_email_token_format check (email_token is null or email_token ~ '^[a-z0-9]{16,64}$');
+
 create table if not exists public.accounts (
   id                  uuid primary key default gen_random_uuid(),
   user_id             uuid not null default auth.uid() references auth.users(id) on delete cascade,

@@ -10,14 +10,19 @@ import { MARKETS } from '../public/trade/js/core/markets.js';
 import { planHedge, makeHedge, hedgeMark, closeHedge, hedgeNeedsClose, wantsHedge, hedgePnl, chainRows } from '../public/trade/js/core/hedge.js';
 import { priceMove, bigCandle, moveMessage, candleMessage, createCooldown, trimSamples, mergeAlerts, TF_SECONDS, levelHits, levelMessage, markTriggered } from '../public/trade/js/core/alerts.js';
 import { analyzeAll } from '../public/trade/js/core/news.js';
-import { createLive } from './live.js';
+import { createLive, clientOrderId as clientOrderIdFor } from './live.js';
+import { enforceHardLimits, HARD_LIMIT_DEFAULTS } from './limits.js';
+import { startOfDayIso, DEFAULT_DAY_TZ } from './lib/day.js';
 
-export const WORKER_VERSION = '1.2.0';
+export const WORKER_VERSION = '1.3.0';
 
 const PLAN_COLUMNS = ['id', 'source', 'author', 'tweet_id', 'asset', 'product_symbol', 'side', 'entry_type', 'entry_low', 'entry_high', 'stop_loss', 'take_profits', 'leverage', 'size_contracts', 'remaining', 'risk_usd', 'confidence', 'confluence', 'status', 'mode', 'blockers', 'orders', 'entry_fill', 'exit_price', 'tp_index', 'realized_pnl', 'fees', 'fills', 'pending_update', 'hedge', 'close_reason', 'notes', 'opened_at', 'closed_at', 'created_at', 'updated_at'];
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const QUOTE_MAX_AGE_MS = 15000;
+const SNAPSHOT_ALERT_AFTER_MS = 60000;
+const SNAPSHOT_ALERT_REPEAT_MS = 30 * 60000;
 
-export function createBot({ db, delta, x, llm, notify, userId, liveTrading = false, pollSeconds = 10, log = console, now = () => new Date(), appUrl = '', fetchImpl = (...a) => fetch(...a) }) {
+export function createBot({ db, delta, x, llm, notify, userId, liveTrading = false, pollSeconds = 10, log = console, now = () => new Date(), appUrl = '', fetchImpl = (...a) => fetch(...a), limits = HARD_LIMIT_DEFAULTS }) {
   const live = createLive(delta, { log, now });
   let settings = null;
   let plans = [];
@@ -27,6 +32,9 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   let sinceId = null;
   const startTime = now().toISOString();
   let liveState = null;
+  let snapshotLostAt = null;
+  let snapshotAlertAt = 0;
+  let lastClampSignature = '';
   let realizedToday = 0;
   const lastBar = {};
   const timers = { poll: 0, sync: 0, prices: 0, plans: 0, equity: 0, hedges: 0, alerts: 0, news: 0 };
@@ -41,6 +49,19 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
 
   const iso = () => now().toISOString();
   const setStatus = (k, ok, message) => { statuses[k] = { ok, message: message || (ok ? 'OK' : 'Error'), at: iso() }; };
+  // Product ids/ticks differ between Delta prod and testnet; the built-in defaults are prod values.
+  // Live trading only runs on markets whose metadata was loaded for this worker's environment.
+  let productsCheckedAt = -Infinity;
+  const marketsNeeded = () => [...new Set([...((settings && settings.risk && settings.risk.allowed_assets) || []), ...plans.filter((p) => p.mode === 'live' && ACTIVE_STATUSES.includes(p.status)).map((p) => p.asset)])].filter((a) => MARKETS[a]);
+  const unverifiedMarkets = () => marketsNeeded().filter((a) => MARKETS[a].verifiedEnv !== delta.env);
+  async function ensureProducts() {
+    if (!unverifiedMarkets().length) return true;
+    const t = now().getTime();
+    if (t - productsCheckedAt < 30000) return false;
+    productsCheckedAt = t;
+    try { await delta.refreshProducts(); } catch (e) { log.warn(`product refresh failed: ${e.message}`); }
+    return !unverifiedMarkets().length;
+  }
   const pick = (p) => Object.fromEntries(PLAN_COLUMNS.filter((k) => k in p).map((k) => [k, p[k]]));
 
   async function event(kind, message, data = null, planId = null) {
@@ -55,7 +76,14 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   async function loadSettings() {
     const rows = await db.select('trade_settings', { user_id: `eq.${userId}` });
     settings = rows[0] || (await db.insert('trade_settings', { user_id: userId }));
-    settings.risk = mergeRisk(settings.risk);
+    // Server-side guard: whatever the browser stored, live risk never exceeds the platform caps.
+    const { risk, clamped } = enforceHardLimits(mergeRisk(settings.risk), limits, settings.mode);
+    settings.risk = risk;
+    const signature = `${settings.mode}|${clamped.join('|')}`;
+    if (clamped.length && signature !== lastClampSignature) {
+      await event('risk', `Safety limits applied to your ${settings.mode} risk settings: ${clamped.join('; ')}`);
+    }
+    lastClampSignature = signature;
     return settings;
   }
   async function loadPlans() {
@@ -104,18 +132,28 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     ? (liveState && Number.isFinite(liveState.equity) && liveState.equity > 0 ? liveState.equity : 0)
     : (Number(settings.paper_equity) || 0) + unrealizedPaper();
 
+  /** Start of the user's trading day (local midnight; India by default). */
+  const dayStart = () => startOfDayIso(now(), (settings && settings.risk && settings.risk.day_tz) || DEFAULT_DAY_TZ);
+  /** P&L a plan realized since `start`, from its dated exit fills; null when it has no priced exits. */
+  const realizedSince = (p, start) => {
+    const exits = (Array.isArray(p.fills) ? p.fills : []).filter((f) => f && f.type !== 'entry' && f.pnl != null);
+    if (!exits.length) return null;
+    return exits.filter((f) => String(f.at || '') >= start).reduce((a, f) => a + (Number(f.pnl) || 0), 0);
+  };
+
   async function dailyPnl() {
-    const start = `${iso().slice(0, 10)}T00:00:00Z`;
-    const closed = await db.select('trade_plans', { user_id: `eq.${userId}`, mode: `eq.${settings.mode}`, closed_at: `gte.${start}`, select: 'realized_pnl' });
-    // For still-open plans, count only exit fills timestamped today. Summing the
-    // plan's cumulative realized_pnl here would re-count earlier days whenever the
-    // plan was edited today (e.g. a stop move or target update).
-    const partial = plans.filter((p) => p.mode === settings.mode).reduce((sum, p) => {
-      const fills = Array.isArray(p.fills) ? p.fills : [];
-      return sum + fills.filter((f) => f && f.type !== 'entry' && String(f.at || '') >= start)
-        .reduce((a, f) => a + (Number(f.pnl) || 0), 0);
+    const start = dayStart();
+    const closed = await db.select('trade_plans', { user_id: `eq.${userId}`, mode: `eq.${settings.mode}`, closed_at: `gte.${start}`, select: 'id,realized_pnl,fills' });
+    // Count only exits dated today. A plan closed today may have booked partial exits on earlier
+    // days; summing its cumulative realized_pnl would re-count them (legacy rows fall back to it).
+    const closedIds = new Set(closed.map((p) => p.id));
+    const closedToday = closed.reduce((sum, p) => {
+      const v = realizedSince(p, start);
+      return sum + (v == null ? (Number(p.realized_pnl) || 0) : v);
     }, 0);
-    realizedToday = closed.reduce((a, p) => a + (Number(p.realized_pnl) || 0), 0) + partial;
+    const partial = plans.filter((p) => p.mode === settings.mode && !closedIds.has(p.id))
+      .reduce((sum, p) => sum + (realizedSince(p, start) || 0), 0);
+    realizedToday = closedToday + partial;
     const unreal = settings.mode === 'live' ? (liveState ? liveState.unrealized : 0) : unrealizedPaper();
     return realizedToday + unreal;
   }
@@ -203,7 +241,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   async function executionRiskCheck(plan, automatic = false) {
     const market = MARKETS[plan.asset];
     const quoteAge = now().getTime() - (Number(priceAt[plan.asset]) || 0);
-    const quoteMaxAgeMs = 15000;
+    const quoteMaxAgeMs = QUOTE_MAX_AGE_MS;
     const staleQuote = !(prices[plan.asset] > 0) || quoteAge < 0 || quoteAge > quoteMaxAgeMs;
     const ref = entryRef(plan, prices[plan.asset], settings.risk.zone_entry);
     const sizing = sizePosition({
@@ -234,9 +272,57 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (Number(plan.leverage) > Number(settings.risk.max_leverage)) extra.push(`Leverage exceeds your current ${settings.risk.max_leverage}x limit`);
     if (quantity < 1 || sizing.contracts < 1 || quantity > sizing.contracts) extra.push('Trade size exceeds your current risk-based position limit');
     if (settings.risk.max_notional_usd > 0 && notional > settings.risk.max_notional_usd) extra.push('Trade notional exceeds your current maximum');
+    // One product, one owner: Delta nets every position per market, so ARTHA never opens a trade on
+    // a market where the account already holds contracts or resting orders that ARTHA does not manage.
+    if (plan.mode === 'live' && market && liveState) {
+      const onMarket = (row) => row && (row.symbol === market.symbol || (row.product_id != null && Number(row.product_id) === Number(market.productId)));
+      const managed = plans.some((p) => p.id !== plan.id && p.mode === 'live' && p.asset === plan.asset && ['placed', 'open'].includes(p.status));
+      if (!managed) {
+        const pos = (liveState.positions || []).find((row) => onMarket(row) && Number(row.size));
+        if (pos) extra.push(`Delta already has a ${market.symbol} position (${pos.size} contracts) that ARTHA does not manage — close it on Delta first; ARTHA never mixes its trades with manual positions`);
+        const resting = (liveState.orders || []).filter(onMarket);
+        if (resting.length) extra.push(`Delta has ${resting.length} open ${market.symbol} order(s) that ARTHA does not manage — cancel them on Delta first`);
+      }
+    }
     check.blockers = [...new Set([...check.blockers, ...extra])];
     check.ok = check.blockers.length === 0;
     return check;
+  }
+
+  /**
+   * Stop/target changes must make sense against a fresh price before anything is sent: a stop on the
+   * wrong side of the market (or a target already passed) would execute immediately. Automatic
+   * updates from a signal may only tighten a stop; widening it adds risk the position was not sized for.
+   */
+  function protectionProblem(plan, action) {
+    const px = prices[plan.asset];
+    const age = now().getTime() - (Number(priceAt[plan.asset]) || 0);
+    const fresh = px > 0 && age >= 0 && age <= QUOTE_MAX_AGE_MS;
+    const dir = plan.side === 'long' ? 1 : -1;
+    const staleMsg = 'the market quote is missing or stale, so the change cannot be checked against the current price';
+    if (action.type === 'move_sl') {
+      const stop = Number(action.price);
+      if (action.price == null || action.price === '' || !Number.isFinite(stop) || !(stop > 0)) return `stop price ${action.price} is not a valid positive number`;
+      if (plan.status === 'open') {
+        if (!fresh) return staleMsg;
+        if ((stop - px) * dir >= 0) return `a ${plan.side} stop at ${stop} is ${dir > 0 ? 'at or above' : 'at or below'} the current price ${px} and would trigger immediately — use Close instead`;
+      } else if (plan.status === 'placed') {
+        const ref = entryRef(plan, px, settings.risk.zone_entry);
+        if (ref > 0 && (stop - ref) * dir >= 0) return `a ${plan.side} stop at ${stop} is on the wrong side of the entry ${ref}`;
+      }
+      const old = Number(plan.stop_loss);
+      if (action.automatic && old > 0 && (old - stop) * dir > 0) return `automatic updates may only tighten the stop (current ${old}); widening it adds risk the position was not sized for`;
+    }
+    if (action.type === 'set_tps') {
+      const tps = (action.prices || []).map(Number);
+      if (!tps.length || tps.some((t) => !Number.isFinite(t) || !(t > 0))) return 'take-profit prices must be positive numbers';
+      if (plan.status === 'open') {
+        if (!fresh) return staleMsg;
+        const wrong = tps.filter((t) => (t - px) * dir <= 0);
+        if (wrong.length) return `target(s) ${wrong.join(', ')} are on the wrong side of the current price ${px} and would fill immediately`;
+      }
+    }
+    return null;
   }
 
   async function runAction(action) {
@@ -257,6 +343,13 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
         return null;
       }
     }
+    if (action.type === 'move_sl' || action.type === 'set_tps') {
+      const problem = protectionProblem(plan, action);
+      if (problem) {
+        await event('risk', `${describeAction(action, plan)} was not applied: ${problem}`, null, plan.id);
+        return null;
+      }
+    }
     if (plan.mode === 'live' && liveTrading && delta.authed && (!liveState || !(Number(liveState.equity) > 0))) {
       await event('risk', `Live account snapshot is unavailable — ${describeAction(action, plan)} was not sent`, null, plan.id);
       throw new Error('Live account reconciliation is unavailable; no live order or position change was sent');
@@ -264,14 +357,16 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (plan.mode === 'live' && (action.type === 'close' || (action.type === 'cancel' && plan.status === 'open')) && liveTrading && delta.authed) {
       const existingIntent = plan.orders && plan.orders.close_intent;
       if (existingIntent) {
-        await event('risk', `Close request for ${plan.asset} is already unresolved (client order ${existingIntent.client_order_id}); no second close order was sent. Reconcile the exchange order and position before retrying.`, null, plan.id);
+        await event('risk', `Close request for ${plan.asset} is already unresolved (client order ${existingIntent.client_order_id}); no second close order was sent. ARTHA is reconciling it with Delta and will release it automatically if Delta never received it.`, null, plan.id);
         return null;
       }
+      // Persist the intent (with a fresh, unique client order id) before anything reaches Delta.
       const seq = (Number(plan.orders && plan.orders.close_seq) || 0) + 1;
-      const clientOrderId = `ar${String(plan.id).replace(/-/g, '').slice(0, 14)}c${seq}`.slice(0, 32);
+      const clientOrderId = clientOrderIdFor(plan.id, `c${seq}`);
+      const reason = String(action.reason || 'manual_close').toLowerCase().replace(/[^a-z]+/g, '_');
       plan = await savePlan({
         ...plan,
-        orders: { ...(plan.orders || {}), close_seq: seq, close_intent: { client_order_id: clientOrderId, percent: Number(action.percent) || 100, requested_at: iso(), reason: action.reason || 'manual_close' } },
+        orders: { ...(plan.orders || {}), close_seq: seq, close_intent: { client_order_id: clientOrderId, percent: Number(action.percent) || 100, requested_at: iso(), reason } },
       });
       action = { ...action, clientOrderId };
     }
@@ -308,7 +403,8 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   }
 
   // ---------------------------------------------------------------- options hedges
-  const hedgeOrderId = (planId, action) => `ah${action}${String(planId).replace(/-/g, '').slice(0, 18)}`.slice(0, 32);
+  // Versioned per hedge cycle: a second hedge on the same plan never reuses (or reconciles against) an old id.
+  const hedgeOrderId = (planId, action, seq = 1) => `ah${action}${String(planId).replace(/-/g, '').slice(0, 18)}${Number(seq) > 1 ? `v${Math.floor(Number(seq))}` : ''}`.slice(0, 32);
   const confirmedHedgeFill = (order, expectedSize) => {
     const size = Number(order && order.size);
     const unfilled = Number(order && order.unfilled_size);
@@ -325,11 +421,12 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   }
   function hedgeFromPending(pending, order) {
     const sug = pending.suggestion;
-    return makeHedge(sug, {
+    const hedge = makeHedge(sug, {
       asset: pending.asset, mode: 'live', now: iso(),
       fillPremium: Number(order.average_fill_price), iv: pending.iv,
       orderId: String(order.id),
     });
+    return pending.seq ? { ...hedge, seq: pending.seq } : hedge;
   }
   async function attachHedge(plan, { force = false } = {}) {
     // A timed-out submission is reconciled by client_order_id; it is never blindly resubmitted.
@@ -371,15 +468,16 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
         if (force) throw new Error(msg);
         return plan;
       }
-      const clientOrderId = hedgeOrderId(plan.id, 'b');
+      const seq = (Number(plan.orders && plan.orders.hedge_seq) || 0) + 1;
+      const clientOrderId = hedgeOrderId(plan.id, 'b', seq);
       const pending = {
         status: 'submission_unknown', mode: 'live', symbol: sug.symbol, type: sug.type,
         strike: sug.strike, expiry: sug.expiry, contracts: sug.contracts,
-        client_order_id: clientOrderId, suggestion: sug, asset: plan.asset, iv: row && row.iv,
+        client_order_id: clientOrderId, seq, suggestion: sug, asset: plan.asset, iv: row && row.iv,
         requested_at: iso(),
       };
       // Persist the intent before the network call so a timeout/restart cannot cause a duplicate buy.
-      let saved = await savePlan({ ...plan, hedge: pending });
+      let saved = await savePlan({ ...plan, orders: { ...(plan.orders || {}), hedge_seq: seq }, hedge: pending });
       try {
         const order = await delta.post('/v2/orders', {
           product_symbol: sug.symbol, size: sug.contracts, side: 'buy',
@@ -428,7 +526,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
           return plan;
         }
       } else {
-        const clientOrderId = hedgeOrderId(plan.id, 's');
+        const clientOrderId = hedgeOrderId(plan.id, 's', h.seq);
         h = { ...h, status: 'closing_unknown', close_client_order_id: clientOrderId, close_requested_at: iso() };
         plan = await savePlan({ ...plan, hedge: h });
         try {
@@ -611,9 +709,22 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     }
   }
 
+  async function tellUser(text) {
+    if (!notify || !notify.configured || !settings || !settings.telegram_chat_id) return;
+    try {
+      await notify.send(settings.telegram_chat_id, text);
+      setStatus('telegram', true);
+    } catch (e) {
+      setStatus('telegram', false, e.message);
+    }
+  }
+
   async function liveTick() {
     if (!delta.authed) { setStatus('delta', false, 'Delta API key/secret not set on the worker'); return; }
     try {
+      if (!(await ensureProducts())) {
+        throw new Error(`Delta ${delta.env} product metadata (ids, contract sizes, ticks) is not loaded for ${unverifiedMarkets().join(', ')}; live trading stays locked until it is`);
+      }
       const res = await live.sync(plans, settings.risk);
       if (!res.state || !(Number(res.state.equity) > 0) || !Number.isFinite(Number(res.state.equity))) {
         throw new Error('Delta returned no valid positive account equity; live trading is locked');
@@ -625,10 +736,26 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
       }
       for (const e of res.events) await event(e.kind, e.message);
       setStatus('delta', true, `${delta.env === 'testnet' ? 'Demo' : 'Live'} account connected${liveTrading ? '' : ' (orders disabled: LIVE_TRADING≠true)'}`);
+      if (snapshotAlertAt) {
+        await event('info', 'Live account reconciliation restored; ARTHA can manage live positions again.');
+        await tellUser('✅ Artha Trade: live account reconciliation restored. ARTHA can manage live positions again.');
+      }
+      snapshotLostAt = null;
+      snapshotAlertAt = 0;
     } catch (e) {
       // A failed refresh invalidates the previous snapshot. Never trade on stale account state.
       liveState = null;
       setStatus('delta', false, /ip_not_whitelisted/.test(e.message) ? `This server's IP is not whitelisted for your Delta API key ${e.context ? JSON.stringify(e.context) : ''}` : e.message);
+      // Exchange-side stops still protect open positions, but the user must know ARTHA is blind.
+      const t = now().getTime();
+      if (snapshotLostAt == null) snapshotLostAt = t;
+      const exposed = plans.some((p) => p.mode === 'live' && ['placed', 'open'].includes(p.status));
+      if (exposed && t - snapshotLostAt >= SNAPSHOT_ALERT_AFTER_MS && (!snapshotAlertAt || t - snapshotAlertAt >= SNAPSHOT_ALERT_REPEAT_MS)) {
+        snapshotAlertAt = t;
+        const secs = Math.round((t - snapshotLostAt) / 1000);
+        await event('risk', `Live reconciliation has failed for ${secs}s: ${e.message}. ARTHA is not changing live positions (closes, the daily-loss kill switch and stop moves are paused); exchange-side stops stay active. Check Delta now.`);
+        await tellUser(`⚠️ Artha Trade cannot reconcile your live Delta account (${secs}s): ${String(e.message).slice(0, 300)}\nARTHA is not changing live positions; the exchange-side stops remain active. Check your positions on Delta now.`);
+      }
     }
   }
 
@@ -641,22 +768,51 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     }
   }
 
+  /** Why the kill switch could not resolve a plan, in words the user can act on. */
+  function killBlocker(p) {
+    if (p.mode === 'live' && (!liveTrading || !delta.authed)) return 'live trading is switched off on this worker';
+    if (p.mode === 'live' && !liveState) return 'the live account snapshot is unavailable (reconciliation is locked)';
+    if (p.orders && p.orders.close_intent) return 'a close order is still being reconciled with Delta';
+    if (p.orders && Array.isArray(p.orders.pending_cancel) && p.orders.pending_cancel.length) return 'leftover orders could not be confirmed cancelled';
+    return 'see the activity log';
+  }
+
+  /**
+   * Halt trading and close/cancel every ARTHA plan. Positions and orders the user opened outside ARTHA
+   * are never touched (Delta's portfolio-wide close_all/cancel_all are deliberately not used).
+   * Returns { resolved, unresolved } so the caller can tell the user exactly what is still exposed.
+   */
   async function killSwitch(reason) {
     settings.kill_switch = true;
     await db.update('trade_settings', { user_id: `eq.${userId}` }, { kill_switch: true });
     await event('risk', `KILL SWITCH — ${reason}`);
-    for (const p of [...plans]) {
-      try {
-        if (p.status === 'pending_approval' || p.status === 'approved') await savePlan({ ...p, status: 'cancelled', close_reason: 'kill_switch', closed_at: iso() });
-        else if (p.status === 'placed' || p.status === 'open') await runAction({ type: p.status === 'open' ? 'close' : 'cancel', planId: p.id, percent: 100, reason: 'kill_switch' });
-      } catch (e) {
-        await event('error', `Kill switch could not resolve ARTHA plan ${p.id}: ${e.message}`, null, p.id);
+    let resolved = 0;
+    // Two passes: cancelling a resting entry can reveal a partial fill that must then be closed.
+    for (let pass = 0; pass < 2; pass++) {
+      for (const p of [...plans]) {
+        try {
+          if (p.status === 'pending_approval' || p.status === 'approved') {
+            await savePlan({ ...p, status: 'cancelled', close_reason: 'kill_switch', closed_at: iso() });
+            resolved++;
+          } else if (p.status === 'placed' || p.status === 'open') {
+            const out = await runAction({ type: p.status === 'open' ? 'close' : 'cancel', planId: p.id, percent: 100, reason: 'kill_switch' });
+            if (out && !ACTIVE_STATUSES.includes(out.status)) resolved++;
+          }
+        } catch (e) {
+          await event('error', `Kill switch could not resolve ARTHA plan ${p.id}: ${e.message}`, null, p.id);
+        }
       }
+      if (!plans.some((p) => p.status === 'placed' || p.status === 'open')) break;
     }
-    // Deliberately do not call Delta's portfolio-wide close_all/cancel_all endpoints here:
-    // they can affect positions and orders the user opened outside ARTHA. The switch
-    // only acts on ARTHA-tracked plans; unresolved exposure is surfaced as an error.
-    if (notify && notify.configured && settings.telegram_chat_id) await notify.send(settings.telegram_chat_id, `🛑 Artha Trade kill switch: ${reason}`).catch(() => {});
+    const unresolved = plans.filter((p) => ACTIVE_STATUSES.includes(p.status))
+      .map((p) => ({ planId: p.id, asset: p.asset, side: p.side, mode: p.mode, status: p.status, reason: killBlocker(p) }));
+    const untouched = 'Positions and orders you opened outside ARTHA were not touched.';
+    const text = unresolved.length
+      ? `🛑 Artha Trade kill switch ON (${reason}). New trades are blocked. ARTHA could NOT close ${unresolved.length} plan(s): ${unresolved.map((u) => `${u.asset} ${u.side} (${u.mode}, ${u.status}) — ${u.reason}`).join('; ')}. Close them on Delta now. ${untouched}`
+      : `🛑 Artha Trade kill switch ON (${reason}). All ARTHA plans are closed or cancelled and new trades are blocked. ${untouched}`;
+    await event(unresolved.length ? 'error' : 'risk', text);
+    await tellUser(text);
+    return { ok: unresolved.length === 0, resolved, unresolved };
   }
 
   async function riskMonitor() {
@@ -723,7 +879,9 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
           entry: p.entry_type === 'market' ? { type: 'market', low: null, high: null } : { type: p.entry_type || 'limit', low: Number(p.entry_low), high: Number(p.entry_high || p.entry_low) },
           stopLoss: p.stop_loss ? Number(p.stop_loss) : null, takeProfits: (p.take_profits || []).map(Number).filter(Boolean), leverage: Number(p.leverage) || null, confidence: 1, summary: 'Manual order',
         };
-        const s2 = p.risk_pct ? { ...settings, risk: { ...settings.risk, risk_pct: Number(p.risk_pct) } } : settings;
+        // A per-order risk override is allowed, but never above the platform cap in live mode.
+        const rp = Number(p.risk_pct);
+        const s2 = rp > 0 ? { ...settings, risk: { ...settings.risk, risk_pct: settings.mode === 'live' ? Math.min(rp, limits.maxRiskPct) : rp } } : settings;
         const { plan, sizing } = buildPlan(analysis, { settings: s2, price: prices[p.asset], equity: equityNow(), source: 'manual', now: iso() });
         if (Number(p.size_contracts) >= 1) plan.size_contracts = plan.remaining = Math.floor(Number(p.size_contracts));
         const check = checkPlan(plan, { settings, price: prices[p.asset], openPlans: plans, dailyPnl: await dailyPnl(), equity: equityNow(), sizing: { ...sizing, contracts: plan.size_contracts } });
@@ -771,8 +929,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
           await event('risk', 'Kill switch released');
           return { ok: true };
         }
-        await killSwitch('manual');
-        return { ok: true };
+        return killSwitch('manual');
       case 'analyze_text': {
         const a = await analyze(String(p.text || ''), ctxFor(p.author || null));
         const conf = a.kind === 'trade_plan' && MARKETS[a.symbol] && a.side ? await confluenceFor(a.symbol, a.side) : null;
@@ -838,8 +995,8 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     await loadSettings();
     const st = (await db.select('trade_state', { user_id: `eq.${userId}` }))[0];
     if (st && st.x_since_id) sinceId = st.x_since_id;
-    try { await delta.refreshProducts(); } catch (e) { log.warn(`product refresh failed: ${e.message}`); }
     await loadPlans();
+    await ensureProducts();
     await refreshPrices();
     await event('info', `Worker ${WORKER_VERSION} started · ${settings.mode} mode · bot ${settings.bot_enabled ? 'ON' : 'off'} · live orders ${liveTrading && delta.authed ? 'ENABLED' : 'disabled'} (${delta.env})`);
   }
@@ -873,5 +1030,5 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (t - timers.equity >= 60000) { timers.equity = t; await equitySnapshot(); await syncArtha(); }
   }
 
-  return { start, tick, handleTweet, handleCommand, processCommands, runAction, pollTweets, paperTick, attachHedge, settleHedge, alertsTick, levelsTick, newsTick, samplePrices, state: () => ({ settings, plans, prices, statuses, sinceId }) };
+  return { start, tick, handleTweet, handleCommand, processCommands, runAction, pollTweets, paperTick, attachHedge, settleHedge, alertsTick, levelsTick, newsTick, samplePrices, state: () => ({ settings, plans, prices, statuses, sinceId, liveState }) };
 }

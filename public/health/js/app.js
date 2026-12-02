@@ -1,7 +1,7 @@
 // Artha Health shell: sidebar, top bar, routes, sign-in, quick add, modals, the AI coach and global overlays.
 import { html, useEffect, useState, cx, useKey } from '../../js/lib/ui.js';
 import { useRoute, navigate } from '../../js/lib/router.js';
-import { Assistant } from '../../js/components/assistant.js';
+import { Assistant, askAssistant } from '../../js/components/assistant.js';
 import { Brand, Icon, Button, Field, Modal, Logo, Avatar, Toasts, DialogHost } from './kit.js';
 import {
   useH, getH, openModal, closeModal, signIn, signOut, accessToken, addWater, toast, profileComplete, today, resetDemo,
@@ -128,6 +128,7 @@ function Topbar({ path, route }) {
     <div class="topbar-actions">
       <${Button} variant="secondary" icon="photo_camera" class="hide-sm" onClick=${() => openModal('food-photo', { date: today() })}>Snap a meal<//>
       <${Button} icon="add" class="hide-sm" onClick=${() => openModal('quick')} title="Add (N)">Add<span class="kbd">N</span><//>
+      <button type="button" class="ai-top" aria-label="Ask your Health coach" title="Ask your Health coach" onClick=${() => askAssistant()}><${Icon} name="auto_awesome" /></button>
     </div>
   </header>`;
 }
@@ -201,7 +202,7 @@ function Shell() {
     <${Assistant} app="health" title="Health coach" endpoint="../api/chat" getContext=${coachContext} getSuggestions=${coachSuggestions} getToken=${accessToken}
       localAnswerFn=${coachAnswer} prompts=${COACH_PROMPTS} placeholder="Ask about your diet, protein, workouts, weight…"
       subtitle="Ask about food, training, weight or your plan" intro="I can see a summary of your food, protein, workouts, weight, sleep and medicines and answer in plain English."
-      fine="AI can be wrong — this is general guidance, not medical advice. Your question and a summary of your health data go to your own AI provider." />`;
+      fine="AI can be wrong — this is general guidance, not medical advice. Your question and a summary of your health data go to your own AI provider." dockOnMobile />`;
 }
 
 export function App() {

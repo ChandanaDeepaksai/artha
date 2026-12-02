@@ -278,9 +278,9 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
           if (q.status === 'open') run({ type: 'close', planId: q.id, percent: 100, reason: 'kill_switch' });
           else upsert({ ...q, status: 'cancelled', closed_at: iso(), close_reason: 'kill_switch' });
         }
-        event('risk', 'KILL SWITCH — all positions closed, orders cancelled');
+        event('risk', 'KILL SWITCH — all ARTHA demo trades closed or cancelled');
         push();
-        return { ok: true };
+        return { ok: true, unresolved: [] };
       case 'next_post': nextTweetAt = 0; return { ok: true };
       case 'simulate_post': {
         const author = String(p.author || 'demo_alpha').replace(/^@/, '');

@@ -496,10 +496,10 @@ function DietChoice({ id, value, onChange, invalid }) {
 /** Weekday chips, Monday first (values: 0 = Sunday … 6 = Saturday). */
 function DayChips({ id, values, onChange, invalid, label }) {
   const toggle = (n) => onChange(values.includes(n) ? values.filter((x) => x !== n) : [...values, n].sort((a, b) => a - b));
-  return html`<div id=${id} class=${cx('nu-days', invalid && 'err')} role="group" aria-label=${label} tabindex="-1">
+  return html`<div id=${id} class=${cx('nu-wkdays', invalid && 'err')} role="group" aria-label=${label} tabindex="-1">
     ${WEEK.map((w) => {
       const on = values.includes(w.n);
-      return html`<button type="button" class=${cx('nu-day', on && 'on')} aria-pressed=${on} aria-label=${w.long} title=${w.long}
+      return html`<button type="button" class=${cx('nu-wkday', on && 'on')} aria-pressed=${on} aria-label=${w.long} title=${w.long}
         onClick=${() => toggle(w.n)} data-test=${`day-${w.n}`}>${w.short}</button>`;
     })}
   </div>`;
@@ -513,7 +513,7 @@ function DietFields({ d, set, errors: e, p }) {
   // Non-veg leaves no room for Jain or vegan; back on veg, the egg question comes back as you last answered it.
   const choose = (v) => set(v === 'nonveg' ? { dietType: v, jain: false, vegan: false } : { dietType: v });
   const why = d.jain && d.vegan ? 'Jain and vegan' : d.jain ? 'Jain' : 'Vegan';
-  return html`<div class="nu-diet">
+  return html`<div class="nu-dietq">
     <${Field} label="How you eat" error=${e.diet}>
       <${DietChoice} id=${`${p}-diet`} value=${d.dietType} invalid=${e.diet} onChange=${choose} />
     <//>
@@ -532,7 +532,7 @@ function DietFields({ d, set, errors: e, p }) {
     ${d.dietType === 'nonveg' && html`<div class="nu-dietsub nonveg" data-test="diet-more">
       <${Field} label="Days you don’t eat non-veg" error=${e.nonvegDays}
         hint=${days.length ? `Plans for those days are vegetarian${d.eggsOnVegDays ? ' (eggs are fine)' : ''}.`
-          : 'Optional — e.g. many people skip non-veg on Tuesdays, Thursdays or Saturdays.'}>
+          : 'Optional — many people skip non-veg on Tuesdays, Thursdays or Saturdays.'}>
         <${DayChips} id=${`${p}-nonveg-days`} label="Days you don’t eat non-veg" values=${days} invalid=${e.nonvegDays}
           onChange=${(v) => set({ nonvegDays: v })} />
       <//>

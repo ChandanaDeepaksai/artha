@@ -467,6 +467,8 @@ function extractMerchant(flat, direction) {
 const CC_TEXT_RE = /credit\s*card|\bcc\b|\b(?:avl|avbl|available|avail)\.?\s*(?:cr\.?\s*|credit\s*)?(?:limit|lmt)\b|\bcredit\s*limit\b|\bo\/s\b|outstanding/;
 const CARD_SIDE_BILL_RE = /\b(?:payment|pymt|amount|amt)\b.{0,40}?\b(?:received|credited|realised|realized|posted)\b|\breceived\b.{0,25}\bpayment\b|thank(?:s| you) for (?:your |the )?payment/;
 const BANK_SIDE_BILL_RE = /\bcred\b|credit\s*card\s*(?:bill|payment|dues?)|\bcc\s*(?:bill|payment|pymt)|\bcard bill\b|bill\s?desk.{0,20}\bcc\b|\bcc\b.{0,20}bill\s?desk|towards\s+(?:your\s+|ur\s+)?(?:[a-z]+\s+){0,2}credit\s*card/;
+// Money left a bank account ("debited from A/c XX1234", "Sent Rs.X From HDFC Bank A/C *1234") — not a card.
+const FROM_BANK_ACCOUNT_RE = /\b(?:debited|deducted|withdrawn|sent|paid|transferred)\b.{0,40}?\bfrom\s+(?:your\s+|ur\s+)?(?:(?!card\b|credit\b)[a-z]+\s+){0,3}(?:a\/c|acct|account|savings|sb\b)|\b(?:a\/c|acct|account)\b\.?\s*(?:no\.?\s*)?[x*•#]*\s?\d{3,6}\s+(?:is\s+|has\s+been\s+|was\s+)?(?:debited|deducted)/;
 
 /**
  * Parse one bank/card/UPI/wallet SMS. Returns null unless it is a completed money movement.
@@ -488,7 +490,10 @@ export function parseSms(text, opts = {}) {
   if (!direction) return null;
 
   const bank = detectBank(flat, o.sender);
-  const bankSideBill = !cardSideBill && direction === 'debit' && BANK_SIDE_BILL_RE.test(l);
+  // A bank-account debit that names a credit card is paying that card ("towards AMAZON PAY - ICICI
+  // CREDIT CARD", "for HDFC credit card via BillDesk"), however many app names sit in between.
+  const bankSideBill = !cardSideBill && direction === 'debit'
+    && (BANK_SIDE_BILL_RE.test(l) || (/credit\s*card/.test(l) && FROM_BANK_ACCOUNT_RE.test(l) && !/\b(?:spent|used|charged|purchase)\b/.test(l)));
   let isCreditCard = ccText || CARD_ONLY_ISSUERS.has(bank);
   let isCard = isCreditCard || /\bcard\b|\bcc\b|\bpos\b/.test(l);
   if (bankSideBill) { isCard = false; isCreditCard = false; } // paid from a bank account

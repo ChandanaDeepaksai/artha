@@ -1,6 +1,6 @@
 // Autopilot: bot switches, sources, risk rules, options hedging and alerts.
 import { html, useState, useEffect } from '../../../js/lib/ui.js';
-import { useT, getT, saveSettings, runCommand, confirmT, toast, requestNotifications, pushAlert, openPriceAlert } from '../store.js';
+import { useT, getT, saveSettings, runCommand, confirmT, toast, requestNotifications, pushAlert, openPriceAlert, activateKillSwitch, KILL_SWITCH_CONFIRM } from '../store.js';
 import { PriceAlertList } from '../components/price-alerts.js';
 import { mergeAlerts } from '../core/alerts.js';
 import { Panel, Seg, Icon, Badge, Button, Field, Toggle } from '../kit.js';
@@ -114,8 +114,11 @@ export default function Bot() {
   }
   async function kill() {
     const on = !st.kill_switch;
-    if (on && !(await confirmT({ title: 'Activate the kill switch?', body: 'Closes every open position at market, cancels resting orders and blocks new trades until you release it.', confirmLabel: 'Close everything', danger: true }))) return;
-    try { await runCommand('kill_switch', { on }, { success: on ? 'Kill switch on — everything closed' : 'Kill switch released' }); } catch { /* toast */ }
+    if (on && !(await confirmT(KILL_SWITCH_CONFIRM))) return;
+    try {
+      if (on) await activateKillSwitch();
+      else await runCommand('kill_switch', { on: false }, { success: 'Kill switch released' });
+    } catch { /* toast */ }
   }
   async function save() {
     const clean = (h) => String(h || '').trim().replace(/^@/, '').replace(/^https?:\/\/(x|twitter)\.com\//i, '').split(/[/?#]/)[0];
@@ -147,11 +150,11 @@ export default function Bot() {
             <div class="pilot-row"><div><b>Read posts & manage trades</b><span class="xs muted">${demo ? 'Demo feed with sample posts' : 'Artha checks your X sources every few seconds'}</span></div><${Toggle} checked=${st.bot_enabled} onChange=${(v) => now({ bot_enabled: v }, v ? 'Autopilot is watching' : 'Autopilot paused')} /></div>
             <div class="pilot-row"><div><b>Automatic trading permission</b><span class="xs muted">When enabled, only sources marked Auto-trade can execute qualifying plans automatically. Otherwise, ask you before each trade.</span></div><${Seg} options=${[{ value: true, label: 'Auto-execute', icon: 'bolt' }, { value: false, label: 'Ask me first', icon: 'pan_tool' }]} value=${!!st.auto_execute} onChange=${(v) => now({ auto_execute: v }, v ? 'Plans will execute automatically' : 'Plans will wait for your approval')} /></div>
             <div class="pilot-row"><div><b>Trading mode</b><span class="xs muted">Paper = live prices, simulated fills. Live = real orders on Delta.</span></div><${Seg} class="modes" options=${[{ value: 'paper', label: 'Paper', class: 'm-paper' }, { value: 'live', label: 'Live', class: 'm-live' }]} value=${st.mode || 'paper'} onChange=${setMode} /></div>
-            <div class="pilot-row"><div><b>Kill switch</b><span class="xs muted">Closes everything and blocks new trades until released</span></div><button class=${`kill ${st.kill_switch ? 'on' : ''}`} onClick=${kill}><${Icon} name="power_settings_new" />${st.kill_switch ? 'HALTED — release' : 'KILL ALL'}</button></div>
+            <div class="pilot-row"><div><b>Kill switch</b><span class="xs muted">Closes ARTHA’s trades and blocks new ones until released · your own Delta positions are not touched</span></div><button class=${`kill ${st.kill_switch ? 'on' : ''}`} onClick=${kill}><${Icon} name="power_settings_new" />${st.kill_switch ? 'HALTED — release' : 'KILL SWITCH'}</button></div>
           </div>
           <div class="panel-body" style="padding-top:0">
             ${st.mode === 'live'
-              ? html`<div class=${`callout ${liveReady ? 'bad' : 'warn'}`}><${Icon} name=${liveReady ? 'local_fire_department' : 'lock'} /><span>${liveReady ? `LIVE: the autopilot is connected to Delta (${statuses.delta_env === 'testnet' ? 'demo account' : 'real account'}) and will send real orders.` : 'Live mode is selected, but live trading isn\u2019t enabled on the autopilot server yet (see Setup → Advanced). Nothing real will be placed.'}</span></div>`
+              ? html`<div class=${`callout ${liveReady ? 'bad' : 'warn'}`}><${Icon} name=${liveReady ? 'local_fire_department' : 'lock'} /><span>${liveReady ? `LIVE: the autopilot is connected to Delta (${statuses.delta_env === 'testnet' ? 'demo account' : 'real account'}) and will send real orders.` : 'Live mode is selected, but live trading isn’t enabled on the autopilot server yet (see Setup → Advanced). Nothing real will be placed.'}</span></div>`
               : html`<div class="callout gold"><${Icon} name="verified_user" /><span>Paper mode — every decision is simulated against live Delta prices. Run it for a few weeks and check Performance before going live.</span></div>`}
           </div>
         <//>

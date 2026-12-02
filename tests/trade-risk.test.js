@@ -6,7 +6,7 @@ import {
   drawdownMeaning, tradeReturns, riskLab, riskMeaning, closedTrades, rMultiple, pctText, probText, oneIn, MIN_TRADES,
 } from '../public/trade/js/core/risklab.js';
 import {
-  zonedParts, candleRange, hourlyRanges, hoursText, hhmm, weekendText, seasonalityNotes, rangePct, IST_OFFSET_MIN,
+  zonedParts, candleRange, hourlyRanges, hoursText, hhmm, weekendText, seasonalityNotes, rangePct, heatScale, IST_OFFSET_MIN,
 } from '../public/trade/js/core/seasonality.js';
 
 const DAY = 86400;
@@ -281,7 +281,7 @@ const tests = [
     ok(text.includes('Quietest: 03:30–06:30 IST'), text);
     ok(text.includes('Single busiest slot: Thursday 20:30 IST'), text);
     ok(text.includes('Weekends move about as much as weekdays'), text);
-    eq(notes.map((n) => n.id), ['busy', 'quiet', 'weekend', 'peak', 'meaning']);
+    eq(notes.map((n) => n.id), ['busy', 'quiet', 'weekends', 'peak', 'meaning']);
     const recent = hourlyRanges(cs, { days: 7 });
     eq(recent.count, 7 * 24, 'days window keeps the last 7 days');
     eq(seasonalityNotes(hourlyRanges([])), [], 'no data → no claims');
@@ -295,6 +295,19 @@ const tests = [
     eq(hoursText([5, 1, 9], 0), '01:00–02:00, 05:00–06:00 and 09:00–10:00');
     eq(hoursText([]), '');
     eq(rangePct(0.00824), '0.82%');
+  } },
+  { name: 'seasonality: heat scale clips the spikiest slots so the rest stay readable', fn() {
+    const vals = [...Array.from({ length: 100 }, (_, i) => 0.0001 * (i + 1)), 1];
+    const st = { cells: [vals.map((avg) => ({ n: 1, avg })), [{ n: 0, avg: null }]] };
+    const sc = heatScale(st);
+    near(sc.lo, 0.0001, 1e-12);
+    near(sc.hi, 0.0093, 1e-9, '92nd percentile');
+    eq([sc.max, sc.clipped], [1, true]);
+    eq([sc.level(0.0001), sc.level(1)], [0, 1], 'saturates above hi');
+    near(sc.level(sc.hi), 1, 1e-12);
+    near(sc.level(0.0047), 0.5, 1e-9);
+    eq(heatScale({ cells: [[{ n: 0, avg: null }]] }), null, 'no data');
+    eq(heatScale({ cells: [[{ n: 2, avg: 0.01 }, { n: 1, avg: 0.01 }]] }).level(0.01), 0.5, 'flat data sits mid-scale');
   } },
   { name: 'formatting helpers', fn() {
     eq([pctText(0.1123), pctText(0.0275), pctText(0.004), pctText(0), pctText(-0.05)], ['11%', '2.8%', '0.4%', '0%', '\u22125%']);

@@ -18,6 +18,9 @@ export default function handler(req, res) {
   const bot = (process.env.TELEGRAM_BOT_USERNAME || '').trim().replace(/^@/, '');
   if (cfg.telegram && /^[A-Za-z0-9_]{5,32}$/.test(bot)) cfg.telegramBot = bot;
   cfg.brokers = url && key ? enabledBrokers() : [];
+  // Email capture: the domain of the private forwarding addresses (u-<token>@<domain>). Not a secret.
+  const emailDomain = (process.env.EMAIL_INGEST_DOMAIN || '').trim().toLowerCase().replace(/^@/, '');
+  if (/^[a-z0-9.-]+\.[a-z]{2,}$/.test(emailDomain) && (process.env.EMAIL_INGEST_SECRET || '').trim()) cfg.emailDomain = emailDomain;
   res.statusCode = 200;
   res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');

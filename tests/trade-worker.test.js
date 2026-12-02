@@ -2,13 +2,14 @@
 import { eq, ok, near } from './assert.js';
 import { createBot } from '../worker/bot.js';
 import { syntheticChain } from '../public/trade/js/core/hedge.js';
+import { MARKETS } from '../public/trade/js/core/markets.js';
 
 const T0 = Date.parse('2026-11-28T10:00:00Z');
 const quiet = { info() {}, warn() {}, error() {} };
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 /** Just enough PostgREST semantics for bot.js: eq / gte / in / not.in filters, json ->> paths, order, limit, upsert. */
-function fakeDb() {
+export function fakeDb() {
   const tables = {};
   let seq = 0;
   const t = (n) => (tables[n] ||= []);
@@ -54,7 +55,7 @@ function fakeDb() {
   };
 }
 
-function harness({ settings = {}, prices = { BTC: 59100, ETH: 1650, XRP: 0.94, SOL: 70.6 }, chain = [], liveTrading = false, deltaAuthed = false, postOrder = async () => { throw new Error('live orders are not allowed in tests'); }, getOrder = async () => null, notify = { configured: false }, candles = async () => [] } = {}) {
+export function harness({ settings = {}, prices = { BTC: 59100, ETH: 1650, XRP: 0.94, SOL: 70.6 }, chain = [], liveTrading = false, deltaAuthed = false, postOrder = async () => { throw new Error('live orders are not allowed in tests'); }, getOrder = async () => null, notify = { configured: false }, candles = async () => [] } = {}) {
   const db = fakeDb();
   db.tables.trade_settings = [{
     user_id: 'u1', bot_enabled: true, mode: 'paper', auto_execute: true, kill_switch: false,
@@ -69,7 +70,7 @@ function harness({ settings = {}, prices = { BTC: 59100, ETH: 1650, XRP: 0.94, S
     async tickers() { return Object.fromEntries(Object.entries(px).map(([a, p]) => [a, { mark_price: String(p), close: String(p) }])); },
     async candles(...args) { return candles(...args); },
     async optionChain() { return chain; },
-    async refreshProducts() { return null; },
+    async refreshProducts() { if (h.productsFail) throw new Error('products unavailable'); for (const m of Object.values(MARKETS)) m.verifiedEnv = 'testnet'; return MARKETS; },
     async get(path) { return getOrder(path); },
     async post(path, body) { sent.push({ path, body }); return postOrder(path, body); },
   };
