@@ -98,7 +98,7 @@ journalctl -u artha-trade -f`;
         <${Panel} title="Connect your worker" icon="rocket_launch">
           <div class="panel-body">
             <ol class="steps">
-              <li><b>Database.</b> In the same Supabase project as Artha, open SQL Editor and run <code>supabase/trade-schema.sql</code>.</li>
+              <li><b>Database.</b> In the same Supabase project as Artha, open SQL Editor and run <code>supabase/trade-schema.sql</code>, then <code>supabase/migrations/20261202_trade_tenant_integrity.sql</code>. Review the migration comments before validating historical constraints.</li>
               <li><b>A server with a static IP.</b> Delta only accepts trading API keys from whitelisted IPs, so the worker can’t run on Vercel. An Oracle Cloud “Always Free” VM (Mumbai/Hyderabad) works; so does any small VPS (Lightsail, DigitalOcean, Hetzner) with a reserved IP.</li>
               <li><b>Install & run</b> (Node 20+, no npm packages):<${Code}>${install}<//></li>
               <li><b>Fill <code>.env</code></b> — your user id is pre-filled:<${Code}>${envText}<//></li>
