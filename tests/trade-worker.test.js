@@ -175,6 +175,31 @@ const tests = [
     eq(apply.status, 'done');
     eq(h.plan('BTC').stop_loss, h.plan('BTC').entry_fill, 'explicitly approved update is applied');
   } },
+  { name: 'manual order size cannot bypass the current notional and risk limits', async fn() {
+    const h = harness();
+    await h.bot.start();
+    const c = await h.command('place_order', {
+      asset: 'BTC', side: 'long', entry_type: 'market', stop_loss: 58000,
+      take_profits: [61000], leverage: 5, size_contracts: 1000,
+    });
+    eq(c.status, 'done');
+    eq(c.result.status, 'blocked');
+    eq(h.plan('BTC').status, 'blocked');
+    ok(h.plan('BTC').blockers.some((x) => /risk-based position limit|maximum/.test(x)), 'oversized quantity is blocked');
+  } },
+  { name: 'manual approval rechecks risk limits changed after the signal arrived', async fn() {
+    const h = harness();
+    await h.bot.start();
+    h.post('beta', 'Long $BTC 59,000 - 59,200\nSL 58,500\nTP1 60,000 / TP2 60,500\n5x');
+    await h.tick();
+    const p = h.plan('BTC');
+    eq(p.status, 'pending_approval');
+    h.settings().risk.max_notional_usd = 1000;
+    const c = await h.command('approve_plan', { planId: p.id });
+    eq(c.status, 'done');
+    eq(c.result.status, 'blocked');
+    eq(h.plan('BTC').status, 'blocked');
+  } },
   { name: 'stale posts and unknown accounts are never traded', async fn() {
     const h = harness();
     await h.bot.start();
