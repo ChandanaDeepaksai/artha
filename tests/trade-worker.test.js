@@ -361,7 +361,7 @@ const tests = [
     h.post('alpha', PLAN);
     await h.tick();
     eq(h.sent.length, 0, 'no order sent without a valid reconciled account snapshot');
-    ok(h.events().some((m) => /Live account snapshot is unavailable|no valid positive account equity/.test(m)), 'execution was explicitly blocked');
+    ok(h.events().some((m) => /Delta positions response is invalid|Live account snapshot is unavailable|no valid positive account equity/.test(m)), 'execution was explicitly blocked');
     eq(h.db.tables.trade_state[0].equity, 0, 'paper equity is never substituted for live equity');
   } },
   { name: 'live mode without LIVE_TRADING never sends an order', async fn() {
