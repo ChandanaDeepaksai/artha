@@ -8,6 +8,19 @@ This document is the release-gate checklist for the current implementation. Pass
 
 ## Implemented in the current audit tranche
 
+- Live account snapshots are fail-closed; no paper-equity fallback is permitted in live mode.
+- Live commands are processed after the current tick's reconciliation attempt.
+- Live execution is blocked without a valid positive USD equity snapshot.
+- Malformed/null Delta position sizes and missing/non-USD wallet balances abort reconciliation.
+- Same-symbol multiple active ARTHA plans and opposite-side exchange positions lock reconciliation rather than being silently attributed.
+- Stop-update fallback is permitted only after a definite bracket-not-found response; ambiguous network failures do not trigger a second mutation.
+- Automatic kill-switch actions are scoped to ARTHA-tracked plans. The portfolio-wide Delta close-all/cancel-all operation was removed from the worker API to avoid affecting manual positions.
+- Trade commands use a conditional pending-to-running database update so only one worker can claim a given pending command.
+- Entry checks reject missing or stale exchange quotes (15-second maximum age).
+- Daily realized P&L for still-open plans is calculated from exit fills timestamped today rather than cumulative plan P&L after any update.
+- Setup documentation now explicitly warns that the legacy worker is single-account only and must keep `LIVE_TRADING=false` for public multi-user operation.
+- A GitHub Actions workflow now runs the Node test suite on pushes to the feature branch and pull requests to `main`.
+
 - Live account equity no longer falls back to paper equity when a live snapshot is missing.
 - A failed live reconciliation invalidates the previous in-memory account snapshot.
 - Live user commands are processed after the current tick's live reconciliation attempt.
@@ -19,6 +32,7 @@ This document is the release-gate checklist for the current implementation. Pass
 ## Critical release blockers still open
 
 ### Multi-user account isolation
+- This remains a hard public-launch blocker; the current worker is intentionally documented as private single-account only.
 - Worker startup still uses one `TRADE_USER_ID` and one Delta API key/secret pair.
 - No per-user encrypted credential vault, credential rotation/revocation flow, or isolated per-user Delta session exists.
 - Worker database access uses the Supabase service-role key and therefore bypasses RLS. Every query/mutation must be demonstrably scoped to the authenticated tenant.
@@ -26,6 +40,9 @@ This document is the release-gate checklist for the current implementation. Pass
 - Do not launch public multi-user live trading until these are designed, implemented, and independently tested.
 
 ### Live order lifecycle and recovery
+- Entry submission reconciliation by client order ID and paginated order/fill recovery are still incomplete.
+- Close requests still need a durable persisted idempotency intent before network submission.
+- Partial fill attribution, target recovery, and hedge expiry settlement still need a durable execution ledger.
 - Persist order intent before every exchange mutation, including entry, close, stop changes, take-profit placement/cancellation, and hedge actions.
 - Reconcile `submission_unknown` entry intents by client order ID and order history. Absence from one position snapshot is not proof that an order failed.
 - Close requests need stable persisted client order IDs; the current time-derived close ID is not a durable idempotency key across retries.
