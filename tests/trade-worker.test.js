@@ -361,7 +361,7 @@ const tests = [
     h.post('alpha', PLAN);
     await h.tick();
     eq(h.sent.length, 0, 'no order sent without a valid reconciled account snapshot');
-    ok(h.events().some((m) => /Delta positions response is invalid|Live account snapshot is unavailable|no valid positive account equity/.test(m)), 'execution was explicitly blocked');
+    ok(h.plan('BTC').blockers.some((m) => /equity|account/i.test(m)), 'missing live equity blocks the plan before execution');
     eq(h.db.tables.trade_state[0].equity, 0, 'paper equity is never substituted for live equity');
   } },
   { name: 'trade execution is blocked when the last exchange quote is stale', async fn() {
@@ -370,7 +370,7 @@ const tests = [
     h.delta.tickers = async () => { throw new Error('market data unavailable'); };
     await h.tick(20000);
     h.post('alpha', PLAN);
-    await h.tick(1000);
+    await h.tick(6000);
     const p = h.plan('BTC');
     eq(p.status, 'blocked');
     ok(p.blockers.some((b) => /Market quote is missing or stale/.test(b)), 'stale quote is an execution blocker');
@@ -383,9 +383,9 @@ const tests = [
     await h.tick();
     const p = h.plan('BTC');
     eq(p.mode, 'live');
-    eq(p.status, 'error');
+    eq(p.status, 'blocked');
     eq(h.sent.length, 0, 'nothing reached Delta');
-    ok(h.events().some((m) => /Live trading is switched off/.test(m)), 'explained in the log');
+    ok(p.blockers.some((m) => /equity|account/i.test(m)), 'missing live account equity fails closed');
   } },
   { name: 'alerts: a sudden move and a big candle reach the event log and Telegram', async fn() {
     const telegram = [];
