@@ -239,9 +239,9 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (action.type === 'execute') {
       const check = await executionRiskCheck(plan, !!action.automatic);
       if (!check.ok) {
-        await savePlan({ ...plan, status: 'blocked', blockers: check.blockers, notes: check.blockers.join('; ') });
+        const blocked = await savePlan({ ...plan, status: 'blocked', blockers: check.blockers, notes: check.blockers.join('; ') });
         await event('risk', `Trade blocked at execution: ${check.blockers.join('; ')}`, { blockers: check.blockers }, plan.id);
-        return null;
+        return blocked;
       }
     }
     let res;
