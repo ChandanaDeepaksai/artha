@@ -160,10 +160,10 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     if (Array.isArray(res)) {
       const p = res.find((row) => Number(row.product_id) === Number(m.productId) || row.product_symbol === m.symbol) || null;
       if (!p) return null;
-      if (!Number.isFinite(Number(p.size))) throw new Error(`Delta position response for ${m.symbol} has an invalid size`);
+      if (p.size == null || p.size === '' || !Number.isFinite(Number(p.size))) throw new Error(`Delta position response for ${m.symbol} has an invalid size`);
       return Number(p.size) ? p : null;
     }
-    if (!res || typeof res !== 'object' || !Number.isFinite(Number(res.size))) {
+    if (!res || typeof res !== 'object' || res.size == null || res.size === '' || !Number.isFinite(Number(res.size))) {
       throw new Error(`Delta position response for ${m.symbol} is invalid; refusing to assume the position is flat`);
     }
     return Number(res.size) ? res : null;
