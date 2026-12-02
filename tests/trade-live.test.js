@@ -221,6 +221,41 @@ const tests = [
     ok(ex.calls.some((c) => c[0] === 'DELETE' && c[1] === '/v2/orders/all'), 'cancel all');
     ok(ex.calls.some((c) => c[0] === 'POST' && c[1] === '/v2/positions/close_all' && c[2].close_all_portfolio === true), 'close all');
   } },
+  { name: 'live reconciliation rejects missing USD wallet instead of using another asset balance', async fn() {
+    const ex = fakeExchange();
+    ex.get = async (path, q) => {
+      if (path === '/v2/positions/margined') return [];
+      if (path === '/v2/orders') return [];
+      if (path === '/v2/wallet/balances') return [{ asset_symbol: 'BTC', balance: '2', available_balance: '1' }];
+      return null;
+    };
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.sync([], DEFAULT_RISK); } catch (e) { failed = /USD wallet balance is missing or invalid/.test(e.message); }
+    ok(failed, 'non-USD wallet cannot be used as account equity');
+  } },
+  { name: 'live reconciliation rejects null position sizes instead of interpreting them as flat', async fn() {
+    const ex = fakeExchange();
+    ex.get = async (path, q) => {
+      if (path === '/v2/positions/margined') return [{ product_symbol: 'BTCUSD', size: null }];
+      if (path === '/v2/orders') return [];
+      if (path === '/v2/wallet/balances') return [{ asset_symbol: 'USD', balance: '1000', available_balance: '800' }];
+      return null;
+    };
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.sync([plan({ status: 'open' })], DEFAULT_RISK); } catch (e) { failed = /malformed row/.test(e.message); }
+    ok(failed, 'null position size must abort reconciliation');
+  } },
+  { name: 'direct close rejects a null position size instead of assuming the account is flat', async fn() {
+    const ex = fakeExchange();
+    ex.get = async (path) => path === '/v2/positions' ? { size: null } : null;
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.close(plan({ status: 'open' }), 100, 'manual_close', DEFAULT_RISK); } catch (e) { failed = /invalid size/.test(e.message); }
+    ok(failed, 'null position size cannot trigger local close finalization');
+    eq(orders(ex).length, 0, 'no close order sent from malformed position data');
+  } },
 ];
 
 export default { name: 'trade-live', tests };
