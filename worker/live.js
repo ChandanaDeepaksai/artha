@@ -360,22 +360,9 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     };
   }
 
-  async function killAll() {
-    const failures = [];
-    try {
-      await delta.del('/v2/orders/all', { cancel_limit_orders: true, cancel_stop_orders: true });
-    } catch (e) {
-      log.warn(`[live] cancel all: ${e.message}`);
-      failures.push(`cancel orders: ${e.message}`);
-    }
-    try {
-      await delta.post('/v2/positions/close_all', { close_all_portfolio: true, close_all_isolated: true });
-    } catch (e) {
-      log.warn(`[live] close all: ${e.message}`);
-      failures.push(`close positions: ${e.message}`);
-    }
-    if (failures.length) throw new Error(`Kill switch could not confirm all exchange actions: ${failures.join('; ')}`);
-  }
+  // Portfolio-wide cancellation/close is intentionally unavailable to automatic code.
+  // It can affect manual positions and orders unrelated to ARTHA. Use only a separately
+  // designed, explicitly confirmed account-level emergency workflow if ever required.
 
-  return { apply, sync, killAll, execute, close, moveStop, placePartialTargets, realizedFromFills };
+  return { apply, sync, execute, close, moveStop, placePartialTargets, realizedFromFills };
 }
