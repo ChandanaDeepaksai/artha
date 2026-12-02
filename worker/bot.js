@@ -261,7 +261,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
       await event('risk', `Live account snapshot is unavailable — ${describeAction(action, plan)} was not sent`, null, plan.id);
       throw new Error('Live account reconciliation is unavailable; no live order or position change was sent');
     }
-    if (plan.mode === 'live' && action.type === 'close' && liveTrading && delta.authed) {
+    if (plan.mode === 'live' && (action.type === 'close' || (action.type === 'cancel' && plan.status === 'open')) && liveTrading && delta.authed) {
       const existingIntent = plan.orders && plan.orders.close_intent;
       if (existingIntent) {
         await event('risk', `Close request for ${plan.asset} is already unresolved (client order ${existingIntent.client_order_id}); no second close order was sent. Reconcile the exchange order and position before retrying.`, null, plan.id);
