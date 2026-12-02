@@ -97,7 +97,27 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     }
     const tps = plan.take_profits || [];
     if (tps.length) body.bracket_take_profit_price = String(roundToTick(tps[tps.length - 1], m.tick));
-    const order = await delta.post('/v2/orders', body);
+    let order;
+    try {
+      order = await delta.post('/v2/orders', body);
+    } catch (e) {
+      // A timeout can happen after Delta accepted the order. Keep the plan active with
+      // the deterministic client id so reconciliation can find it; never blind-retry.
+      if (e && (e.code === 'ETIMEDOUT' || /may have accepted the request|fetch failed|network error/i.test(e.message || ''))) {
+        const at = iso();
+        return {
+          plan: {
+            ...plan,
+            status: 'placed',
+            orders: { ...(plan.orders || {}), entry_client_id: body.client_order_id, submission_unknown: true },
+            notes: 'Delta order submission outcome is unknown. Reconcile with Delta before retrying.',
+            updated_at: at,
+          },
+          events: [{ kind: 'risk', message: `LIVE entry submission outcome unknown for ${m.symbol}; client order id ${body.client_order_id}. Do not retry until reconciled.` }],
+        };
+      }
+      throw e;
+    }
     const filled = Number(order.unfilled_size) === 0 && Number(order.average_fill_price) > 0;
     const at = iso();
     let next = {
