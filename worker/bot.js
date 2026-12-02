@@ -183,6 +183,41 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     await db.update('trade_settings', { user_id: `eq.${userId}` }, { paper_equity: settings.paper_equity });
   }
 
+  async function executionRiskCheck(plan, automatic = false) {
+    const market = MARKETS[plan.asset];
+    const ref = entryRef(plan, prices[plan.asset], settings.risk.zone_entry);
+    const sizing = sizePosition({
+      equity: equityNow(),
+      riskPct: settings.risk.risk_pct,
+      entry: ref,
+      stop: plan.stop_loss,
+      contractValue: market ? market.contractValue : 1,
+      leverage: plan.leverage,
+      maxLeverage: Math.min(settings.risk.max_leverage, market ? market.maxLeverage : settings.risk.max_leverage),
+      maxNotional: settings.risk.max_notional_usd,
+    });
+    const check = checkPlan(plan, {
+      settings,
+      price: prices[plan.asset],
+      openPlans: plans,
+      dailyPnl: await dailyPnl(),
+      equity: equityNow(),
+      confluence: plan.confluence,
+      auto: automatic,
+      analysis: automatic ? { confidence: Number(plan.confidence) || 0 } : undefined,
+      sizing,
+    });
+    const extra = [];
+    const quantity = Math.floor(Number(plan.size_contracts) || 0);
+    const notional = Math.abs(quantity) * (market ? market.contractValue : 1) * (Number(ref) || 0);
+    if (Number(plan.leverage) > Number(settings.risk.max_leverage)) extra.push(`Leverage exceeds your current ${settings.risk.max_leverage}x limit`);
+    if (quantity < 1 || sizing.contracts < 1 || quantity > sizing.contracts) extra.push('Trade size exceeds your current risk-based position limit');
+    if (settings.risk.max_notional_usd > 0 && notional > settings.risk.max_notional_usd) extra.push('Trade notional exceeds your current maximum');
+    check.blockers = [...new Set([...check.blockers, ...extra])];
+    check.ok = check.blockers.length === 0;
+    return check;
+  }
+
   async function runAction(action) {
     let plan = plans.find((p) => p.id === action.planId);
     if (!plan) plan = (await db.select('trade_plans', { id: `eq.${action.planId}`, user_id: `eq.${userId}` }))[0];
@@ -196,24 +231,16 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
           await event('risk', `Automatic execution permission is off — ${describeAction(action, plan)} remains unexecuted`, null, plan.id);
           return null;
         }
-        const market = MARKETS[plan.asset];
-        const ref = entryRef(plan, price, settings.risk.zone_entry);
-        const sizing = sizePosition({ equity: equityNow(), riskPct: settings.risk.risk_pct, entry: ref, stop: plan.stop_loss, contractValue: market ? market.contractValue : 1, leverage: plan.leverage, maxLeverage: Math.min(settings.risk.max_leverage, market ? market.maxLeverage : settings.risk.max_leverage), maxNotional: settings.risk.max_notional_usd });
-        const check = checkPlan(plan, { settings, price, openPlans: plans, dailyPnl: await dailyPnl(), equity: equityNow(), confluence: plan.confluence, auto: true, analysis: { confidence: Number(plan.confidence) || 0 }, sizing });
-        const actualNotional = Math.abs(Number(plan.size_contracts) || 0) * (market ? market.contractValue : 1) * (Number(ref) || 0);
-        const extraBlockers = [];
-        if (Number(plan.leverage) > Number(settings.risk.max_leverage)) extraBlockers.push(`Leverage exceeds your current ${settings.risk.max_leverage}x limit`);
-        if (sizing.contracts < 1 || Number(plan.size_contracts) > sizing.contracts) extraBlockers.push('Trade size exceeds your current risk-based position limit');
-        if (settings.risk.max_notional_usd > 0 && actualNotional > settings.risk.max_notional_usd) extraBlockers.push('Trade notional exceeds your current maximum');
-        check.blockers.push(...extraBlockers);
-        check.ok = check.blockers.length === 0;
-        if (!check.ok) {
-          await savePlan({ ...plan, status: 'blocked', blockers: check.blockers, notes: check.blockers.join('; ') });
-          await event('risk', `Automatic trade blocked at execution: ${check.blockers.join('; ')}`, { blockers: check.blockers }, plan.id);
-          return null;
-        }
       } else if (!isAutoUpdateEnabled(settings, source)) {
         await event('risk', `Automatic update permission is off — ${describeAction(action, plan)} was not applied`, null, plan.id);
+        return null;
+      }
+    }
+    if (action.type === 'execute') {
+      const check = await executionRiskCheck(plan, !!action.automatic);
+      if (!check.ok) {
+        await savePlan({ ...plan, status: 'blocked', blockers: check.blockers, notes: check.blockers.join('; ') });
+        await event('risk', `Trade blocked at execution: ${check.blockers.join('; ')}`, { blockers: check.blockers }, plan.id);
         return null;
       }
     }
