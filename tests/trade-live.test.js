@@ -183,7 +183,7 @@ const tests = [
     try { await live.close(p, 100, 'manual_close', DEFAULT_RISK); }
     catch (e) { failed = /not fully confirmed/.test(e.message); }
     ok(failed, 'unfilled close must require reconciliation');
-    eq(ex.pos[BTC], undefined, 'no simulated position was closed');
+    eq(ex.pos[BTC].size, 100, 'unconfirmed close leaves the existing position unchanged');
   } },
   { name: 'failed live order cancellation does not mark a plan cancelled', async fn() {
     const ex = fakeExchange();
