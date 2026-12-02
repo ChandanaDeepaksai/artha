@@ -218,12 +218,17 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
   /** Reconcile plans with exchange state. Returns { plans, state, events } */
   async function sync(plans, riskSettings) {
     const risk = mergeRisk(riskSettings);
+    // Reconciliation must fail closed. Treating a failed positions request as [] would
+    // incorrectly mark every tracked live position as closed and corrupt the local ledger.
     const [positions, orders, wallet] = await Promise.all([
-      delta.get('/v2/positions/margined').catch(() => []),
-      delta.get('/v2/orders', { states: 'open,pending' }).catch(() => []),
-      delta.get('/v2/wallet/balances').catch(() => []),
+      delta.get('/v2/positions/margined'),
+      delta.get('/v2/orders', { states: 'open,pending' }),
+      delta.get('/v2/wallet/balances'),
     ]);
-    const bySymbol = Object.fromEntries((positions || []).map((p) => [p.product_symbol || (p.product && p.product.symbol), p]));
+    for (const [name, rows] of [['positions', positions], ['orders', orders], ['wallet balances', wallet]]) {
+      if (!Array.isArray(rows)) throw new Error(`Delta ${name} response is invalid; live reconciliation aborted`);
+    }
+    const bySymbol = Object.fromEntries(positions.map((p) => [p.product_symbol || (p.product && p.product.symbol), p]));
     const events = [];
     const updated = [];
     for (const plan of plans.filter((p) => p.mode === 'live' && (p.status === 'placed' || p.status === 'open'))) {
@@ -259,8 +264,8 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
         updated.push(next);
       }
     }
-    const usd = (wallet || []).find((w) => /USD/.test(w.asset_symbol || '')) || (wallet || [])[0] || {};
-    const unrealized = (positions || []).reduce((a, p) => a + (Number(p.unrealized_pnl) || 0), 0);
+    const usd = wallet.find((w) => /USD/.test(w.asset_symbol || '')) || wallet[0] || {};
+    const unrealized = positions.reduce((a, p) => a + (Number(p.unrealized_pnl) || 0), 0);
     return {
       plans: updated,
       events,
@@ -268,8 +273,8 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
         equity: Number(usd.balance) + (unrealized || 0) || Number(usd.balance) || 0,
         available: Number(usd.available_balance) || null,
         unrealized,
-        positions: (positions || []).map((p) => ({ symbol: p.product_symbol, size: Number(p.size), entry: Number(p.entry_price), liq: Number(p.liquidation_price) || null, margin: Number(p.margin) || null, upnl: Number(p.unrealized_pnl) || null })),
-        orders: (orders || []).map((o) => ({ id: o.id, symbol: o.product_symbol, side: o.side, size: o.size, type: o.order_type, stop: o.stop_order_type, price: o.limit_price || o.stop_price, state: o.state })),
+        positions: positions.map((p) => ({ symbol: p.product_symbol, size: Number(p.size), entry: Number(p.entry_price), liq: Number(p.liquidation_price) || null, margin: Number(p.margin) || null, upnl: Number(p.unrealized_pnl) || null })),
+        orders: orders.map((o) => ({ id: o.id, symbol: o.product_symbol, side: o.side, size: o.size, type: o.order_type, stop: o.stop_order_type, price: o.limit_price || o.stop_price, state: o.state })),
       },
     };
   }
