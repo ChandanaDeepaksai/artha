@@ -15,7 +15,7 @@ function fakeExchange(price = 60000) {
   let oid = 0;
   const symOf = (id) => Object.values(MARKETS).find((m) => String(m.productId) === String(id)).symbol;
   const ex = {
-    calls, pos, fills, price, failPut: false, env: 'testnet', authed: true,
+    calls, pos, fills, price, failPut: false, failGetPath: null, env: 'testnet', authed: true,
     async post(path, body) {
       calls.push(['POST', path, body]);
       if (path !== '/v2/orders') return { ok: true };
@@ -32,6 +32,7 @@ function fakeExchange(price = 60000) {
     async del(path, body) { calls.push(['DELETE', path, body]); return {}; },
     async get(path, q) {
       calls.push(['GET', path, q]);
+      if (ex.failGetPath === path) throw new Error(`simulated ${path} failure`);
       if (path === '/v2/positions') { const p = pos[q.product_id]; return p && p.size ? { size: p.size, entry_price: String(p.entry) } : { size: 0 }; }
       if (path === '/v2/positions/margined') return Object.entries(pos).filter(([, p]) => p.size).map(([id, p]) => ({ product_symbol: symOf(id), size: p.size, entry_price: String(p.entry), unrealized_pnl: '12.5' }));
       if (path === '/v2/orders') return [];
@@ -81,6 +82,25 @@ const tests = [
     eq(s.plans[0].orders.tps.length, 2);
     eq(s.state.equity, 1012.5, 'wallet + unrealized');
     eq(s.state.positions[0].symbol, 'BTCUSD');
+  } },
+  { name: 'reconciliation aborts on failed or malformed Delta snapshots instead of closing positions', async fn() {
+    for (const path of ['/v2/positions/margined', '/v2/orders', '/v2/wallet/balances']) {
+      const ex = fakeExchange();
+      ex.pos[BTC] = { size: 100, entry: 60000 };
+      ex.failGetPath = path;
+      const live = createLive(ex, { log: quiet, now });
+      let failed = false;
+      try { await live.sync([plan({ status: 'open', entry_fill: 60000 })], DEFAULT_RISK); }
+      catch (e) { failed = /simulated/.test(e.message); }
+      ok(failed, `sync must reject failed ${path} snapshot`);
+    }
+    const ex = fakeExchange();
+    ex.get = async (path, q) => path === '/v2/positions/margined' ? null : fakeExchange().get(path, q);
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.sync([plan({ status: 'open', entry_fill: 60000 })], DEFAULT_RISK); }
+    catch (e) { failed = /response is invalid/.test(e.message); }
+    ok(failed, 'sync must reject malformed positions response');
   } },
   { name: 'a target fill trims the position and moves the stop to breakeven', async fn() {
     const ex = fakeExchange();
