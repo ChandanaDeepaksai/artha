@@ -96,7 +96,7 @@ In Supabase → **Authentication → URL Configuration**:
 2. **Stocks** → pick your broker → connect it or upload its holdings file (add as many brokers as you use).
 3. **Deals** → add the credit cards you use (cards in Accounts are picked up automatically) and set your top-up limit.
 4. **Budgets** → tap **Suggest budgets** after a few weeks of data, or edit limits per category. To cut back on something, add it to your **watchlist** with a weekly limit — nothing is restricted by default.
-5. **Phone:** on Android, install the Artha app (Settings → SMS auto-capture shows a download button and a QR code) and allow SMS. On iPhone, follow the one-time Shortcut steps on the same page. Details below.
+5. **Phone:** on Android, install the Artha app (Settings → Auto-capture (SMS & email) shows a download button and a QR code) and allow SMS. On iPhone, follow the one-time Shortcut steps on the same page. Details below.
 6. Import history: the Android app offers your last 90 days of bank SMS right after you allow SMS; otherwise use **Transactions → Import → SMS backup / Bank statement**.
 7. On an iPhone or computer, open the site and choose **Add to Home Screen** / **Install** — it behaves like a native app.
 
@@ -110,15 +110,15 @@ Every bank sends an SMS for every debit and credit, whichever UPI app or card yo
 
 ### Android: the Artha app (recommended)
 
-1. On your phone, open your site → **Settings → SMS auto-capture** → **Download for Android**. On a computer the same page shows a QR code to scan. The file is `https://<your-site>/downloads/artha.apk`, and `https://<your-site>/app/` is a short install page you can share with family.
+1. On your phone, open your site → **Settings → Auto-capture (SMS & email)** → **Download for Android**. On a computer the same page shows a QR code to scan. The file is `https://<your-site>/downloads/artha.apk`, and `https://<your-site>/app/` is a short install page you can share with family.
 2. Open the file and allow your browser to install apps. Open Artha and sign in with your email and password.
 3. Tap **Allow SMS access** once. From then on every bank or card SMS is recorded automatically, even when the app is closed. A notification tells you what was recorded ("₹450 · Swiggy → Eating Out") and warns you when a budget runs low.
-4. Artha then offers to import your bank SMS from the last 90 days. You review them before anything is saved. You can do this later from **Settings → SMS auto-capture → Import past bank SMS**.
+4. Artha then offers to import your bank SMS from the last 90 days. You review them before anything is saved. You can do this later from **Settings → Auto-capture (SMS & email) → Import past bank SMS**.
 
 Only transaction-like SMS leave the phone. The app checks every message on the phone first, so OTPs, personal chats, promotions and money requests stay there. Messages that arrive while you're offline are queued and sent when you're back online.
 
 > [!NOTE]
-> **If Android blocks the install or the permission.** Google Play Protect treats apps that read SMS and are installed from a browser as high risk. In some regions, including India, it blocks them ("App blocked to protect your device"). If you see **More details → Install anyway**, tap it. Otherwise install from a computer with USB debugging on: `adb install artha.apk`.
+> **If Android blocks the install.** The app requests SMS access for optional bank-transaction capture, so Google Play Protect may block a sideloaded APK. There is no app-side fix that guarantees an override; don't disable Play Protect. The supported distribution route is Google Play, after the app and its SMS-permission use have passed Google's review. You can still use Artha in your browser without installing the app.
 > - **Android 13 and later:** if the SMS permission shows *Restricted setting*, open **Settings → Apps → Artha → ⋮ → Allow restricted settings**, then allow SMS.
 > - **Xiaomi, Oppo, Vivo, Realme, OnePlus:** turn on **Autostart** and set **Battery** to *No restrictions*.
 >
@@ -134,7 +134,7 @@ It writes `public/downloads/artha.apk` and its `.sha256`. Commit both and push. 
 
 ### iPhone (Shortcuts)
 
-On an iPhone, **Settings → SMS auto-capture** shows these steps with your personal link:
+On an iPhone, **Settings → Auto-capture (SMS & email)** shows these steps with your personal link:
 
 1. **Shortcuts → Automation → New → Message**, *Message Contains* `debited` → **Run Immediately**. Repeat for `spent` and `credited`.
 2. Action **Get Contents of URL**: your capture link, Method **POST**, Request Body **JSON**, field `text` = *Shortcut Input → Content*.
@@ -142,7 +142,7 @@ On an iPhone, **Settings → SMS auto-capture** shows these steps with your pers
 
 ### Other SMS apps and the capture API (advanced)
 
-Prefer MacroDroid or another "SMS to webhook" forwarder? Open **Settings → SMS auto-capture → Advanced** for your personal capture link. Every capture method calls the same endpoint:
+Prefer MacroDroid or another "SMS to webhook" forwarder? Open **Settings → Auto-capture (SMS & email) → Advanced** for your personal capture link. Every capture method calls the same endpoint:
 
 ```
 POST https://artha-yourname.vercel.app/api/ingest?token=<your capture key>
@@ -158,11 +158,15 @@ Artha accepts the default JSON of most forwarders (`text`, `from`, `receivedStam
   "message": "₹450 · Swiggy → Eating Out & Delivery\n⚠️ Eating Out & Delivery budget exceeded: ₹4,450 of ₹4,000 (111%)." }
 ```
 
-Your open dashboard updates live (Supabase Realtime) and pops a toast. **Settings → SMS auto-capture → See how a message is read** lets you test any SMS.
+Your open dashboard updates live (Supabase Realtime) and pops a toast. **Settings → Auto-capture (SMS & email) → See how a message is read** lets you test any SMS.
+
+### Bank alert emails (optional backup to SMS)
+
+Each person can get a private forwarding address (`u-<token>@<your domain>`); a Gmail filter or an Outlook rule sends bank alert emails there and they're recorded like SMS (the same payment arriving by SMS and email is recorded once). It needs a domain on Cloudflare (free Email Routing + a small Email Worker in `cloudflare/`), two Vercel variables (`EMAIL_INGEST_SECRET`, `EMAIL_INGEST_DOMAIN`) and `supabase/migrations/20261204_email_capture.sql`. Step-by-step: **[docs/EMAIL_CAPTURE.md](docs/EMAIL_CAPTURE.md)**.
 
 ### Telegram alerts (optional)
 
-Create a bot with **@BotFather**, then set `TELEGRAM_BOT_TOKEN` in Vercel and redeploy. Also set `TELEGRAM_BOT_USERNAME` so Settings links straight to your bot. Message your bot, get your chat ID from **@userinfobot** and paste it in **Settings → SMS auto-capture → Advanced**. Artha messages you whenever a budget is crossed.
+Create a bot with **@BotFather**, then set `TELEGRAM_BOT_TOKEN` in Vercel and redeploy. Also set `TELEGRAM_BOT_USERNAME` so Settings links straight to your bot. Message your bot, get your chat ID from **@userinfobot** and paste it in **Settings → Auto-capture (SMS & email) → Advanced**. Artha messages you whenever a budget is crossed.
 
 ### Import history
 
@@ -259,6 +263,8 @@ As requested, **Amazon is mapped to *Food & Groceries*** and **BookMyShow/BMS to
 
 Refunds are smart: a credit from a merchant in an expense category (e.g. an Amazon refund) reduces that category's spending instead of counting as income. Transfers (card bill payments, ATM withdrawals, investments/SIPs, self-transfers) never count as spending.
 
+**Payment apps never decide a category.** A UPI / net-banking payment to Amazon Pay, Paytm, PhonePe, Google Pay, BillDesk, Razorpay, BBPS and similar says nothing about what was bought, so Artha reads the message instead: a credit card bill becomes a *Credit Card Bill* transfer, a wallet top-up a transfer into the wallet, and electricity / recharge / FASTag / insurance / EMI / SIP payments go to their categories. When the bank's debit and the card's own "payment received" message match (same amount, within 3 days), the debit is filed as the card bill automatically. Anything still unclear is left for **Quick review** (with a suggestion) instead of being guessed — and older rows that look like a card bill counted as spending are flagged there. A card purchase at "AMAZON PAY IN" is still an Amazon order and follows your Amazon rule. "Always categorise" is never offered for payment apps or UPI IDs, starts off for marketplaces such as Amazon and Flipkart, and only re-files past transactions when you tick that option.
+
 ---
 
 ## 6. Artha Trade — crypto futures terminal & autopilot (`/trade/`)
@@ -317,7 +323,7 @@ Updates are matched to **that author’s** open plan: a reply thread wins, then 
 
 ### Set it up (after the Artha steps above)
 
-1. **Database.** In the same Supabase project, run [`supabase/trade-schema.sql`](supabase/trade-schema.sql) in the SQL Editor. It is safe to re-run, so run it again after every update (this version stops new accounts from starting with pre-set signal sources).
+1. **Database.** In the same Supabase project, run [`supabase/trade-schema.sql`](supabase/trade-schema.sql) in the SQL Editor, then every file in [`supabase/migrations/`](supabase/migrations) oldest first. They lock the trading tables down (browsers can read their own rows, queue commands and edit validated settings; only the worker writes trading state) and add the sealed per-user exchange-key table. Then run [`supabase/tests/verify_trade_rls.sql`](supabase/tests/verify_trade_rls.sql): it rolls itself back and must end with only `ok:` notices. All of these are safe to re-run, so run them again after every update.
 2. **Website.** Already deployed with Artha. Open `/trade/` and sign in with your Artha account. Charts, the analyser and paper tools work right away; the header shows *Autopilot offline* until step 4.
 3. **A server with a static public IP.** Delta only accepts trading API keys from **whitelisted IPs**, so the bot can’t run on Vercel.
    - **Oracle Cloud Always Free** (₹0): create an *Always Free* VM (Ubuntu 24.04) in Mumbai or Hyderabad. Under *Networking → IP Management*, reserve a public IP and attach it to the VM. No inbound ports are needed except SSH; the worker only makes outbound calls.
@@ -348,7 +354,18 @@ Updates are matched to **that author’s** open plan: a reply thread wins, then 
 6. **Tune Autopilot.** Add the X accounts you want to follow (none are pre-set), then review the risk rules (defaults: 1% risk per trade, max 10x, 3 open trades, 3% daily loss limit, stop required, no chasing more than 0.6% past the entry, posts older than 10 minutes never traded) and options protection.
 7. **Go live last.** Paper-trade until Performance convinces you. Then run the worker against Delta’s demo (`DELTA_ENV=testnet`, testnet keys), and finally set `DELTA_ENV=prod` and `LIVE_TRADING=true`, restart the worker, and switch **Autopilot → Trading mode → Live** (you have to type LIVE).
 
-**Updating later.** Push the new code to GitHub (Vercel redeploys the website by itself), re-run `supabase/trade-schema.sql` (safe to repeat), then update the worker: `cd ~/artha && git pull && sudo systemctl restart artha-trade`. With Docker, rebuild the image and start a new container.
+**Running it for other people (multi-user mode).** The steps above run one private account. For a
+service other people use, run the worker with `MULTI_USER=true`: every user connects their own Delta
+key on **Setup → Your Delta API key** (encrypted in their browser with the vault public key; only the
+worker's private key can open it), each user gets an isolated session, and real orders additionally
+need `LIVE_TRADING=true` plus the user's id in `LIVE_USER_ALLOWLIST`. Platform caps (`HARD_MAX_*`)
+bound every user's live risk. Generate the vault keys with `node worker/scripts/gen-vault-keys.js
+--out /etc/artha-trade/vault`, run `node worker/preflight.js` from the server, and follow
+[docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md) — including the testnet canary and the go-live
+checklist — before allowing anyone real money. Current release status:
+[docs/LIVE_TRADING_READINESS_AUDIT.md](docs/LIVE_TRADING_READINESS_AUDIT.md).
+
+**Updating later.** Push the new code to GitHub (Vercel redeploys the website by itself), re-run `supabase/trade-schema.sql` and the files in `supabase/migrations/` (all safe to repeat), then `supabase/tests/verify_trade_rls.sql`, then update the worker: `cd ~/artha && git pull && sudo systemctl restart artha-trade`. With Docker, rebuild the image and start a new container.
 
 ### Safety model
 
@@ -536,7 +553,7 @@ tests/                     parser, logic, API, stocks, deals, trading & worker t
 - Strict security headers and a Content-Security-Policy are set in `vercel.json`.
 - If Artha is just for you, turn off sign-ups after creating your account (Step 5).
 - **Broker connections are read-only.** `/api/broker` uses the broker's access token once to read holdings and never stores it. API secrets stay in Vercel's server environment. Holdings are saved in your own profile row, protected by RLS.
-- **The Android app** forwards only transaction-like SMS (filtered on the phone) to your own site, authenticated with your capture key. **Settings → SMS auto-capture → Advanced → Make a new link** stops the old link at once. Keep `android/signing/` private and backed up.
+- **The Android app** forwards only transaction-like SMS (filtered on the phone) to your own site, authenticated with your capture key. **Settings → Auto-capture (SMS & email) → Advanced → Make a new link** stops the old link at once. Keep `android/signing/` private and backed up.
 - **Deals:** Swiggy and Zomato logins use their official OAuth (you type your phone number and OTP on their page). The tokens live only in a server-side table (`deal_links`, row-level security with no policies, so only the server can read it) and never reach the browser. Shared screenshots go only to your own site, are read once and aren’t stored; only the price you confirm is saved in your profile. Deals never asks for card numbers. Coupons from brand SMS are off until you turn them on; then only promo messages from known brand senders are forwarded (never OTPs, personal messages, receipts or transactions), and turning it off stops them at once. Your alerts, messages, coupons and price memory live in your own tables with row-level security.
 - Export a JSON backup from **Settings → Import, export & backup** now and then.
 - **Artha Health:** your health data lives in your own tables with row-level security (only you can read your rows). The Android app reads Health Connect only while Artha Health is open and only the types you allowed, and never writes to it; Apple Health data arrives only through the Shortcut you create. AI features send only what they need (a meal photo, your ingredients, your workout text, or a summary for the coach) to your own AI provider. It gives general wellness guidance, not medical advice.
@@ -551,7 +568,7 @@ tests/                     parser, logic, API, stocks, deals, trading & worker t
 | Confirmation email link opens localhost | Set **Site URL** in Supabase → Authentication → URL Configuration. |
 | `/api/ingest` returns 500 "Server not configured" | Add `SUPABASE_SERVICE_ROLE_KEY` in Vercel and redeploy. |
 | `/api/ingest` returns 401 | Use the URL with `?token=` from Settings; regenerate the key if unsure. |
-| SMS ignored | Paste it into **Settings → SMS auto-capture → See how a message is read**. OTPs, requests, reminders and promos are skipped on purpose. If a real transaction is missed, add a rule or share the format. |
+| SMS ignored | Paste it into **Settings → Auto-capture (SMS & email) → See how a message is read**. OTPs, requests, reminders and promos are skipped on purpose. If a real transaction is missed, add a rule or share the format. |
 | Wrong account matched | Make sure the account's *last 4 digits* match the SMS (ICICI shows 3 digits — that works too). |
 | Supabase says the project is paused | Free projects pause after ~1 week with no activity. Click **Restore** in the Supabase dashboard; daily SMS capture keeps it active. |
 | Artha Trade: “Did you run supabase/trade-schema.sql?” | Run `supabase/trade-schema.sql` in the SQL editor. |

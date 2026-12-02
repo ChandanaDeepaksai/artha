@@ -80,12 +80,15 @@ async function fakeFetch(url, init = {}) {
 }
 
 let handler = null;
-async function call({ method = 'POST', token = TOKEN, body = {}, headers = {} } = {}) {
+const EMAIL_SECRET = 'e'.repeat(64);
+const EMAIL_TOKEN = '0123456789abcdef01234567';
+async function call({ method = 'POST', token = TOKEN, body = {}, headers = {}, query = null } = {}) {
   if (!handler) {
     if (typeof globalThis.process === 'undefined') globalThis.process = { env: {} };
     if (typeof globalThis.Buffer === 'undefined') globalThis.Buffer = { isBuffer: () => false };
     process.env.SUPABASE_URL = SB;
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'eyJ.fake.service.key';
+    process.env.EMAIL_INGEST_SECRET = EMAIL_SECRET;
     handler = (await import('../api/ingest.js')).default;
   }
   const real = globalThis.fetch;
@@ -96,7 +99,7 @@ async function call({ method = 'POST', token = TOKEN, body = {}, headers = {} } 
     end(s) { this.body = s || ''; },
   };
   try {
-    await handler({ method, headers, query: token ? { token } : {}, body, url: '/api/ingest' }, res);
+    await handler({ method, headers, query: query || (token ? { token } : {}), body, url: '/api/ingest' }, res);
   } finally {
     globalThis.fetch = real;
   }
@@ -218,6 +221,127 @@ const tests = [
     eq(offerTitleOf('SWIGGY: Flat ₹100 off on orders above ₹299 www.swiggy.com/app'), 'Flat ₹100 off on orders above ₹299');
     const code = parseOfferSms({ text: 'Free dessert on your next order with code SWEET. Valid till 30 Nov', sender: 'VM-SWIGGY', receivedAt: at });
     eq([code.code, code.platform, code.offer.type, code.offer.title, code.validUntil], ['SWEET', 'swiggy', null, 'Free dessert on your next order with code SWEET', '2026-11-30'], 'a code without numbers is still a coupon to remember');
+  } },
+
+  // ---------------------------------------------------------------- credit card bills paid through apps
+  { name: 'Card bill via Amazon Pay: the bank debit pairs with the card payment SMS, whichever arrives first', fn: async () => {
+    for (const order of [['bank', 'card'], ['card', 'bank']]) {
+      resetDb();
+      const SMS = {
+        bank: 'Sent Rs.14000.00 From HDFC Bank A/C *4521 To AMAZON PAY On 01/12/26 Ref 433512345678 Not You? Call 18002586161/SMS BLOCK UPI to 7308080808',
+        card: 'Payment of INR 14,000.00 received on your HDFC Bank Credit Card XX7788 on 01-Dec-26. Thank you.',
+      };
+      const replies = [];
+      for (const k of order) replies.push((await call({ body: { text: SMS[k], receivedStamp: Date.UTC(2026, 11, 1, 6, 0) } })).json);
+      const cc = db.categories.find((c) => c.key === 'cc_bill').id;
+      const debit = db.transactions.find((t) => t.account_id === 'hdfc');
+      const credit = db.transactions.find((t) => t.to_account_id === 'card');
+      eq([debit.type, debit.category_id, debit.merchant], ['transfer', cc, 'Amazon Pay'], `order ${order}`);
+      eq([credit.type, credit.category_id], ['transfer', cc]);
+      ok(replies.some((r) => /card bill/i.test(r.message)), JSON.stringify(replies.map((r) => r.message)));
+      ok(!db.transactions.some((t) => t.type === 'expense'), 'nothing counted as spending');
+    }
+  } },
+  { name: 'An unexplained Amazon Pay debit stays uncategorised (never groceries) and the reply asks what it was', fn: async () => {
+    resetDb();
+    const r = await call({ body: { text: 'Sent Rs.2500.00 From HDFC Bank A/C *4521 To AMAZON PAY On 01/12/26 Ref 433512345699' } });
+    const t = db.transactions[0];
+    eq([t.type, t.category_id, t.merchant], ['expense', null, 'Amazon Pay']);
+    ok(/Paid through Amazon Pay/.test(r.json.message), r.json.message);
+  } },
+
+  // ---------------------------------------------------------------- bank alert emails (?source=email)
+  { name: 'Email: rejects a missing or wrong relay secret and unknown forwarding addresses', fn: async () => {
+    resetDb();
+    db.profiles[0].email_token = EMAIL_TOKEN;
+    const q = { source: 'email' };
+    eq((await call({ query: q, headers: { 'x-artha-recipient': `u-${EMAIL_TOKEN}@in.example.com` }, body: 'x' })).status, 401);
+    eq((await call({ query: q, headers: { 'x-artha-email-secret': 'nope', 'x-artha-recipient': `u-${EMAIL_TOKEN}@in.example.com` }, body: 'x' })).status, 401);
+    eq((await call({ query: q, headers: { 'x-artha-email-secret': EMAIL_SECRET, 'x-artha-recipient': 'someone@in.example.com' }, body: 'x' })).status, 400);
+    eq((await call({ query: q, headers: { 'x-artha-email-secret': EMAIL_SECRET, 'x-artha-recipient': `u-${'f'.repeat(24)}@in.example.com` }, body: 'From: a@hdfcbank.net' })).status, 404);
+    eq(db.transactions.length, 0);
+  } },
+  { name: 'Email: a bank alert becomes a transaction (source email, only the alert sentence kept) and status is saved', fn: async () => {
+    resetDb();
+    db.profiles[0].email_token = EMAIL_TOKEN;
+    const mail = [
+      'From: HDFC Bank InstaAlerts <alerts@hdfcbank.net>',
+      `To: u-${EMAIL_TOKEN}@in.example.com`,
+      'Subject: You have done a UPI txn. Check details!',
+      'Date: Mon, 30 Nov 2026 13:05:00 +0530',
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Dear Customer,',
+      '',
+      'Rs.450.00 has been debited from account **4521 to VPA swiggy@icici SWIGGY on 30-11-26. Your UPI transaction reference number is 633099991234.',
+      '',
+      'If you did not authorize this transaction, please report it immediately.',
+      'This is a system generated email. Please do not reply.',
+    ].join('\r\n');
+    const r = await call({ query: { source: 'email' }, headers: { 'x-artha-email-secret': EMAIL_SECRET, 'x-artha-recipient': `"Me" <u-${EMAIL_TOKEN}@in.example.com>` }, body: mail });
+    eq(r.status, 200); ok(r.json.ok, JSON.stringify(r.json));
+    eq(db.transactions.length, 1);
+    const t = db.transactions[0];
+    eq([t.source, t.amount, t.merchant, t.account_id, t.type], ['email', 450, 'Swiggy', 'hdfc', 'expense']);
+    ok(t.raw.length < 400 && /450/.test(t.raw) && !/system generated/i.test(t.raw), t.raw);
+    eq(db.profiles[0].email_status.last_result, 'recorded');
+    // The same payment's SMS arriving later is recognised as the same transaction.
+    const sms = await call({ body: { text: 'Sent Rs.450.00 From HDFC Bank A/C *4521 To SWIGGY On 30/11/26 Not You? Call 18002586161', receivedStamp: Date.UTC(2026, 10, 30, 7, 40) } });
+    eq(sms.json.duplicate, true, JSON.stringify(sms.json));
+    eq(db.transactions.length, 1);
+  } },
+  { name: 'Email: OTPs and non-bank senders are ignored; Gmail forwarding confirmation code is stored', fn: async () => {
+    resetDb();
+    db.profiles[0].email_token = EMAIL_TOKEN;
+    const h = { 'x-artha-email-secret': EMAIL_SECRET, 'x-artha-recipient': `u-${EMAIL_TOKEN}@in.example.com` };
+    const otp = 'From: alerts@hdfcbank.net\r\nSubject: OTP for your transaction\r\n\r\n123456 is your One Time Password for a transaction of Rs. 999.00 at AMAZON. Do not share it with anyone.';
+    const r1 = await call({ query: { source: 'email' }, headers: h, body: otp });
+    eq([r1.json.ignored, r1.json.reason], [true, 'otp']);
+    const fake = 'From: Totally Your Bank <alerts@hdfcbank.net.evil.com>\r\nSubject: Debit alert\r\n\r\nRs.9,999.00 has been debited from account **4521 to VPA thief@ybl on 30-11-26.';
+    const r2 = await call({ query: { source: 'email' }, headers: h, body: fake });
+    eq([r2.json.ignored, r2.json.reason], [true, 'not_bank_sender']);
+    eq(db.transactions.length, 0);
+    const gmail = [
+      'From: Gmail Team <forwarding-noreply@google.com>',
+      `To: u-${EMAIL_TOKEN}@in.example.com`,
+      'Subject: (#123456789) Gmail Forwarding Confirmation - Receive Mail from me@gmail.com',
+      'Content-Type: text/plain; charset=UTF-8',
+      '',
+      'me@gmail.com has requested to automatically forward mail to your email address',
+      `u-${EMAIL_TOKEN}@in.example.com.`,
+      'Confirmation code: 123456789',
+      '',
+      'To allow me@gmail.com to automatically forward mail to your address, please click the link below to confirm the request:',
+      '',
+      'https://mail-settings.google.com/mail/vf-%5BANGjdJ_abc%5D-example',
+    ].join('\r\n');
+    const r3 = await call({ query: { source: 'email' }, headers: h, body: gmail });
+    eq(r3.json.gmailConfirmation, true, JSON.stringify(r3.json));
+    eq(db.profiles[0].email_status.gmail_confirmation.code, '123456789');
+    eq(db.transactions.length, 0);
+  } },
+  { name: 'Email: a re-delivered copy (same Message-ID) is recorded once; a different email with the same text is a new payment', fn: async () => {
+    resetDb();
+    db.profiles[0].email_token = EMAIL_TOKEN;
+    const h = { 'x-artha-email-secret': EMAIL_SECRET, 'x-artha-recipient': `u-${EMAIL_TOKEN}@in.example.com` };
+    const mail = (id) => [
+      'From: Kotak Mahindra Bank <bankalerts@kotak.com>',
+      `Message-ID: <${id}@kotak.com>`,
+      'Subject: Transaction alert',
+      'Date: Tue, 01 Dec 2026 09:15:00 +0530',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Dear Customer, Rs.60.00 has been debited from your account XX4521 towards CHAI POINT on 01-Dec-2026.',
+    ].join('\r\n');
+    const a = await call({ query: { source: 'email' }, headers: h, body: mail('abc-1') });
+    ok(a.json.ok && !a.json.duplicate, JSON.stringify(a.json));
+    const again = await call({ query: { source: 'email' }, headers: h, body: mail('abc-1') });
+    eq(again.json.duplicate, true, JSON.stringify(again.json));
+    eq(db.transactions.length, 1);
+    const other = await call({ query: { source: 'email' }, headers: h, body: mail('abc-2') });
+    ok(other.json.ok && !other.json.duplicate, JSON.stringify(other.json));
+    eq(db.transactions.length, 2, 'two cups of tea, two payments');
   } },
 ];
 

@@ -52,9 +52,9 @@ function readout(st, f1, f5, simulated) {
 function FlowLine({ label, f, hint }) {
   const tone = f.net > 0 ? 'up' : f.net < 0 ? 'down' : 'muted';
   return html`<div class="ob-flow-row" title=${hint}>
-    <span class="label">${label}</span>
+    <span class="label">${label}</span>${' '}
     <span class="ob-flow-v num">${f.approx ? '\u2248 ' : ''}Buy ${fmtCompactUsd(f.buy)} vs sell ${fmtCompactUsd(f.sell)} \u2192 <b class=${tone}>${fmtCompactUsd(f.net, { sign: true })}</b></span>
-    ${f.partial ? html`<span class="ob-flow-note">${span(f.covered)} so far</span>` : ''}
+    ${f.partial ? html` <span class="ob-flow-note">${span(f.covered)} so far</span>` : ''}
   </div>`;
 }
 
@@ -63,7 +63,7 @@ function Ladder({ asset, lad, st, onPick }) {
   const wallBid = st.walls.bid && st.walls.bid.price;
   const wallAsk = st.walls.ask && st.walls.ask.price;
   const row = (r, side) => {
-    const body = html`<span class="p">${P(r.price)}</span><span>${fmtCompactUsd(r.usd)}</span><span>${fmtCompactUsd(r.cum)}</span>`;
+    const body = html`<span class="p">${P(r.price)}</span> <span>${fmtCompactUsd(r.usd)}</span> <span>${fmtCompactUsd(r.cum)}</span>`;
     const cls = `ob-row ${side}${r.price === (side === 'ask' ? wallAsk : wallBid) ? ' wall' : ''}`;
     const style = `--w:${r.pct.toFixed(1)}%`;
     return onPick
@@ -74,23 +74,25 @@ function Ladder({ asset, lad, st, onPick }) {
     <div class="ob-cols" title="Sizes are in US dollars (contracts × contract size × price); Total adds up the levels from the best price outwards"><span>Price</span><span>Size</span><span>Total</span></div>
     <div class="ob-side asks">${lad.asks.map((r) => row(r, 'ask'))}</div>
     <div class="ob-mid">
-      <b class="num" title="Mid price: halfway between the best bid and the best ask">${P(st.mid)}</b>
+      <b class="num" title="Mid price: halfway between the best bid and the best ask">${P(st.mid)}</b>${' '}
       <span class="xs muted" title="Gap between the best ask (cheapest seller) and the best bid (highest buyer); bps = hundredths of a percent">Spread <b class="num">${P(st.spread)}</b> · ${st.spreadBps < 10 ? st.spreadBps.toFixed(2) : st.spreadBps.toFixed(1)} bps</span>
     </div>
     <div class="ob-side bids">${lad.bids.map((r) => row(r, 'bid'))}</div>
   </div>`;
 }
 
-const wallMult = (x) => (x >= 100 ? '99+× typical' : x >= 10 ? `${Math.round(x)}× typical` : x >= 1.05 ? `${x.toFixed(1)}× typical` : '');
-
 function Walls({ asset, st }) {
   const P = (v) => bookPx(asset, v);
   const band = st.wallsComplete ? `${(st.wallBand * 100).toFixed(0)}%` : `${(st.reach * 100).toFixed(2)}%`;
   const cell = (w, side) => {
-    const mult = w && w.x ? wallMult(w.x) : '';
-    return html`<div class=${`ob-wall ${side}`} title=${`The largest resting ${side === 'bid' ? 'buy' : 'sell'} order level within ${band} of the price. Big levels can slow the price down — or get pulled before it arrives.`}>
-      <span class="label">${side === 'bid' ? 'Bid wall' : 'Ask wall'}</span>
-      ${w ? html`<b class="num">${P(w.price)}</b><span class="xs muted num">${fmtCompactUsd(w.usd)}${mult ? ` · ${mult}` : ''}</span>` : html`<span class="xs faint">none within ${band}</span>`}
+    const orders = side === 'bid' ? 'buy' : 'sell';
+    const share = w && w.share != null ? Math.round(w.share * 100) : null;
+    const tip = w
+      ? `The largest resting ${orders} order level within ${band} of the price${share != null ? ` \u2014 ${share}% of all the ${orders} orders in that range` : ''}. Big levels can slow the price down, or get pulled before it arrives.`
+      : `No resting ${orders} orders within ${band} of the price`;
+    return html`<div class=${`ob-wall ${side}`} title=${tip}>
+      <span class="label">${side === 'bid' ? 'Bid wall' : 'Ask wall'}</span>${' '}
+      ${w ? html`<b class="num">${P(w.price)}</b> <span class="xs muted num">${fmtCompactUsd(w.usd)}${share != null ? ` \u00b7 ${share}% of ${side === 'bid' ? 'bids' : 'asks'}` : ''}</span>` : html`<span class="xs faint">none within ${band}</span>`}
     </div>`;
   };
   return html`<div class="ob-walls">${cell(st.walls.bid, 'bid')}${cell(st.walls.ask, 'ask')}</div>`;
@@ -102,10 +104,12 @@ function Tape({ asset, trades }) {
   if (!rows.length) return html`<p class="xs muted ob-empty">No trades yet — they appear here as they print.</p>`;
   const sizes = rows.map((t) => t.usd).sort((a, b) => a - b);
   const median = sizes[Math.floor(sizes.length / 2)] || 0;
+  const seen = new Map();
+  const keyOf = (t) => { const k = `${t.ts}|${t.price}|${t.size}|${t.side}`; const n = (seen.get(k) || 0) + 1; seen.set(k, n); return `${k}#${n}`; };
   return html`<div class="ob-tape">
     <div class="ob-cols" title="Green = an aggressive buyer lifted the ask; red = an aggressive seller hit the bid. Sizes in US dollars."><span>Price</span><span>Size</span><span>Time</span></div>
-    ${rows.map((t, i) => html`<div class=${`ob-trade ${t.side || ''}${t.usd >= 10000 && t.usd >= median * 5 ? ' big' : ''}`} key=${`${t.ts}-${i}`}>
-      <span class="p">${P(t.price)}</span><span>${fmtCompactUsd(t.usd)}</span><span class="t">${hms(t.ts)}</span>
+    ${rows.map((t) => html`<div class=${`ob-trade ${t.side || ''}${t.usd >= 10000 && t.usd >= median * 5 ? ' big' : ''}`} key=${keyOf(t)}>
+      <span class="p">${P(t.price)}</span> <span>${fmtCompactUsd(t.usd)}</span> <span class="t">${hms(t.ts)}</span>
     </div>`)}
   </div>`;
 }
@@ -120,10 +124,10 @@ export function OrderBook({ asset, onPick, onRead }) {
   useEffect(() => { if (onRead && st && flows) onRead(readout(st, flows[0], flows[1], d.simulated)); }, [st, flows]);
   const action = d && d.simulated ? html`<${Badge} tone="amber" icon="cloud_off">Simulated<//>` : null;
   if (!st || !lad) {
-    return html`<${Panel} title="Order book" icon="swap_vert" action=${action} class="ob"><${Empty} icon="hourglass_top" title="Loading the order book…">Live depth and trades from Delta Exchange.<//><//>`;
+    return html`<${Panel} title="Order book & trades" icon="swap_vert" action=${action} class="ob"><${Empty} icon="hourglass_top" title="Loading the order book…">Live depth and trades from Delta Exchange.<//><//>`;
   }
   const band = st.complete ? `±${(st.band * 100).toFixed(1)}%` : `±${(st.reach * 100).toFixed(2)}%`;
-  return html`<${Panel} title="Order book" icon="swap_vert" action=${action} class="ob">
+  return html`<${Panel} title="Order book & trades" icon="swap_vert" action=${action} class="ob">
     <div class="panel-body ob-body">
       <div class="ob-bal" title=${`Dollar value of resting buy orders vs sell orders within ${band} of the mid price. More resting buyers can cushion dips; more sellers can cap rallies. Orders can be pulled at any time.`}>
         <div class="row between"><span class="ob-bal-txt"><b class="up">Buyers ${pct(st.buyPct)}%</b><span class="muted"> · </span><b class="down">Sellers ${100 - pct(st.buyPct)}%</b></span><span class="xs muted">within ${band}</span></div>

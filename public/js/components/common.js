@@ -147,7 +147,8 @@ export function Modal({ onClose, title, children, footer, size }) {
   return createPortal(html`<div class="overlay"
       onMouseDown=${(e) => { down.current = e.target === e.currentTarget; }}
       onClick=${(e) => { if (down.current && e.target === e.currentTarget && onClose) onClose(); }}>
-    <div class=${cx('modal', size)} role="dialog" aria-modal="true" aria-label=${title}>
+    <div class=${cx('modal', size)} role="dialog" aria-modal="true" aria-label=${title}
+      onScroll=${(e) => { if (e.currentTarget.scrollTop) e.currentTarget.scrollTop = 0; }}>
       <div class="modal-head">
         <h2>${title}</h2>
         <${IconButton} icon="close" label="Close" onClick=${onClose} />

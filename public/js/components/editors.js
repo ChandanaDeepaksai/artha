@@ -7,7 +7,7 @@ import {
   saveGoal, deleteGoal, contributeGoal, saveBill, deleteBill, updateTransaction, learnRule, confirmDialog, today,
 } from '../data/store.js';
 import { CATEGORY_ICONS, COLOR_SWATCHES, ACCOUNT_TYPES, ACCOUNT_SUBTYPES, GOAL_ICONS } from '../core/defaults.js';
-import { testPattern, splitPattern, suggestTransaction } from '../core/categorize.js';
+import { testPattern, splitPattern, suggestTransaction, learnPolicy, paymentAppOf } from '../core/categorize.js';
 import { parseMoneyInput, currencySymbol, money } from '../lib/format.js';
 import { nextMonthlyDate } from '../lib/dates.js';
 
@@ -147,19 +147,25 @@ export function RuleEditor({ rule, preset = {} }) {
 // ---------------------------------------------------------------- pick category (from lists)
 export function CategoryPickModal({ tx }) {
   const s = useStore();
-  const [remember, setRemember] = useState(true);
   const [txType, setTxType] = useState(tx.type || 'expense');
+  const via = paymentAppOf({ ...tx, type: txType }, s.accounts);
+  // Never offered for payment apps / UPI IDs; off by default for marketplaces (Amazon, Flipkart…).
+  const policy = via ? learnPolicy(via.name, { type: txType }) : learnPolicy(tx.merchant, { type: txType });
+  const [rememberPick, setRemember] = useState(null);
+  const remember = rememberPick === null ? policy.defaultOn : rememberPick;
   const active = s.categories.filter((c) => !c.archived);
   const cats = active.filter((c) => (txType === 'transfer' ? c.type === 'transfer' : txType === 'income' ? c.type !== 'transfer' : c.type !== 'income'));
-  const sug = suggestTransaction({ ...tx, type: txType }, active, s.transactions, { userName: (s.profile && s.profile.name) || '' });
+  const sug = suggestTransaction({ ...tx, type: txType }, active, s.transactions, { userName: (s.profile && s.profile.name) || '', accounts: s.accounts });
   async function pick(id, forcedType = null) {
     const cat = s.categories.find((c) => c.id === id);
     closeModal();
     const patch = { category_id: id, type: forcedType || txType };
     if (cat && cat.type === 'transfer' && patch.type !== 'transfer') patch.type = 'transfer';
     if (cat && cat.type === 'expense' && patch.type === 'transfer') patch.type = 'expense';
-    await updateTransaction(tx.id, patch, { silent: remember });
-    if (remember && tx.merchant && tx.merchant.toLowerCase() !== 'unknown') await learnRule(tx.merchant, id, { applyToPast: true });
+    if (patch.type !== 'transfer' && tx.to_account_id) patch.to_account_id = null;
+    const learn = remember && policy.allowed && patch.type !== 'transfer';
+    await updateTransaction(tx.id, patch, { silent: learn });
+    if (learn) await learnRule(tx.merchant, id, { applyToPast: true });
   }
   return html`<${Modal} title="Choose a category" onClose=${closeModal}>
     <div class="col gap-16">
@@ -173,7 +179,10 @@ export function CategoryPickModal({ tx }) {
         <${Button} size="sm" icon="check" onClick=${() => pick(sug.category.id, sug.type)}>Use<//>
       </div>`}
       <${CategoryGrid} categories=${cats} value=${tx.category_id} suggested=${!tx.category_id && sug && sug.category ? sug.category.id : null} onChange=${(id) => pick(id)} />
-      ${tx.merchant && tx.merchant.toLowerCase() !== 'unknown' && html`<${Toggle} id="pick-remember" checked=${remember} onChange=${setRemember} label=${`Remember for "${tx.merchant}" and update similar transactions`} />`}
+      ${policy.allowed && txType !== 'transfer' ? html`<div class="col gap-4">
+        <${Toggle} id="pick-remember" checked=${remember} onChange=${setRemember} label=${`Remember for "${tx.merchant}" and update similar transactions`} />
+        ${policy.why && html`<span class="xs muted">${policy.why}</span>`}
+      </div>` : policy.why ? html`<div class="xs muted row gap-6"><${Icon} name="info" size=${16} /><span>${policy.why}</span></div>` : null}
     </div>
   <//>`;
 }

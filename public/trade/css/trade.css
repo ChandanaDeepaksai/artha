@@ -339,8 +339,8 @@ button.tick { background: none; border: 0; border-right: 1px solid var(--line); 
 .form3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .form3 .ig .input { padding-left: 10px; padding-right: 34px; }
 .form3 .ig .suffix { right: 8px; }
-.toggle { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; }
-.toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.toggle { position: relative; display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; }
+.toggle input { position: absolute; left: 0; top: 50%; width: 38px; height: 22px; margin: -11px 0 0; opacity: 0; pointer-events: none; }
 .toggle .tr { width: 38px; height: 22px; border-radius: 99px; background: var(--toggle-off); position: relative; transition: background 0.2s var(--ease); flex-shrink: 0; box-shadow: inset 0 0 0 1px var(--line); }
 .toggle .tr::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); transition: transform 0.2s var(--ease); }
 .toggle input:checked + .tr { background: var(--accent); box-shadow: none; }
@@ -416,6 +416,11 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   /* Phones: symbol, close and change only, clear of the price scale. */
   .chart-legend { right: 64px; gap: 8px; font-size: 11.5px; }
   .chart-legend > span:nth-child(n+2):nth-child(-n+4) { display: none; }
+  /* The timeframe buttons + "Set alert" were wider than a 360 px screen and pushed the whole page sideways. */
+  .chart-top > .row { flex-wrap: wrap; min-width: 0; }
+  .chart-top .seg button { padding: 0 9px; }
+  /* A panel title squeezed its segmented control, cutting off the last option ("90D"); let the title wrap instead. */
+  .panel-head > .seg { flex-shrink: 0; max-width: 62%; }
 }
 .feed-scroll { max-height: 420px; overflow-y: auto; }
 .ticket .side-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -578,6 +583,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .steps li { position: relative; padding-left: 34px; color: var(--text-2); font-size: 13.5px; }
 .steps li::before { counter-increment: s; content: counter(s); position: absolute; left: 0; top: -1px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent-tint); color: var(--accent-text); font-weight: 700; font-size: 11.5px; display: grid; place-items: center; }
 .steps li b { color: var(--text); }
+.steps li code { overflow-wrap: anywhere; } /* long migration file names ran past the card on phones */
+/* Notes people need to read (e.g. "premiums are Black-Scholes estimates") were in the 2.6:1 faint grey. */
+p.chain-note { color: var(--muted); }
 code, .code { font-family: var(--mono); font-size: 12px; background: var(--fill-2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; color: var(--text); }
 .code { display: block; padding: 10px 12px; white-space: pre-wrap; word-break: break-all; border-radius: 10px; }
 .code-wrap { position: relative; margin-top: 8px; }
@@ -639,7 +647,7 @@ pre.code { margin: 0; font-size: 12px; line-height: 1.6; overflow-x: auto; white
 
 /* ------------------------------------------------------------------ modal / toast */
 .overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: var(--overlay); backdrop-filter: blur(6px); animation: fade 0.15s var(--ease); }
-.modal { width: min(540px, 100%); max-height: 90vh; display: flex; flex-direction: column; background: var(--panel-2); border: 1px solid var(--line); border-radius: 22px; box-shadow: var(--shadow-lg); overflow: hidden; animation: pop 0.2s var(--ease); }
+.modal { width: min(540px, 100%); max-height: 90vh; display: flex; flex-direction: column; background: var(--panel-2); border: 1px solid var(--line); border-radius: 22px; box-shadow: var(--shadow-lg); overflow: hidden; overflow: clip; animation: pop 0.2s var(--ease); }
 .modal.wide { width: min(820px, 100%); }
 .modal-head { display: flex; align-items: center; gap: 10px; padding: 18px 18px 10px 20px; }
 .modal-head h2 { flex: 1; font-family: var(--font-display); font-weight: 560; font-size: 21px; letter-spacing: -0.02em; font-variation-settings: "opsz" 72, "SOFT" 30; }
@@ -729,6 +737,12 @@ pre.code { margin: 0; font-size: 12px; line-height: 1.6; overflow-x: auto; white
   --ai-shadow: var(--shadow-lg); --ai-font: var(--font); --ai-good: var(--up); --ai-warn: var(--warn); --ai-bad: var(--down);
 }
 @media (max-width: 760px) { .ai-fab { bottom: 16px; } .toasts { bottom: 76px; } }
+/* Phones: the floating "Ask AI" button covered prices, buttons and form fields, so it moves into the header there. */
+.t-ai { display: none; }
+@media (max-width: 760px) {
+  .t-ai { display: inline-grid; color: var(--accent); }
+  .ai-fab.docked-sm { display: none; }
+}
 
 /* ------------------------------------------------------------------ price alerts */
 .pa-list { display: flex; flex-direction: column; }

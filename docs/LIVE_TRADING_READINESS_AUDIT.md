@@ -1,107 +1,89 @@
 # ARTHA Live Trading Readiness Audit
 
-**Status: NOT APPROVED for real-money live trading.**  
-**Branch:** `feature/user-controlled-auto-trading`  
+**Status: NOT APPROVED for real-money trading.** Code is ready for a **testnet canary**; the
+operator go-live gate (docs/OPERATIONS_RUNBOOK.md §10) is open.
+**Branches:** `feature/user-controlled-auto-trading` (PR #1) + `safety-tranche-2` (this tranche)
 **Last reviewed:** 2026-12-02
 
-This document is the release-gate checklist for the current implementation. Passing automated tests is necessary but not sufficient. No production deployment, merge to `main`, or live-order enablement is authorized by this audit.
+This document is the release gate. Passing automated tests is necessary but not sufficient. No
+production deployment, merge to `main`, or live-order enablement is authorized by this audit.
 
-## Implemented in the current audit tranche
+## 1. Independent verification of PR #1's claims
 
-- Live account snapshots are fail-closed; no paper-equity fallback is permitted in live mode.
-- Live commands are processed after the current tick's reconciliation attempt.
-- Live execution is blocked without a valid positive USD equity snapshot.
-- Malformed/null Delta position sizes and missing/non-USD wallet balances abort reconciliation.
-- Same-symbol multiple active ARTHA plans and opposite-side exchange positions lock reconciliation rather than being silently attributed.
-- Stop-update fallback is permitted only after a definite bracket-not-found response; ambiguous network failures do not trigger a second mutation.
-- Automatic kill-switch actions are scoped to ARTHA-tracked plans. The portfolio-wide Delta close-all/cancel-all operation was removed from the worker API to avoid affecting manual positions.
-- Trade commands use a conditional pending-to-running database update so only one worker can claim a given pending command.
-- Entry checks reject missing or stale exchange quotes (15-second maximum age).
-- Daily realized P&L for still-open plans is calculated from exit fills timestamped today rather than cumulative plan P&L after any update.
-- Setup documentation now explicitly warns that the legacy worker is single-account only and must keep `LIVE_TRADING=false` for public multi-user operation.
-- A GitHub Actions workflow now runs the Node test suite on pushes to the feature branch and pull requests to `main`.
+Each claim was checked by reading the code and by tests against a fake Delta exchange.
+"Partial" means the claim holds for the happy path but a failure mode remained; every partial item
+was fixed in tranche 2 with a regression test.
 
-- Live account equity no longer falls back to paper equity when a live snapshot is missing.
-- A failed live reconciliation invalidates the previous in-memory account snapshot.
-- Live user commands are processed after the current tick's live reconciliation attempt.
-- Live execution and position changes are blocked when the authenticated worker has no valid positive live equity snapshot.
-- Reconciliation rejects malformed position rows and null/empty position sizes.
-- Reconciliation requires a valid USD wallet balance and available balance; it no longer treats the first arbitrary wallet asset as USD.
-- Regression tests were added for missing live snapshots, malformed position rows, missing USD wallet data, and null position sizes.
+| # | PR #1 claim | Verdict | What was wrong | Fixed in tranche 2 |
+|---|---|---|---|---|
+| 1 | Live trading fails closed on missing/invalid equity or reconciliation | Verified | — | Also locks until product ids/ticks for the worker's own Delta environment are loaded (prod and testnet ids differ; defaults are prod) |
+| 2 | Paper equity never substitutes live equity | Verified | Without a snapshot the daily-loss kill switch silently cannot act | User alerted (event + Telegram) after 60 s of failed reconciliation with live exposure; recovery announced |
+| 3 | Entries blocked on missing/stale (>15 s) quotes | Verified (entries only) | Stop/target edits were not checked against a fresh price | Stops on the wrong side of the market, passed targets and automatic stop-widening are refused |
+| 4 | Ambiguous entries reconciled by client order id | Partial | 5xx gateway errors, resets and empty 2xx bodies were treated as definite rejections (possible untracked position); an entry Delta never received stayed "placed" forever | One classifier (`isAmbiguousError`); unknown entries released only after 120 s **and** a flat market with no orders |
+| 5 | Close intent persisted before submission | Partial | No automatic resolution: a rejected or never-sent close blocked that plan (and the kill switch) forever; a partly filled close was booked as a take-profit and moved the stop | Intents resolved from Delta's own order record; partial closes booked as closes; never-received closes released after 60 s ("safe to retry") |
+| 6 | Reconciliation locks on conflicting positions / multiple plans | Partial | Duplicate position rows silently overwrote each other; manual contracts on the same market were adopted as ARTHA's | Duplicate rows and positions larger than the plan can own lock; an entry that keeps filling is tracked |
+| 7 | No stop fallback after an ambiguous failure | Verified | — | "Not found" classification ignores transport errors (e.g. DNS `ENOTFOUND`) |
+| 8 | Kill switch no longer closes the whole portfolio | Partial | `close()` still closed the entire exchange position on that market (manual contracts included); the UI said "everything closed" | Closes size against the plan's own contracts; two passes (partly filled entries); `{resolved, unresolved}` summary; honest UI/Telegram copy |
+| 9 | Conditional (atomic) command claiming | Verified | The old note here saying claiming was not atomic was outdated | — |
+| 10 | Daily P&L from dated exit fills | Partial | Plans closed today re-counted earlier days' partial exits; day boundary was UTC (05:30 IST) | Dated exit fills for every plan; local trading day (IST default); take-profit fills booked when they happen |
+| 11 | Tenant-integrity migration | Partial (migration content verified) | RLS stayed `FOR ALL`: any signed-in browser session could rewrite worker-owned state (plan status, close intents, fills, kill switch, paper equity, command results) | Least-privilege migration + self-checking verification script |
+| 12 | Setup warnings | Verified | — | Updated for multi-user mode |
 
-## Critical release blockers still open
+## 2. Additional defects found and fixed
 
-### Multi-user account isolation
-- This remains a hard public-launch blocker; the current worker is intentionally documented as private single-account only.
-- Worker startup still uses one `TRADE_USER_ID` and one Delta API key/secret pair.
-- No per-user encrypted credential vault, credential rotation/revocation flow, or isolated per-user Delta session exists.
-- Worker database access uses the Supabase service-role key and therefore bypasses RLS. Every query/mutation must be demonstrably scoped to the authenticated tenant.
-- Command claiming is not atomic across worker replicas; duplicate processing is possible.
-- Do not launch public multi-user live trading until these are designed, implemented, and independently tested.
+- A stop/target closing a position made the leftover reduce-only target cancels fail with
+  `open_order_not_found`, which threw inside reconciliation and **locked live trading permanently**.
+  Cancels are now idempotent; unconfirmed cancels are retried (`orders.pending_cancel`).
+- Replacement take-profits reused the old client order ids; hedges reused ids across cycles (false
+  reconciliation risk). Ids are now versioned per intent.
+- Cancelling a partly filled resting entry marked the plan cancelled and orphaned the filled contracts.
+- Fills were read from a single page of 50; realized P&L now reads every page.
+- Risk settings were unbounded server-side. The worker enforces platform caps in live mode
+  (`worker/limits.js`, `HARD_MAX_*`), and the database validates every settings write.
+- Built-in market metadata is prod-only; a failed product refresh on testnet could have sent orders
+  with wrong product ids (BTCUSD is 27 on prod, 84 on testnet; tick 0.5 vs 0.1 — checked against both
+  public APIs). Live trading now waits for metadata of its own environment.
 
-### Live order lifecycle and recovery
-- Entry submission reconciliation by stable client order ID is implemented for ambiguous POST outcomes, but paginated order/fill recovery and full partial-fill lifecycle handling are still incomplete.
-- Live close requests now persist a stable close intent before submission and refuse a second close while the prior intent is unresolved. Automated reconciliation of those close intents is still required; unresolved closes need operator intervention.
-- Close requests still need a durable persisted idempotency intent before network submission.
-- Partial fill attribution, target recovery, and hedge expiry settlement still need a durable execution ledger.
-- Persist order intent before every exchange mutation, including entry, close, stop changes, take-profit placement/cancellation, and hedge actions.
-- Reconcile `submission_unknown` entry intents by client order ID and order history. Absence from one position snapshot is not proof that an order failed.
-- Close requests need stable persisted client order IDs; the current time-derived close ID is not a durable idempotency key across retries.
-- Partial fills need a durable order/fill ledger and correct remaining-size calculation.
-- Take-profit placement failures must produce an explicit degraded-protection state and recovery action, not only a log event.
-- Stop/bracket updates must distinguish definite rejection from ambiguous timeout. Do not send a fallback bracket after an ambiguous first request.
-- Reconcile exchange order state and actual positions after every ambiguous mutation.
-- Validate exchange order IDs, product IDs, side, requested size, filled size, unfilled size, state, and average fill price before changing local plan state.
+## 3. Evidence
 
-### Position and account reconciliation
-- Use exchange position identity and product ID checks; reject ambiguous or duplicate matching rows.
-- Detect opposite-side positions and size increases/decreases that cannot be attributed to a tracked ARTHA plan.
-- Do not assume a plan owns the entire exchange position when the user can trade the same product manually.
-- Use the correct real-time position endpoint for decisions and verify endpoint semantics against current Delta India documentation.
-- Paginate fill history and deduplicate by exchange fill ID.
-- Associate fills with plan-owned exchange order/client IDs, not merely product and opposite side.
-- Include actual commissions, funding, partial exits, and settlement in P&L.
-- Do not finalize a plan or hedge using estimated prices when exchange fill/settlement data is unavailable.
-- Reconcile unknown entries and closing intents against order history before changing plan status.
+- **Tests:** 947/947 pass under Node 22, the CI runner (888 from PR #1 + 59 new, in
+  `tests/trade-safety-audit.test.js`, `trade-safety-worker.test.js`, `trade-multiuser.test.js`,
+  `trade-preflight.test.js`).
+- **Red phase:** the 13 original audit tests fail against the PR #1 code and pass after the fixes.
+- **Mutation check:** 18 protections were disabled one at a time; 17 made at least one test fail.
+  The 18th (retrying `pending_cancel` ids separately) is redundant by design, because those ids are
+  always also retried from `orders.tps`.
+- **SQL:** the schema and all migrations were executed in PGlite (PostgreSQL compiled to WebAssembly)
+  with Supabase-like roles and default grants: every file applies twice (idempotent), the verification
+  script passes, and the same script **fails** against PR #1's schema ("browser session could update
+  trade_plans").
+- **Delta public APIs:** BTCUSD/ETHUSD/XRPUSD/SOLUSD exist on prod and testnet, settle in USD, and
+  list responses carry `meta.after` pagination cursors.
+- **Not verifiable without an operator key:** authenticated Delta behaviour (wallet assets on the
+  account, exact "order not found" response for client order ids, bracket behaviour on partial fills).
+  `worker/preflight.js` and the testnet canary (runbook §7) cover these.
 
-### Risk and market-data controls
-- Validate all risk settings server-side for type, range, and cross-field consistency.
-- Add quote timestamps and a strict maximum quote age; reject live entries and risk-changing operations on stale market data.
-- Add spread, liquidity, slippage, and price-deviation guards to live order submission.
-- Ensure daily loss is calculated from a deduplicated, date-scoped execution ledger and includes fees/funding and realized partial exits.
-- Revalidate risk limits immediately before each live order, including hedge, TP, and follow-up orders.
-- Add per-user maximum open risk, notional, leverage, exposure, and daily loss constraints enforced by the worker.
+## 4. Status of the PR #1 release blockers
 
-### Kill switch and protective orders
-- Current portfolio-wide close/cancel endpoints can affect manual positions and orders outside ARTHA. Replace with tracked-order/position-scoped actions or require a clearly confirmed portfolio-wide emergency action.
-- Verify every cancellation and close by re-reading exchange orders and positions.
-- Never report the kill switch as successful while any tracked exposure or unresolved order remains.
-- Design a recovery path for partial close, API outage, IP whitelist failure, worker crash, and Delta outage.
-- Evaluate Delta Deadman Switch carefully; its cancellation behaviour may remove protective orders and it does not close positions.
+| Area | Status after tranche 2 | Still open |
+|---|---|---|
+| Multi-user isolation | Done in code: per-user Delta keys sealed in the browser (RSA-OAEP-256 + AES-256-GCM, bound to user + environment), verified from the worker's static IP; one isolated session per user (own Delta client, tenant-scoped db, own error boundary); live orders need `LIVE_TRADING` + `LIVE_USER_ALLOWLIST` + verified key | Canary with several real testnet accounts; one worker process only (no leader election or high availability); capacity beyond `MAX_SESSIONS` |
+| Order lifecycle and recovery | Ambiguity classifier; entry/close intent reconciliation with grace periods; idempotent cancels; partial-fill-aware entry cancel; plan-scoped closes; versioned client ids | A durable per-order execution ledger (fills attributed by order id rather than product + side); explicit "degraded protection" state when a target order fails to place |
+| Position and account reconciliation | Duplicate-row and ownership locks; growth tracking; paginated fills | Funding payments are not included in realized P&L; fills are still attributed per product while the one-owner rule holds |
+| Risk and market data | Server-side validation (DB) and platform caps (worker); fresh-price checks for stop/target edits | Spread, liquidity and slippage guards on entries |
+| Kill switch | Scoped to ARTHA plans, re-reads positions, two passes, reports what is still exposed | Delta's deadman switch deliberately not used (it can remove protective orders) |
+| Hedges | Versioned ids; existing intent persistence | Partial option fills and expiry settlement from exchange data |
+| API / DB security | Least-privilege RLS, validated settings, command quotas, persistent rate limiter, sealed credentials table invisible to browsers | Items outside the trading path are unchanged: capture tokens in URLs, per-instance AI quotas, CORS on other endpoints, Android SMS policy review, iOS ingestion |
+| Operations | Preflight, dead-man ping, hardened systemd unit, runbook | Everything in runbook §10 is an operator action |
 
-### Hedge lifecycle
-- Handle partial fills and unresolved buy/sell orders with durable order intents and fill reconciliation.
-- Verify actual option settlement/expiry outcomes; do not use model marks as confirmed settlement prices.
-- Prevent duplicate hedge orders across worker restarts and concurrent ticks.
+## 5. Release decision
 
-### API, database, and application security
-- Added a tenant-integrity migration that adds composite user/plan foreign keys for trade events and tweets, an allow-list for worker command types, bounded object payload validation, and tenant-oriented indexes. Existing historical rows must be inspected before validating the NOT VALID constraints.
-- Remove capture tokens from URLs and request bodies; use authenticated headers, rotation/revocation, replay protection, and rate limits.
-- Replace per-instance in-memory AI quotas with persistent atomic quotas.
-- Restrict CORS to approved origins and redact secrets/personal data from logs.
-- Add tenant-safe composite foreign keys and ownership constraints for account/category/plan relationships.
-- Review all service-role operations, webhook authentication, request-size limits, and abuse controls.
-- Review Android SMS permissions against Google Play policy before distribution; design a separate iOS-compatible ingestion flow.
+**Current decision: NO-GO for real money.**
 
-## Production operations gate
+Next allowed step: deploy to **Delta testnet** with `MULTI_USER=true`, `LIVE_TRADING=true` and
+`LIVE_USER_ALLOWLIST` limited to test accounts, and run the canary in runbook §7.
 
-- Deploy worker to a permanent host with static public IPv4; verify current free-tier terms and regional capacity before choosing a provider.
-- Configure process supervision, restart policy, graceful shutdown, health/heartbeat monitoring, alerting, and log retention.
-- Configure secure secret delivery, least privilege, backups, restore drills, and incident-response procedures.
-- Verify Delta India account/API permissions and IP allowlisting with read-only access first.
-- Run failure-injection and recovery tests against Delta Demo/read-only paths before any live-order canary.
-- Keep live orders disabled until every critical blocker is closed and the user explicitly approves the live launch.
-
-## Release decision
-
-**Current decision: NO-GO.** The implemented tranche improves fail-closed account snapshot handling, but the remaining blockers above are substantial. Do not interpret this document, a green test suite, or a successful Delta connection check as permission to enable real-money orders.
+Real-money trading may be considered only after every item in runbook §10 is complete: preflight on
+prod, canary results documented, monitoring and backups proven, qualified Indian legal review, and an
+explicit, recorded decision by the operator. A green test suite, a verified Delta connection or this
+document are not, on their own, permission to enable real-money orders.

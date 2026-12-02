@@ -1,21 +1,49 @@
-# systemd unit for the Artha Trade worker.
-# sudo cp worker/artha-trade.service /etc/systemd/system/ && sudo systemctl enable --now artha-trade
-# Logs: journalctl -u artha-trade -f
+# systemd unit for the Artha Trade worker (hardened).
+#   sudo cp worker/artha-trade.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now artha-trade
+#   journalctl -u artha-trade -f
+# Adjust User / WorkingDirectory to your install. Secrets go in /etc/artha-trade/env (chmod 600)
+# and the vault private key in /etc/artha-trade/vault/private.pem (chmod 600) — see
+# docs/OPERATIONS_RUNBOOK.md. worker/.env is still read if present (single-account installs).
 [Unit]
 Description=Artha Trade worker
-After=network-online.target
+After=network-online.target time-sync.target
 Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
 
 [Service]
 Type=simple
 User=ubuntu
 WorkingDirectory=/home/ubuntu/artha/worker
+EnvironmentFile=-/etc/artha-trade/env
 ExecStart=/usr/bin/node index.js
 Restart=always
 RestartSec=5
+TimeoutStopSec=20
+UMask=0077
+
+# Sandboxing (the worker only needs outbound HTTPS and read access to its code and secrets)
 NoNewPrivileges=true
-ProtectSystem=full
+ProtectSystem=strict
+ProtectHome=read-only
 PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+# Not set on purpose: MemoryDenyWriteExecute (breaks the V8 JIT in Node.js).
 
 [Install]
 WantedBy=multi-user.target

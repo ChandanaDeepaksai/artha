@@ -284,6 +284,9 @@ details.nu-more[open] .nu-chev { transform: rotate(180deg); }
 .nu-time { width: 140px; height: 38px; padding: 0 10px; }
 .nu-seg { max-width: 100%; flex-wrap: wrap; }
 .nu-seg.err { box-shadow: inset 0 1px 2px rgba(21, 23, 26, 0.05), 0 0 0 1px var(--neg); }
+/* a choice that still needs an answer keeps a red ring when it's focused after Save */
+.nu-seg[aria-invalid="true"]:focus-visible, .nu-opts[aria-invalid="true"]:focus-visible, .nu-dietcards[aria-invalid="true"]:focus-visible,
+.nu-wkdays.err:focus-visible { outline-color: var(--neg); }
 .nu-opts { display: grid; gap: 8px; }
 .nu-opts.c1 { grid-template-columns: minmax(0, 1fr); }
 .nu-opts.c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -351,7 +354,7 @@ details.nu-more[open] .nu-chev { transform: rotate(180deg); }
 .nu-fmark.xs { width: 13px; height: 13px; border-width: 1.5px; border-radius: 3px; }
 .nu-fmark.xs::after { width: 5px; height: 5px; }
 .nu-fmark.xs.nonveg::after { width: 0; height: 0; border-width: 0 3.5px 5.5px; transform: none; }
-.badge.nu-dietbadge { gap: 6px; }
+.badge.nu-dietbadge { gap: 6px; height: auto; min-height: 22px; max-width: 100%; padding: 3px 8px; white-space: normal; line-height: 1.3; }
 
 .nu-dietcards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .nu-dietcard {
@@ -388,13 +391,13 @@ details.nu-more[open] .nu-chev { transform: rotate(180deg); }
 .nu-seg.off { opacity: 0.8; }
 .nu-seg.off button { cursor: not-allowed; }
 .nu-seg.off button:not(.on) { color: var(--faint); }
-.nu-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; max-width: 470px; }
-.nu-day { height: 38px; min-width: 0; padding: 0; border-radius: 11px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink-2);
+.nu-wkdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; max-width: 470px; }
+.nu-wkday { height: 38px; min-width: 0; padding: 0; border-radius: 11px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink-2);
   font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s; }
-.nu-day:hover { border-color: rgba(21, 23, 26, 0.22); }
-.nu-day.on { background: #e6f3e9; border-color: color-mix(in srgb, #1d8a40 50%, white); color: #13612c; box-shadow: inset 0 0 0 1px
+.nu-wkday:hover { border-color: rgba(21, 23, 26, 0.22); }
+.nu-wkday.on { background: #e6f3e9; border-color: color-mix(in srgb, #1d8a40 50%, white); color: #13612c; box-shadow: inset 0 0 0 1px
   color-mix(in srgb, #1d8a40 25%, white); }
-.nu-days.err .nu-day { border-color: color-mix(in srgb, var(--neg) 45%, white); }
+.nu-wkdays.err .nu-wkday { border-color: color-mix(in srgb, var(--neg) 45%, white); }
 .badge.nu-vegday { gap: 5px; background: #e6f3e9; color: #13612c; font-family: var(--font-sans); letter-spacing: 0; vertical-align: 3px; }
 .card-title .badge.nu-vegday { margin-left: 8px; }
 .nu-notes li.veg { background: #e8f4eb; color: #1c5631; }
@@ -446,7 +449,7 @@ details.nu-more[open] .nu-chev { transform: rotate(180deg); }
   .nu-food-n b { font-size: 14px; }
   .nu-opts.c2, .nu-opts.c3, .nu-patterns { grid-template-columns: minmax(0, 1fr); }
   .nu-sec { padding: 18px; }
-  .nu-save-row { margin: 18px -18px -18px; padding: 12px 76px 12px 18px; bottom: calc(66px + env(safe-area-inset-bottom)); border-radius: 0 0 18px 18px; }
+  .nu-save-row { margin: 18px -18px -18px; padding: 12px 18px; bottom: calc(66px + env(safe-area-inset-bottom)); border-radius: 0 0 18px 18px; }
   .nu-psum-t { width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-top: 12px; border-top: 1px dashed var(--line-2); }
   .nu-ai-nums { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .nu-sugs { grid-template-columns: minmax(0, 1fr); }
@@ -462,6 +465,6 @@ details.nu-more[open] .nu-chev { transform: rotate(180deg); }
   .nu-dietcard { padding: 12px 12px 14px; }
   .nu-dietcard b { font-size: 17px; }
   .nu-dietsub { padding: 14px 12px; }
-  .nu-days { gap: 4px; }
-  .nu-day { font-size: 12.5px; border-radius: 10px; }
+  .nu-wkdays { gap: 4px; }
+  .nu-wkday { font-size: 12.5px; border-radius: 10px; }
 }

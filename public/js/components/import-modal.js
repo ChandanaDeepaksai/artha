@@ -106,7 +106,7 @@ export function ImportModal({ tab: initialTab = 'sms', messages = null, title = 
   }
 
   function previewCsv() {
-    const list = rowsToTransactions(csv.body, { mapping: csv.mapping, order: csv.order, accountId, rules: s.rules, categories: s.categories, affectsBalance: affects });
+    const list = rowsToTransactions(csv.body, { mapping: csv.mapping, order: csv.order, accountId, accounts: s.accounts, rules: s.rules, categories: s.categories, affectsBalance: affects });
     if (!list.length) { toast('No rows could be read — check the column mapping', { tone: 'error' }); return; }
     const marked = markDuplicates(list);
     setRows(marked);

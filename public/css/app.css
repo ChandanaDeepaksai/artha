@@ -162,8 +162,9 @@ img, svg { display: block; }
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.2));
   backdrop-filter: blur(10px);
 }
-.brand { display: flex; align-items: center; gap: 11px; padding: 2px 10px 14px; color: var(--ink); flex-shrink: 0; }
-.brand:hover { text-decoration: none; }
+/* The logo link only: tone classes like .badge.brand / .callout.brand / .capture-hero.brand must not pick this up. */
+a.brand { display: flex; align-items: center; gap: 11px; padding: 2px 10px 14px; color: var(--ink); flex-shrink: 0; }
+a.brand:hover { text-decoration: none; }
 .brand-mark {
   width: 36px; height: 36px; border-radius: 11px; flex-shrink: 0;
   display: grid; place-items: center;
@@ -172,7 +173,7 @@ img, svg { display: block; }
 }
 .brand-mark svg { width: 22px; height: 22px; }
 .brand-name { font-family: var(--font-display); font-size: 23px; font-weight: 600; letter-spacing: -0.02em; font-variation-settings: "opsz" 72, "SOFT" 40; }
-.brand-name small { display: block; font-family: var(--font-sans); font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); font-weight: 600; margin-top: -2px; }
+.brand-name small { display: block; font-family: var(--font-sans); font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-top: -2px; }
 
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .sidebar > .nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; margin: 0 -6px; padding: 2px 6px 8px; }
@@ -201,7 +202,7 @@ img, svg { display: block; }
 .user-card .email { font-size: 11.5px; color: var(--muted); }
 @media (max-height: 820px) {
   .sidebar { padding: 14px 16px 12px; }
-  .brand { padding: 2px 10px 10px; }
+  a.brand { padding: 2px 10px 10px; }
   .nav-section { margin: 9px 12px 3px; }
   .nav a { height: 33px; }
   .sidebar-foot { gap: 6px; padding-top: 8px; }
@@ -252,7 +253,8 @@ img, svg { display: block; }
 .card.flat { box-shadow: var(--shadow-xs); }
 .card.tight { padding: 16px; }
 .card.pad-0 { padding: 0; }
-.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.card-head > .grow { flex: 1 1 220px; }
 .card-title { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
 .card-sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
 .card-link { font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
@@ -464,8 +466,10 @@ button.chip:hover { background: color-mix(in srgb, var(--c) 18%, white); }
 .seg.expense button.on.t-income { color: var(--pos); }
 .seg.expense button.on.t-transfer { color: var(--info); }
 
-.toggle { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
-.toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.toggle { position: relative; display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
+/* The real checkbox sits invisibly on top of its own switch. (Positioned against the modal instead, focusing it
+   scrolled the sheet's clipped container and left a blank sheet on phones.) */
+.toggle input { position: absolute; left: 0; top: 50%; width: 40px; height: 24px; margin: -12px 0 0; opacity: 0; pointer-events: none; }
 .toggle .track { width: 40px; height: 24px; border-radius: 99px; background: #d9d6ce; position: relative; transition: background 0.2s var(--ease); flex-shrink: 0; }
 .toggle .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); transition: transform 0.2s var(--ease); }
 .toggle input:checked + .track { background: var(--brand); }
@@ -508,6 +512,8 @@ button.chip:hover { background: color-mix(in srgb, var(--c) 18%, white); }
 .list-row { display: flex; align-items: center; gap: 12px; padding: 11px 10px; border-radius: 14px; transition: background 0.12s; min-width: 0; }
 .list-row:hover { background: var(--surface-2); }
 .list-row.clickable { cursor: pointer; }
+.list-row.wrap-row { flex-wrap: wrap; row-gap: 8px; }
+.list-row.wrap-row > .grow { flex: 1 1 170px; }
 .list-row + .list-row { border-top: 1px solid transparent; }
 .tx-row {
   display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; align-items: center; gap: 14px;
@@ -544,21 +550,21 @@ button.chip:hover { background: color-mix(in srgb, var(--c) 18%, white); }
 
 /* ------------------------------------------------------------------ modal */
 .overlay {
-  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 24px;
+  position: fixed; inset: 0; z-index: 100; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 24px;
   background: rgba(17, 19, 22, 0.34); backdrop-filter: blur(5px);
   animation: fadeIn 0.18s var(--ease);
 }
 .modal {
   width: min(560px, 100%); max-height: min(88vh, 900px); display: flex; flex-direction: column;
   background: var(--surface); border-radius: var(--r-xl); box-shadow: var(--shadow-lg);
-  animation: pop 0.22s var(--ease); overflow: hidden;
+  animation: pop 0.22s var(--ease); overflow: hidden; overflow: clip; min-width: 0;
 }
 .modal.wide { width: min(860px, 100%); }
 .modal.narrow { width: min(440px, 100%); }
 .modal-head { display: flex; align-items: center; gap: 12px; padding: 20px 22px 12px 24px; }
 .modal-head h2 { font-family: var(--font-display); font-size: 22px; font-weight: 560; letter-spacing: -0.02em; flex: 1; font-variation-settings: "opsz" 72, "SOFT" 30; }
-.modal-body { padding: 6px 24px 20px; overflow-y: auto; }
-.modal-foot { display: flex; align-items: center; gap: 10px; justify-content: flex-end; padding: 14px 24px 20px; border-top: 1px solid var(--line); background: var(--surface-2); }
+.modal-body { padding: 6px 24px 20px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.modal-foot { display: flex; align-items: center; gap: 10px; justify-content: flex-end; flex-wrap: wrap; padding: 14px 24px 20px; border-top: 1px solid var(--line); background: var(--surface-2); }
 .modal-foot .left { margin-right: auto; }
 .callout { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; font-size: 13px; background: var(--bg-2); color: var(--ink-2); }
 .callout .ms { font-size: 19px; margin-top: 1px; }
@@ -655,6 +661,14 @@ button.chip:hover { background: color-mix(in srgb, var(--c) 18%, white); }
   font-size: 13.5px;
 }
 .triage-strip .ms { font-size: 20px; color: var(--brand); }
+.triage-strip .t-text { flex: 1 1 260px; min-width: 0; line-height: 1.45; }
+.triage-strip .t-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.not-spending { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.not-spending .xs { margin-right: 2px; }
+.remember-note { padding-left: 50px; }
+.remember-past { padding-left: 50px; }
+.remember-past .toggle .t-label { font-size: 12.5px; font-weight: 500; color: var(--ink-2); }
+.topbar .ai-top { display: none; }
 .review-tx-card {
   padding: 14px 16px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line);
 }
@@ -716,7 +730,8 @@ button.chip:hover { background: color-mix(in srgb, var(--c) 18%, white); }
 
 /* ------------------------------------------------------------------ filters / toolbar */
 .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
-.toolbar .search { flex: 1 1 260px; min-width: 200px; }
+.toolbar .search { flex: 1 1 220px; min-width: 180px; }
+.toolbar .select { flex: 0 1 168px; width: 168px; min-width: 120px; }
 .summary-strip { display: flex; gap: 28px; flex-wrap: wrap; padding: 4px 4px 14px; }
 .summary-strip div { display: flex; flex-direction: column; }
 .summary-strip .v { font-weight: 650; font-size: 18px; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
@@ -783,7 +798,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .auth-art::before { content: ""; position: absolute; inset: 0; background-image: var(--noise); opacity: 0.1; mix-blend-mode: overlay; }
 .auth-art::after { content: ""; position: absolute; width: 640px; height: 640px; right: -260px; bottom: -280px; border-radius: 50%; background: radial-gradient(circle, rgba(233, 207, 143, 0.3), transparent 62%); }
 .auth-art > * { position: relative; z-index: 1; }
-.auth-art .brand { color: #fff; padding: 0; }
+.auth-art a.brand { color: #fff; padding: 0; }
 .auth-art .brand-name { display: block; }
 .auth-art .brand-mark { background: rgba(255, 255, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2); }
 .auth-art .brand-name small { color: rgba(255, 255, 255, 0.55); }
@@ -840,7 +855,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 @media (max-width: 1020px) {
   :root { --sidebar: 78px; }
   .sidebar { padding: 18px 12px 14px; align-items: center; }
-  .brand { padding: 4px 0 16px; }
+  a.brand { padding: 4px 0 16px; }
   .sidebar > .nav { width: 100%; align-items: center; margin: 0; padding: 2px 0 8px; }
   .sidebar-foot { width: 100%; align-items: center; }
   .brand-name, .nav-section, .nav a span.t, .user-card .grow, .sidebar-foot .btn span.t, .nav .count { display: none; }
@@ -884,6 +899,29 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   .modal-foot { padding: 12px 20px calc(16px + env(safe-area-inset-bottom)); }
   .modal-head::before { content: ""; position: absolute; left: 50%; top: 8px; width: 38px; height: 4px; border-radius: 4px; background: #dcd9d2; transform: translateX(-50%); }
   .modal { position: relative; }
+  .modal-foot { gap: 8px; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); }
+  .modal-foot .btn { padding-left: 13px; padding-right: 13px; }
+  .modal-foot > .btn-primary:last-child { flex: 1 1 auto; }
+  .triage-strip { align-items: flex-start; padding: 12px 14px; gap: 10px; }
+  .triage-strip .t-text { flex-basis: calc(100% - 34px); }
+  .triage-strip .t-actions { width: 100%; justify-content: flex-end; }
+  .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 12px; }
+  .toolbar .search { grid-column: 1 / -1; min-width: 0; }
+  .toolbar .select { width: 100%; min-width: 0; flex: none; }
+  .summary-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .summary-strip .label { font-size: 10.5px; }
+  .summary-strip .v { font-size: 15.5px; }
+  .topbar .ai-top { display: inline-grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; border-radius: 14px; border: 1px solid var(--line-2); background: var(--surface); color: var(--brand); box-shadow: var(--shadow-xs); cursor: pointer; }
+  .topbar .ai-top .ms { font-size: 21px; }
+  .ai-fab.docked-sm { display: none; }
+  .rule-row { flex-wrap: wrap; row-gap: 8px; }
+  .hero-actions { flex-shrink: 0; }
+  .hero-actions .btn { width: 36px; padding: 0; justify-content: center; }
+  /* Page title gets the first row; the period switch and Ask AI move under it when they don't fit. */
+  .topbar { flex-wrap: wrap; row-gap: 6px; }
+  .topbar .titles { flex: 1 1 200px; }
+  .topbar-actions { margin-left: auto; }
+  .rule-row > .grow { flex: 1 1 100%; }
   .toasts { left: 12px; right: 12px; bottom: calc(86px + env(safe-area-inset-bottom)); align-items: stretch; }
   .toast { max-width: none; }
   .auth-art { padding: 26px 22px 30px; }
@@ -921,6 +959,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   .budget-row .b-amt { font-size: 12px; }
 }
 @media (max-width: 420px) {
+  .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+  /* Tabs inside sheets: drop the icons so every tab label fits on a phone. */
+  .modal .seg:not(.block) button .ms { display: none; }
+  .modal .seg:not(.block) button { padding: 0 10px; }
+  .modal .seg.block button { min-width: 0; padding: 0 8px; }
   .hero-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
   .hero-split > div { padding: 10px; }
   .period-switch .p-label { min-width: 96px; font-size: 12.5px; }

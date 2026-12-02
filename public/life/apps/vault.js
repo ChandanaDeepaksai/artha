@@ -5,6 +5,7 @@ import { Card, Icon, Button, Badge, Field, Modal, Empty, Bar } from '../../js/co
 import { money } from '../../js/lib/format.js';
 import { todayStr, addDays } from '../../js/lib/dates.js';
 import { uuid } from '../../js/lib/util.js';
+import { ACCOUNT_TYPES } from '../../js/core/defaults.js';
 import { useL, updateData, openModal, closeModal, confirmL } from '../store.js';
 import { mountLifeApp, Kpi } from '../shell.js';
 import { classifyVault, spotWarrantyCandidates, spotOtherBigPurchases, coverageCheck, emergencyBinder } from '../core/vault.js';
@@ -127,10 +128,12 @@ function VaultListPage() {
           <b>${it.title}</b>${it.refNumber && html` <span class="xs muted">· ${it.refNumber}</span>`}
           <div class="xs muted">${[it.provider, it.coverAmount ? `Cover ${money(it.coverAmount, { compact: true })}` : '', it.nominee ? `Nominee: ${it.nominee}` : '', it.notes].filter(Boolean).join(' · ')}</div>
         </div>
-        <${Badge} tone=${it.urgency === 'overdue' ? 'neg' : it.urgency === 'urgent' ? 'warn' : it.urgency === 'soon' ? 'brand' : 'pos'}>
-          ${it.daysLeft == null ? 'No expiry' : it.daysLeft < 0 ? `${-it.daysLeft}d overdue` : `${it.daysLeft}d left`}
-        <//>
-        <button class="icon-btn sm" aria-label="Remove" onClick=${() => del(it.id)}><${Icon} name="delete" /></button>
+        <div class="l-row-end">
+          <${Badge} tone=${it.urgency === 'overdue' ? 'neg' : it.urgency === 'urgent' ? 'warn' : it.urgency === 'soon' ? 'brand' : 'pos'}>
+            ${it.daysLeft == null ? 'No expiry' : it.daysLeft < 0 ? `${-it.daysLeft}d overdue` : `${it.daysLeft}d left`}
+          <//>
+          <button class="icon-btn sm" aria-label="Remove" onClick=${() => del(it.id)}><${Icon} name="delete" /></button>
+        </div>
       </div>`)}</div>` : html`<${Empty} icon="verified_user" title="Nothing saved here yet">Add a policy, warranty, passport or rent agreement.<//>`}
     <//>
   </div>`;
@@ -186,7 +189,7 @@ function BinderPage() {
           <div class="label mb-8">Bank accounts, cards & investments (from Artha Accounts)</div>
           <div class="l-tbl-wrap"><table class="l-tbl">
             <thead><tr><th>Account</th><th>Type</th><th>Institution</th><th>Last 4</th></tr></thead>
-            <tbody>${b.accounts.map((a) => html`<tr><td><b>${a.name}</b></td><td>${a.type}</td><td>${a.institution || '—'}</td><td>${a.last4 ? `••${a.last4}` : '—'}</td></tr>`)}</tbody>
+            <tbody>${b.accounts.map((a) => html`<tr><td><b>${a.name}</b></td><td>${(ACCOUNT_TYPES[a.type] || {}).label || a.type}</td><td>${a.institution || '—'}</td><td>${a.last4 ? `••${a.last4}` : '—'}</td></tr>`)}</tbody>
           </table></div>
         </div>
       </div>

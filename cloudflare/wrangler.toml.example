@@ -1,0 +1,20 @@
+# Cloudflare Email Worker for Artha email capture.
+# Copy to wrangler.toml, set ARTHA_INGEST_URL, then from this folder:
+#   npx wrangler login
+#   npx wrangler secret put EMAIL_INGEST_SECRET   # paste the same value you set in Vercel
+#   npx wrangler deploy
+# Then in Cloudflare → Email → Email Routing → Routing rules, point the catch-all address of your
+# capture domain at this worker ("Send to a Worker" → artha-email). See docs/EMAIL_CAPTURE.md.
+
+name = "artha-email"
+main = "email-worker.js"
+compatibility_date = "2025-10-01"
+
+[vars]
+# Your Artha site's ingest endpoint (?source=email is appended automatically when missing).
+ARTHA_INGEST_URL = "https://artha-yourname.vercel.app/api/ingest?source=email"
+# Optional: delay in ms before the single retry when Artha is unreachable or returns a 5xx.
+# RETRY_DELAY_MS = "1000"
+
+# EMAIL_INGEST_SECRET is a secret, never a [vars] entry. Generate one with `openssl rand -hex 32` and store it with:
+#   npx wrangler secret put EMAIL_INGEST_SECRET

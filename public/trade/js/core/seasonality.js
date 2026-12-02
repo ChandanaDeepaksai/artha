@@ -111,6 +111,22 @@ export function hourlyRanges(candles, { offsetMin = IST_OFFSET_MIN, days = null 
 /** 0.00824 → '0.82%'. */
 export const rangePct = (x) => (isNum(x) ? `${(x * 100).toFixed(2)}%` : '—');
 
+/**
+ * Colour scale for the heatmap: lo = the quietest slot, hi = the `clip` quantile of filled slots (a couple of spiky
+ * hours would otherwise wash every other cell out). level(v) → 0…1, saturating above hi. null without data.
+ */
+export function heatScale(st, { clip = 0.92 } = {}) {
+  const vals = st && st.cells ? st.cells.flat().filter((c) => c.n && isNum(c.avg)).map((c) => c.avg).sort((a, b) => a - b) : [];
+  if (!vals.length) return null;
+  const h = (vals.length - 1) * clip;
+  const i = Math.floor(h);
+  const hiQ = vals[i] + ((vals[Math.min(vals.length - 1, i + 1)] - vals[i]) * (h - i));
+  const lo = vals[0];
+  const hi = hiQ > lo ? hiQ : vals[vals.length - 1];
+  const span = hi - lo;
+  return { lo, hi, max: vals[vals.length - 1], clipped: hi < vals[vals.length - 1], level: (v) => (span > 0 ? Math.min(1, Math.max(0, (v - lo) / span)) : 0.5) };
+}
+
 /** "Weekends move 35% less" — null when either side is missing. */
 export function weekendText(st) {
   const r = st && st.weekendRatio;
@@ -147,7 +163,7 @@ export function seasonalityNotes(st, { tz = 'IST' } = {}) {
     notes.push({ id: 'quiet', icon: 'dark_mode', tone: '', text: `Quietest: ${hoursText(st.quietest, m)} ${tz} — about ${rangePct(quiet)} an hour, ${shareText(quiet / st.overall)} the average.` });
   }
   const wt = weekendText(st);
-  if (wt) notes.push({ id: 'weekend', icon: 'calendar_month', tone: st.weekendRatio < 0.95 ? 'good' : st.weekendRatio > 1.05 ? 'warn' : '', text: `${wt} (${rangePct(st.weekend)} vs ${rangePct(st.weekday)} per hour).` });
+  if (wt) notes.push({ id: 'weekends', icon: 'calendar_month', tone: st.weekendRatio < 0.95 ? 'good' : st.weekendRatio > 1.05 ? 'warn' : '', text: `${wt} (${rangePct(st.weekend)} vs ${rangePct(st.weekday)} per hour).` });
   if (st.peak) notes.push({ id: 'peak', icon: 'bolt', tone: '', text: `Single busiest slot: ${WEEKDAYS[st.peak.day][1]} ${hhmm(st.peak.hour, m)} ${tz}, averaging ${rangePct(st.peak.avg)}.` });
   notes.push({ id: 'meaning', icon: 'info', tone: '', text: 'What this means: a stop that survives a quiet hour can be knocked out by ordinary noise in a busy one — the hour you trade matters as much as the setup.' });
   return notes;

@@ -3,11 +3,12 @@ import { html, useState, useMemo, useRef, useEffect } from '../lib/ui.js';
 import { Card, Icon, Button, Field, CatIcon, Badge, Toggle, Chip, useCopy } from '../components/common.js';
 import {
   useStore, openModal, updateProfile, updateSettings, regenerateToken, exportJSON, exportCSV, importJSON, resetDemo, wipeAllData,
-  signOut, confirmDialog, applyRulesToUncategorized, auth, toast, importFromPhone,
+  signOut, confirmDialog, applyRulesToUncategorized, auth, toast, importFromPhone, refreshProfile, makeEmailAddress,
 } from '../data/store.js';
 import { useRoute, setQuery, navigate } from '../lib/router.js';
 import { parseSms } from '../core/sms-parser.js';
 import { buildTransaction, splitPattern } from '../core/categorize.js';
+import { parseEmail, parseMime, htmlToText, classifyEmail, extractAlertText, BANK_SENDER_DOMAINS } from '../core/email-parser.js';
 import { UPI_APPS } from '../core/defaults.js';
 import { money, plural } from '../lib/format.js';
 import { useAndroid, platform, captureUrl, isConnectedTo, connectAndroid, androidCall } from '../lib/android.js';
@@ -15,7 +16,7 @@ import { setOfferSms } from '../data/deals.js';
 
 const SECTIONS = [
   { id: 'profile', label: 'Profile & preferences', icon: 'person' },
-  { id: 'capture', label: 'SMS auto-capture', icon: 'bolt' },
+  { id: 'capture', label: 'Auto-capture (SMS & email)', icon: 'bolt' },
   { id: 'categories', label: 'Categories', icon: 'category' },
   { id: 'rules', label: 'Auto-categorisation', icon: 'auto_awesome' },
   { id: 'data', label: 'Import, export & backup', icon: 'cloud_download' },
@@ -96,7 +97,7 @@ function SetupShortcuts() {
   const hidden = !!st.onboarding_dismissed;
   return html`<${Card} title="Setup guide" sub="Add accounts, connect your phone and broker, set budgets">
     <div class="list" style="margin:-6px">
-      <div class="list-row">
+      <div class="list-row wrap-row">
         <${CatIcon} icon="checklist" color="#0E6B57" size="sm" />
         <div class="grow"><b>“Get set up” checklist</b><div class="xs muted">${hidden ? 'Hidden from your Overview' : 'Showing on your Overview'}</div></div>
         ${hidden
@@ -280,15 +281,15 @@ function SetUpPhoneCard({ plat, token, demo }) {
 }
 
 function RecentCaptures({ s }) {
-  const list = s.transactions.filter((t) => t.source === 'sms').sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))).slice(0, 5);
+  const list = s.transactions.filter((t) => t.source === 'sms' || t.source === 'email').sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))).slice(0, 5);
   if (!list.length) return null;
   const cats = new Map(s.categories.map((c) => [c.id, c]));
-  return html`<${Card} title="Recently captured" sub="The latest transactions Artha recorded from your bank SMS" action=${html`<a class="card-link" href="#/transactions">All transactions<${Icon} name="chevron_right" /></a>`}>
+  return html`<${Card} title="Recently captured" sub="The latest transactions Artha recorded from your bank SMS and emails" action=${html`<a class="card-link" href="#/transactions">All transactions<${Icon} name="chevron_right" /></a>`}>
     <div class="list" style="margin:-6px">${list.map((t) => {
       const c = cats.get(t.category_id);
       return html`<div class="list-row" key=${t.id}>
         <${CatIcon} cat=${c} icon=${c ? undefined : 'help'} size="sm" />
-        <div class="grow" style="min-width:0"><b class="truncate" style="display:block">${t.merchant || 'Untitled'}</b><div class="xs muted">${c ? c.name : 'Uncategorised'} · ${timeAgo(t.created_at) || t.date}</div></div>
+        <div class="grow" style="min-width:0"><b class="truncate" style="display:block">${t.merchant || 'Untitled'}</b><div class="xs muted">${c ? c.name : 'Uncategorised'} · ${t.source === 'email' ? 'email' : 'SMS'} · ${timeAgo(t.created_at) || t.date}</div></div>
         <b class=${`num ${t.type === 'income' ? 'pos' : ''}`}>${t.type === 'income' ? '+' : ''}${money(t.amount, { decimals: t.amount % 1 ? 2 : 0 })}</b>
       </div>`;
     })}</div>
@@ -362,6 +363,134 @@ function AdvancedCapture({ token, demo }) {
   </details>`;
 }
 
+// ------------------------------------------------------------------ bank emails (forwarding address)
+const EMAIL_RESULT = {
+  recorded: 'recorded as a transaction',
+  duplicate: 'already recorded from SMS',
+  gmail_confirmation: 'Gmail forwarding confirmation received',
+  not_bank_sender: 'ignored — not a bank sender',
+  otp: 'ignored — an OTP',
+  statement: 'ignored — a statement',
+  promo: 'ignored — an offer / promotion',
+  reminder: 'ignored — a reminder, not a payment',
+  request: 'ignored — a payment request',
+  no_transaction: 'ignored — no completed payment found',
+  unreadable: 'could not be read',
+};
+
+/** Gmail search for bank alert senders (amazon.in is left out so Amazon order emails aren't forwarded; bank.in is
+ * the shared suffix of the banks' own .bank.in domains, which are listed one by one). Same list as docs/EMAIL_CAPTURE.md. */
+export function gmailFilterQuery(domains = BANK_SENDER_DOMAINS) {
+  const list = [...new Set((domains || []).filter((d) => d && d !== 'amazon.in' && d !== 'bank.in'))];
+  return `from:(${list.join(' OR ')})`;
+}
+
+/** What Artha would record from a pasted email (full message with headers, or just the text of the email). */
+function previewEmail(text, timeZone) {
+  const raw = String(text || '');
+  if (!raw.trim()) return null;
+  const looksMime = /^(?:from|subject|received|return-path|delivered-to|mime-version|date|to|message-id):/im.test(raw.slice(0, 2000));
+  if (looksMime) {
+    const r = parseEmail(raw, { receivedAt: Date.now(), timeZone });
+    if (r && r.ok) return { ok: true, parsed: r.parsed, alertText: r.alertText };
+    if (r && r.reason !== 'not_bank_sender') return { ok: false, reason: r.reason };
+    const m = parseMime(raw);
+    return previewBody(m.headers.subject || '', m.text || htmlToText(m.html || ''), timeZone, true);
+  }
+  return previewBody('', /<\/?[a-z][\s\S]*>/i.test(raw) ? htmlToText(raw) : raw, timeZone, false);
+}
+function previewBody(subject, body, timeZone, unknownSender) {
+  const kind = classifyEmail({ subject, text: body });
+  if (kind && kind !== 'alert') return { ok: false, reason: kind };
+  const alertText = extractAlertText({ subject, text: body });
+  const parsed = alertText ? parseSms(alertText, { receivedAt: Date.now(), timeZone }) : null;
+  return parsed ? { ok: true, parsed, alertText, unknownSender } : { ok: false, reason: 'no_transaction' };
+}
+
+function EmailTester({ s }) {
+  const [text, setText] = useState('');
+  const tz = (s.profile && s.profile.settings && s.profile.settings.timezone) || undefined;
+  const r = useMemo(() => previewEmail(text, tz), [text, tz]);
+  const built = r && r.ok ? buildTransaction(r.parsed, { rules: s.rules, categories: s.categories, accounts: s.accounts, defaultUpiApp: s.profile && s.profile.default_upi_app, raw: r.alertText, source: 'email' }) : null;
+  const cat = built && s.categories.find((c) => c.id === built.category_id);
+  return html`<details class="hint-details mt-12" data-test="email-tester">
+    <summary>Test with a bank email</summary>
+    <p class="xs muted mt-8">Paste a bank alert email (the text, or the full message from Gmail's “Show original”) to see what Artha would record. Nothing is saved.</p>
+    <textarea class="textarea mono mt-8" rows="4" value=${text} onInput=${(e) => setText(e.currentTarget.value)} aria-label="Bank email" placeholder="Dear Customer, Rs.499.00 has been debited from account **4521 to VPA swiggy@icici on 01-12-26…"></textarea>
+    ${r && (built ? html`<div class="parsed-grid mt-12">
+      <div><div class="k">Amount</div><div class="v">${money(built.amount, { decimals: built.amount % 1 ? 2 : 0 })}</div></div>
+      <div><div class="k">Type</div><div class="v" style="text-transform:capitalize">${built.type}</div></div>
+      <div><div class="k">Merchant</div><div class="v">${built.merchant}</div></div>
+      <div><div class="k">Category</div><div class="v">${cat ? cat.name : 'Uncategorised'}</div></div>
+      <div><div class="k">Account</div><div class="v">${built._account ? built._account.name : r.parsed.accountLast4 ? `••${r.parsed.accountLast4}` : '—'}</div></div>
+      <div><div class="k">Date</div><div class="v">${built.date}${built.time ? ` ${built.time}` : ''}</div></div>
+    </div>${r.unknownSender ? html`<p class="xs muted mt-8">Forwarded emails must come from your bank's own address, or Artha ignores them.</p>` : null}`
+      : html`<div class="callout warn mt-12"><${Icon} name="block" /><span>${EMAIL_RESULT[r.reason] || 'Ignored — no completed payment found'}.</span></div>`)}
+  </details>`;
+}
+
+function EmailCaptureCard() {
+  const s = useStore();
+  const cfg = s.config || {};
+  const p = s.profile || {};
+  const demo = s.mode === 'demo';
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const status = (p.email_status && typeof p.email_status === 'object') ? p.email_status : {};
+  const token = p.email_token || '';
+  const address = token && cfg.emailDomain ? `u-${token}@${cfg.emailDomain}` : '';
+  const emailCount = s.transactions.filter((t) => t.source === 'email').length;
+  const confirm = status.gmail_confirmation && Date.now() - Date.parse(status.gmail_confirmation.at || 0) < 7 * 864e5 ? status.gmail_confirmation : null;
+  const filter = gmailFilterQuery();
+  const [copiedFilter, copyFilter] = useCopy();
+
+  async function create(rotate) {
+    if (rotate && !(await confirmDialog({ title: 'Make a new forwarding address?', body: 'The old address stops working. Update the forwarding address in Gmail / Outlook afterwards.', confirmLabel: 'Make new address' }))) return;
+    setBusy(true);
+    try { await makeEmailAddress(); } finally { setBusy(false); }
+  }
+  async function refresh() {
+    setRefreshing(true);
+    try { await refreshProfile(); } finally { setRefreshing(false); }
+  }
+
+  const sub = 'A backup for SMS: forward your bank’s alert emails to a private address';
+  if (demo) {
+    return html`<${Card} title="Bank emails" sub=${sub}>
+      <p class="small muted">Sign in with your own account to get a private forwarding address. Then a Gmail or Outlook filter sends every bank alert email to Artha — useful on iPhone, or when SMS access is off.</p>
+      <${EmailTester} s=${s} />
+    <//>`;
+  }
+  if (!cfg.emailDomain) {
+    return html`<${Card} title="Bank emails" sub=${sub}>
+      <div class="callout info"><${Icon} name="info" /><span>Email capture isn’t switched on for this Artha site yet. The site owner sets it up once (a free Cloudflare email route plus two settings) — see <b>docs/EMAIL_CAPTURE.md</b>.</span></div>
+      <${EmailTester} s=${s} />
+    <//>`;
+  }
+  return html`<${Card} title="Bank emails" sub=${sub} action=${token ? html`<${Button} size="sm" variant="ghost" icon="refresh" loading=${refreshing} onClick=${refresh}>Refresh<//>` : null}>
+    ${!token ? html`<div class="col gap-12">
+      <p class="small" style="color:var(--ink-2)">Banks email an alert for most card and account transactions. Forward those emails to your own private Artha address and they’re recorded like SMS — duplicates of the same payment are skipped.</p>
+      <div><${Button} icon="alternate_email" loading=${busy} onClick=${() => create(false)} data-test="email-create">Create my forwarding address<//></div>
+    </div>` : html`<div class="col gap-12">
+      <div><div class="field-label">Your private forwarding address</div><div class="mt-8"><${CopyBox} text=${address} label="Copy address" /></div></div>
+      <div class="row wrap gap-16 xs muted">
+        <span>Last email received: <b class="ink">${status.last_email_at ? `${timeAgo(status.last_email_at)} · ${EMAIL_RESULT[status.last_result] || status.last_result || ''}` : 'none yet'}</b></span>
+        <span>Recorded from email: <b class="ink">${emailCount}</b></span>
+      </div>
+      ${confirm && html`<div class="callout pos" data-test="gmail-code"><${Icon} name="mark_email_read" /><span>Gmail sent a confirmation code: <b class="mono">${confirm.code || '—'}</b>${confirm.url ? html` · or <a href=${confirm.url} target="_blank" rel="noopener">confirm in Gmail</a>` : null}. Enter it in Gmail’s forwarding settings to finish.</span></div>`}
+      <ol class="steps">
+        <li><b>Gmail:</b> Settings → See all settings → <b>Forwarding and POP/IMAP</b> → Add a forwarding address → paste the address above. Gmail sends a code — it appears here (tap Refresh).</li>
+        <li>In Gmail search, paste this, then <b>Show search options → Create filter → Forward it to</b> your Artha address:
+          <div class="copy-row mt-8"><div class="code xs" style="word-break:break-all">${filter}</div><button class="icon-btn outlined" aria-label="Copy Gmail search" title="Copy Gmail search" onClick=${() => copyFilter(filter)}><${Icon} name=${copiedFilter ? 'check' : 'content_copy'} /></button></div></li>
+        <li><b>Outlook:</b> Settings → Mail → Rules → Add new rule → <i>From</i> your bank’s address → <b>Redirect to</b> your Artha address (not “Forward to” — a forwarded email looks like it came from you).</li>
+      </ol>
+      <p class="xs muted">Only emails from known bank addresses are read; OTPs, statements and offers are ignored. Artha keeps the one alert sentence, never the email. Anyone who learns this address could send it fake alerts — make a new one if it leaks.</p>
+      <div class="row wrap gap-8"><${Button} size="sm" variant="secondary" icon="autorenew" loading=${busy} onClick=${() => create(true)}>Make a new address<//></div>
+    </div>`}
+    <${EmailTester} s=${s} />
+  <//>`;
+}
+
 function CaptureSection() {
   const s = useStore();
   const android = useAndroid();
@@ -371,6 +500,9 @@ function CaptureSection() {
   const smsTx = s.transactions.filter((t) => t.source === 'sms');
   const last = smsTx.reduce((m, t) => (!m || String(t.created_at || '') > String(m.created_at || '') ? t : m), null);
   const st = captureState({ s, android, plat, token, smsCount: smsTx.length, last });
+  // SMS capture used to work but has gone quiet (permission revoked, app killed by battery saver…).
+  const quietDays = last && last.created_at ? Math.floor((Date.now() - Date.parse(last.created_at)) / 864e5) : 0;
+  const quiet = !demo && smsTx.length >= 5 && quietDays >= 3 ? quietDays : 0;
 
   return html`<div class="col gap-20">
     <section class=${`card capture-hero ${st.tone}`}>
@@ -389,6 +521,8 @@ function CaptureSection() {
     </section>
 
     ${plat === 'android-app' ? (!demo && html`<${ThisPhoneCard} android=${android} token=${token} />`) : html`<${SetUpPhoneCard} plat=${plat} token=${token} demo=${demo} />`}
+    ${quiet > 0 ? html`<div class="callout warn" data-test="sms-quiet"><${Icon} name="sms_failed" /><span>No bank SMS recorded for ${quiet} days. If you turned off SMS access or the app was closed by battery saving, payments are being missed — check <b>This phone</b> above, or forward bank emails below as a backup.</span></div>` : null}
+    <${EmailCaptureCard} />
     <${RecentCaptures} s=${s} />
     <${TryParser} s=${s} />
     <${AdvancedCapture} token=${token} demo=${demo} />
@@ -419,7 +553,7 @@ function RulesSection() {
   const Row = ({ r }) => {
     const kws = splitPattern(r.pattern);
     const cat = catMap.get(r.category_id);
-    return html`<div class="list-row clickable" onClick=${() => openModal('rule', { rule: r })}>
+    return html`<div class="list-row clickable rule-row" onClick=${() => openModal('rule', { rule: r })}>
       <div class="grow" style="min-width:0">
         <div class="row wrap gap-6">${kws.slice(0, 6).map((k) => html`<code>${k}</code>`)}${kws.length > 6 && html`<span class="xs muted">+${kws.length - 6} more</span>`}</div>
       </div>
@@ -428,7 +562,7 @@ function RulesSection() {
     </div>`;
   };
   return html`<${Card} title="Auto-categorisation rules" sub="Keywords matched against the merchant, UPI ID and SMS text"
-    action=${html`<div class="row gap-8"><${Button} size="sm" variant="secondary" icon="auto_awesome" onClick=${applyRulesToUncategorized}>Apply to uncategorised<//><${Button} size="sm" icon="add" onClick=${() => openModal('rule')}>New rule<//></div>`}>
+    action=${html`<div class="row wrap gap-8"><${Button} size="sm" variant="secondary" icon="auto_awesome" onClick=${applyRulesToUncategorized}>Apply to uncategorised<//><${Button} size="sm" icon="add" onClick=${() => openModal('rule')}>New rule<//></div>`}>
     <div class="callout brand mb-16"><${Icon} name="lightbulb" /><span>Tip: whenever you change a transaction's category, Artha offers to remember that merchant — rules build themselves as you go. Your rules always win over the built-in ones.</span></div>
     <div class="label" style="padding:4px 10px">Your rules (${mine.length})</div>
     ${mine.length ? html`<div class="list">${mine.map((r) => html`<${Row} r=${r} key=${r.id} />`)}</div>` : html`<p class="muted small" style="padding:8px 10px 16px">None yet — re-categorise a transaction or add a rule.</p>`}

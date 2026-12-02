@@ -59,6 +59,8 @@
 .l-tbl tr:last-child td { border-bottom: 0; }
 .l-tbl .r { text-align: right; font-variant-numeric: tabular-nums; }
 .l-tbl tr.win { background: var(--pos-tint); }
+/* Trailing badge + buttons of a list row, kept together when the row wraps on phones. */
+.l-row-end { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
 
 /* callouts & notice strips */
 .l-note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; color: var(--ink-2); line-height: 1.45; }
@@ -109,7 +111,7 @@
 .l-mood.on { background: var(--brand-tint); border-color: var(--brand-300); color: var(--brand); }
 
 /* Vault: print-ready Emergency Binder */
-.l-disclaimer { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 24px auto 0; max-width: 780px; text-align: center; font-size: 12px; color: var(--faint); }
+.l-disclaimer { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 24px auto 0; max-width: 780px; text-align: center; font-size: 12px; color: var(--muted); }
 .l-disclaimer .ms { color: var(--brand-300); }
 
 @media (max-width: 1100px) {
@@ -124,6 +126,15 @@
   .l-kpis, .l-kpis.c3, .l-kpis.c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .l-kpi { padding: 14px; }
   .l-kpi .v { font-size: 21px; }
+  /* The sticky top bar grew to ~140 px when a long subtitle wrapped to 3–4 lines; keep it to two. */
+  .l-app .topbar .page-sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  /* List rows with an amount + action buttons squeezed the name into a ~50px column (and Split's "Unmatched credits"
+     rows ran off the screen): keep the name full-width and wrap the trailing amount/buttons onto a right-aligned line. */
+  .l-app .list-row:has(> .grow) { flex-wrap: wrap; justify-content: flex-end; row-gap: 8px; }
+  .l-app .list-row > .grow { flex: 1 1 140px; }
+  /* Tables scroll sideways inside their card; don't break dates, numbers and badges over several lines. */
+  .l-tbl td.xs, .l-tbl td.r, .l-tbl th, .l-tbl span.xs, .l-tbl .badge { white-space: nowrap; }
+  .l-tbl td:first-child:not(.xs), .l-tbl td:has(> b + div) { min-width: 150px; }
 }
 @media print {
   .sidebar, .topbar, .bottom-nav, .demo-banner, .ai-fab, .no-print { display: none !important; }

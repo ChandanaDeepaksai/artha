@@ -2,12 +2,12 @@
 // sign-in, the AI assistant and global overlays.
 import { html, useState, useEffect, useRef } from '../../js/lib/ui.js';
 import { useRoute } from '../../js/lib/router.js';
-import { useT, workerOnline, runCommand, confirmT, signIn, signOut, selectAsset, command, setAppearance, markAlertsRead, clearAlerts, accessToken, openPriceAlert } from './store.js';
+import { useT, workerOnline, runCommand, confirmT, signIn, signOut, selectAsset, command, setAppearance, markAlertsRead, clearAlerts, accessToken, openPriceAlert, activateKillSwitch, KILL_SWITCH_CONFIRM } from './store.js';
 import { PriceAlertModal, PriceAlertList } from './components/price-alerts.js';
 import { Mark, Icon, Toasts, ConfirmHost, Flash, Coin, Button, Field, Seg, Empty, timeAgo } from './kit.js';
 import { MARKETS, ASSETS, fmtPrice, fmtPct } from './core/markets.js';
 import { FONTS, THEMES, preloadFonts } from './theme.js';
-import { Assistant } from '../../js/components/assistant.js';
+import { Assistant, askAssistant } from '../../js/components/assistant.js';
 import { tradeContext, tradeSuggestions } from './assistant-context.js';
 import Terminal from './pages/terminal.js';
 import Signals from './pages/signals.js';
@@ -114,9 +114,7 @@ function Header({ path }) {
       if (await confirmT({ title: 'Release the kill switch?', body: 'New trades will be allowed again, subject to your risk rules.', confirmLabel: 'Release' })) runCommand('kill_switch', { on: false }, { success: 'Kill switch released' }).catch(() => {});
       return;
     }
-    if (await confirmT({ title: 'Activate the kill switch?', body: 'Closes every open position at market, cancels all resting orders and blocks new trades until you release it.', confirmLabel: 'Close everything', danger: true })) {
-      runCommand('kill_switch', { on: true }, { success: 'Kill switch on — everything closed' }).catch(() => {});
-    }
+    if (await confirmT(KILL_SWITCH_CONFIRM)) activateKillSwitch().catch(() => {});
   }
   return html`<header class="t-header">
     <a class="app-back" href=${s.mode === 'demo' ? '../?demo' : '../'} title="Back to Artha — your money" aria-label="Back to Artha"><${Icon} name="arrow_back" /><span class="t-long">Back to Artha</span><span class="t-short">Artha</span></a>
@@ -128,7 +126,8 @@ function Header({ path }) {
       <span class=${`pill ${s.mode === 'demo' ? 'demo' : st.mode === 'live' ? 'live' : 'paper'}`}>${s.mode === 'demo' ? 'DEMO · PAPER' : st.mode === 'live' ? 'LIVE' : 'PAPER'}</span>
       <${Bell} />
       <${Appearance} />
-      <button class=${`kill ${st.kill_switch ? 'on' : ''}`} onClick=${kill} title="Kill switch: close everything"><${Icon} name="power_settings_new" />${st.kill_switch ? 'HALTED' : 'KILL'}</button>
+      <button class="icon-btn t-ai" onClick=${() => askAssistant()} title="Ask Trade AI" aria-label="Ask Trade AI"><${Icon} name="auto_awesome" /></button>
+      <button class=${`kill ${st.kill_switch ? 'on' : ''}`} onClick=${kill} title="Kill switch: close ARTHA’s trades and halt new ones"><${Icon} name="power_settings_new" />${st.kill_switch ? 'HALTED' : 'KILL'}</button>
       ${s.mode === 'cloud' && html`<button class="icon-btn" onClick=${() => signOut()} title="Sign out" aria-label="Sign out"><${Icon} name="logout" /></button>`}
     </div>
   </header>`;
@@ -190,6 +189,6 @@ export function App() {
     <footer class="t-foot"><span>Artha Trade · market data from Delta Exchange India · news from public crypto feeds</span><span>Not investment advice. Leveraged derivatives can lose money quickly.</span></footer>
     <${Toasts} /><${ConfirmHost} />
     ${s.priceAlert && html`<${PriceAlertModal} key=${`${s.priceAlert.asset}:${s.priceAlert.price}`} asset=${s.priceAlert.asset} price=${s.priceAlert.price} />`}
-    <${Assistant} app="trade" title="Trade AI" endpoint="../api/chat" getContext=${tradeContext} getSuggestions=${tradeSuggestions} getToken=${accessToken} />
+    <${Assistant} app="trade" title="Trade AI" endpoint="../api/chat" getContext=${tradeContext} getSuggestions=${tradeSuggestions} getToken=${accessToken} dockOnMobile />
   </div>`;
 }

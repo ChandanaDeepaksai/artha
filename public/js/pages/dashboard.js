@@ -61,9 +61,9 @@ function HeroNetWorth({ D, state }) {
           <span class="chip-glass"><${Icon} name="account_balance_wallet" />${money(D.nw.liquid, { compact: true })} liquid</span>
         </div>
       </div>
-      <div class="row gap-8">
-        <button class="btn btn-sm btn-glass" onClick=${() => openModal('account')} title="Add a bank account, card, wallet, loan or investment"><${Icon} name="add_card" />Add account</button>
-        <button class="btn btn-sm btn-glass" onClick=${() => navigate('/portfolio')}><${Icon} name="account_balance" />Accounts</button>
+      <div class="row gap-8 hero-actions">
+        <button class="btn btn-sm btn-glass" onClick=${() => openModal('account')} title="Add a bank account, card, wallet, loan or investment" aria-label="Add account"><${Icon} name="add_card" /><span class="hide-sm">Add account</span></button>
+        <button class="btn btn-sm btn-glass" onClick=${() => navigate('/portfolio')} title="Accounts" aria-label="Accounts"><${Icon} name="account_balance" /><span class="hide-sm">Accounts</span></button>
       </div>
     </div>
     ${series.length > 2 && html`<div class="mt-16" style="margin-left:-4px;margin-right:-4px"><${Sparkline} values=${series} color="#E9CF8F" height=${64} strokeWidth=${2.2} /></div>`}
@@ -192,13 +192,14 @@ export function Dashboard() {
       <span class="grow">You've gone over <b>${plural(over.length, 'budget')}</b>: ${over.map((b) => `${b.cat.name} (${money(b.spent)} of ${money(b.limit)})`).join(', ')}.</span>
       <${Button} variant="secondary" size="sm" onClick=${() => navigate('/budgets')}>Review<//>
     </div>`}
-    ${(D.uncategorized > 0 || D.unlinkedAccounts > 0) && html`<div class="triage-strip" data-test="triage-strip">
+    ${D.reviewCount > 0 && html`<div class="triage-strip" data-test="triage-strip">
       <${Icon} name="auto_awesome" />
-      <span class="grow">${[
-        D.uncategorized > 0 ? `${plural(D.uncategorized, 'transaction')} need a category` : '',
+      <span class="t-text">${[
+        D.cardBillChecks.length > 0 ? `${plural(D.cardBillChecks.length, 'possible credit card bill')} counted as spending` : '',
+        D.uncategorized > 0 ? `${plural(D.uncategorized, 'transaction')} ${D.uncategorized === 1 ? 'needs' : 'need'} a category` : '',
         D.unlinkedAccounts > 0 ? `${plural(D.unlinkedAccounts, 'transaction')} missing an account` : '',
-      ].filter(Boolean).join(' · ')} — review them in seconds so Artha learns those merchants.</span>
-      <${Button} variant="secondary" size="sm" icon="bolt" onClick=${() => openModal('review')}>Quick review<//>
+      ].filter(Boolean).join(' · ')} — review ${D.reviewCount === 1 ? 'it' : 'them'} in seconds so Artha learns those merchants.</span>
+      <div class="t-actions"><${Button} variant="secondary" size="sm" icon="bolt" onClick=${() => openModal('review')}>Quick review<//></div>
     </div>`}
 
     <div class="grid">

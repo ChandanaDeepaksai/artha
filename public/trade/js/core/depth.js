@@ -51,18 +51,16 @@ function wallIn(levels, lo, hi) {
   const inBand = levels.filter((l) => l.price >= lo && l.price <= hi);
   if (!inBand.length) return null;
   let best = inBand[0];
-  for (const l of inBand) if (l.usd > best.usd) best = l;
-  const sizes = inBand.map((l) => l.usd).sort((a, b) => a - b);
-  const m = sizes.length;
-  const median = m % 2 ? sizes[(m - 1) / 2] : (sizes[m / 2 - 1] + sizes[m / 2]) / 2;
-  return { price: best.price, usd: best.usd, size: best.size, x: median > 0 ? best.usd / median : null, levels: m };
+  let total = 0;
+  for (const l of inBand) { total += l.usd; if (l.usd > best.usd) best = l; }
+  return { price: best.price, usd: best.usd, size: best.size, share: total > 0 ? best.usd / total : null, levels: inBand.length };
 }
 
 /**
  * Read of a book: best bid / ask, mid, spread (price and basis points), the dollar balance of resting bids vs asks
  * within ±`band` (0.5%) of the mid (buyPct + sellPct = 1; 0.5 each when empty), and the biggest level ("wall") on each
- * side within `wallBand` (1%) — with `x` = how many times the side's median level it is. `reach` is how far the book
- * data extends from the mid on its thinner side; `complete` / `wallsComplete` say whether it covers each band.
+ * side within `wallBand` (1%) — with `share` = its part of all that side's dollars in the band. `reach` is how far the
+ * book data extends from the mid on its thinner side; `complete` / `wallsComplete` say whether it covers each band.
  */
 export function bookStats(book, { band = 0.005, wallBand = 0.01 } = {}) {
   if (!book || !book.bids || !book.asks || !book.bids.length || !book.asks.length) return null;

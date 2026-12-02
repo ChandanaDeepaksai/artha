@@ -7,7 +7,7 @@ import { todayStr, periodFor, startOfWeek, advanceByFrequency, nextMonthlyDate, 
 import { setCurrency, money, pct, plural } from '../lib/format.js';
 import { derive, netWorth, summarize, inRange } from '../core/analytics.js';
 import { generateInsights } from '../core/insights.js';
-import { suggestKeyword, recategorize, stripPrivate } from '../core/categorize.js';
+import { suggestKeyword, recategorize, stripPrivate, learnPolicy, linkCardPayments, NOT_CARD_BILL_TAG } from '../core/categorize.js';
 import { connectAndroid, readSmsHistory } from '../lib/android.js';
 import { brokerById, valueHoldings, quoteSymbol } from '../core/holdings.js';
 
@@ -184,6 +184,8 @@ function applyLoaded(data) {
   setCurrency(p.currency || 'INR', p.locale || undefined);
   setData({ ...EMPTY, ...data, transactions: sortTx(data.transactions || []), phase: 'ready', error: null });
   scheduleSnapshot();
+  // Card bills paid through an app (Amazon Pay, CRED…) that were counted as spending: fix the safe ones.
+  setTimeout(() => { linkCardBills({ days: 60 }).catch((e) => console.warn('card bills', e)); }, 0);
 }
 
 function resetToAuth() {
@@ -302,6 +304,7 @@ export async function addTransaction(draft, { silent = false } = {}) {
   try {
     await repo.insert('transactions', row);
     if (row.affects_balance !== false && (row.account_id || row.to_account_id)) await refreshAccounts();
+    linkCardBills({ days: 10 }).catch((e) => console.warn('card bills', e));
     if (!silent) {
       if (!budgetCheck(row)) toast(`${row.type === 'income' ? 'Income' : row.type === 'transfer' ? 'Transfer' : 'Expense'} of ${money(row.amount)} saved`, { tone: 'success', icon: 'check_circle' });
     }
@@ -323,6 +326,7 @@ export async function addTransactions(drafts) {
     const ids = new Set(inserted.map((r) => r.id));
     setData({ transactions: sortTx([...fresh.filter((r) => ids.has(r.id)), ...state.transactions]) });
     if (fresh.some((r) => r.affects_balance !== false)) await refreshAccounts();
+    await linkCardBills({ days: 400 }).catch((e) => console.warn('card bills', e));
     return { inserted: inserted.length, skipped: rows.length - inserted.length };
   } catch (e) {
     fail(e, 'Import failed');
@@ -439,16 +443,69 @@ export const deleteRule = (id) => removeRow('rules', id, 'Rule deleted');
 
 /** Remember "merchant → category" and optionally re-categorise past transactions. */
 export async function learnRule(merchant, categoryId, { applyToPast = true } = {}) {
+  // Never for payment apps (Amazon Pay, Paytm…), phone numbers or UPI IDs: one rule can't be right there.
+  if (!learnPolicy(merchant).allowed) return;
   const keyword = suggestKeyword(merchant);
   if (!keyword) return;
   const existing = state.rules.find((r) => !r.is_default && String(r.pattern).toLowerCase() === keyword);
   if (existing) await saveRow('rules', { ...existing, category_id: categoryId });
   else await saveRow('rules', { pattern: keyword, category_id: categoryId, priority: 10, is_default: false });
+  const catName = state.categories.find((c) => c.id === categoryId)?.name;
   if (applyToPast) {
     const changes = recategorize(state.transactions, state.rules, state.categories, { onlyUncategorized: false, merchant });
     await bulkUpdateTransactions(changes);
-    toast(`Got it — "${merchant}" will always go to ${state.categories.find((c) => c.id === categoryId)?.name}${changes.length ? ` (${changes.length} updated)` : ''}`, { tone: 'success', icon: 'auto_awesome', duration: 5000 });
+    toast(`Got it — "${merchant}" will always go to ${catName}${changes.length ? ` (${changes.length} past ${changes.length === 1 ? 'transaction' : 'transactions'} updated)` : ''}`, { tone: 'success', icon: 'auto_awesome', duration: 5000 });
+  } else {
+    toast(`Got it — new "${merchant}" payments will go to ${catName}`, { tone: 'success', icon: 'auto_awesome', duration: 4000 });
   }
+}
+
+/** How many past transactions "Always categorise <merchant> as <category>" would change. */
+export function learnImpact(merchant, categoryId, { exceptId = null } = {}) {
+  if (!merchant || !categoryId || !learnPolicy(merchant).allowed) return 0;
+  const keyword = suggestKeyword(merchant);
+  if (!keyword) return 0;
+  const rules = [...state.rules.filter((r) => r.is_default || String(r.pattern).toLowerCase() !== keyword), { id: '_preview', pattern: keyword, category_id: categoryId, priority: 10, is_default: false }];
+  return recategorize(state.transactions.filter((t) => t.id !== exceptId), rules, state.categories, { onlyUncategorized: false, merchant }).length;
+}
+
+/**
+ * Credit card bills paid from a bank account / through an app that were counted as spending, paired with
+ * the card's own "payment received" SMS: turn the safe ones into Credit Card Bill transfers.
+ * days: only look at the last N days. Returns the number of transactions changed.
+ */
+export async function linkCardBills({ days = 60, silent = false } = {}) {
+  if (!repo || state.phase !== 'ready') return 0;
+  const from = addDays(today(), -Math.max(1, days));
+  const recent = state.transactions.filter((t) => t.date >= addDays(from, -3));
+  const ids = new Set(recent.filter((t) => t.date >= from).map((t) => t.id));
+  const found = linkCardPayments(recent, state.categories, state.accounts, { ids });
+  if (!found.length) return 0;
+  await bulkUpdateTransactions(found.map((c) => ({ id: c.id, ...c.patch })), {
+    message: silent ? undefined : found.length === 1
+      ? `Marked a credit card bill as a transfer, not spending — ${found[0].reason}`
+      : `Marked ${found.length} credit card bill payments as transfers, not spending`,
+  });
+  return found.length;
+}
+
+/** One tap from review: "yes, this was my credit card bill" (a transfer out of the bank, not spending). */
+export async function markCardBill(tx) {
+  const cc = state.categories.find((c) => c.key === 'cc_bill' && !c.archived);
+  if (!tx || !cc) return;
+  const onCard = tx.account_id && (state.accounts.find((a) => a.id === tx.account_id) || {}).type === 'credit_card';
+  // Bank side: money leaves the bank (the card's own SMS records the card side). Card side: money into the card.
+  const patch = onCard ? { type: 'transfer', category_id: cc.id, account_id: null, to_account_id: tx.account_id } : { type: 'transfer', category_id: cc.id, to_account_id: null };
+  await updateTransaction(tx.id, patch, { silent: true });
+  toast(`${money(tx.amount)} to ${tx.merchant || 'card'} is now a credit card bill — no longer counted as spending`, { tone: 'success', icon: 'credit_score' });
+}
+
+/** "No, this really was spending": stop asking about it. */
+export async function markNotCardBill(tx) {
+  if (!tx) return;
+  const tags = Array.isArray(tx.tags) ? tx.tags : [];
+  if (tags.includes(NOT_CARD_BILL_TAG)) return;
+  await updateTransaction(tx.id, { tags: [...tags, NOT_CARD_BILL_TAG] }, { silent: true });
 }
 
 export async function applyRulesToUncategorized() {
@@ -525,6 +582,31 @@ export async function updateSettings(patch) {
   const settings = { ...((state.profile && state.profile.settings) || {}), ...patch };
   await updateProfile({ settings }, { silent: true });
 }
+/** Reload the profile (e.g. to see the last forwarded bank email in Settings). Cloud only. */
+export async function refreshProfile() {
+  if (!repo || typeof repo.fetchProfile !== 'function') return;
+  try {
+    const profile = await repo.fetchProfile();
+    if (profile) setData({ profile: { ...state.profile, ...profile } });
+  } catch (e) {
+    fail(e, 'Could not refresh');
+  }
+}
+
+/** Create (or replace) the private email-forwarding address token: u-<token>@<EMAIL_INGEST_DOMAIN>. */
+export async function makeEmailAddress() {
+  const email_token = randomToken(12); // 24 hex chars (96 bits)
+  try {
+    const profile = await repo.updateProfile({ email_token });
+    setData({ profile: { ...state.profile, ...profile, email_token } });
+    toast('Your forwarding address is ready — copy it into Gmail or Outlook', { tone: 'success', icon: 'alternate_email' });
+  } catch (e) {
+    console.error(e);
+    const needsMigration = /email_token|email_status/.test(String(e && e.message));
+    toast(needsMigration ? 'Email capture needs the latest database update — run supabase/migrations/20261204_email_capture.sql' : (e && e.message) || 'Could not create the address', { tone: 'error', icon: 'error' });
+  }
+}
+
 export async function regenerateToken() {
   const token = await repo.regenerateToken();
   setData({ profile: { ...state.profile, ingest_token: token } });

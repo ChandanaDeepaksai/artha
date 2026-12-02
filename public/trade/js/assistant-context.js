@@ -23,7 +23,17 @@ let desk = { asset: null };
 export function setAssistantChart(asset, resolution, candles) { chart = { asset, resolution, candles }; }
 
 /** The Terminal also reports its key levels and order-book read (one market at a time) for "where's support?" or "who's buying?". */
-export function setAssistantDesk(asset, patch) { desk = desk.asset === asset ? { ...desk, ...patch } : { asset, ...patch }; }
+export function setAssistantDesk(asset, patch) {
+  const at = Date.now();
+  const stamped = Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v ? { ...v, at } : v]));
+  desk = desk.asset === asset ? { ...desk, ...stamped } : { asset, ...stamped };
+}
+/** A Terminal read for the context while it is recent enough to trust (the Terminal may have been closed since). */
+function deskRead(v, maxAgeMs) {
+  if (!v || Date.now() - v.at > maxAgeMs) return null;
+  const { at, ...rest } = v;
+  return { asset: desk.asset, ...rest, ageSec: Math.round((Date.now() - at) / 1000) };
+}
 
 export function tradeContext() {
   const s = getT();
@@ -76,8 +86,8 @@ export function tradeContext() {
     stats: { trades: stats.trades, winRate: r2(stats.winRate), totalPnl: r2(stats.totalPnl), profitFactor: Number.isFinite(stats.profitFactor) ? r2(stats.profitFactor) : null, maxDrawdown: r2(stats.maxDrawdown), avgR: r2(stats.avgR), bySource },
     markets: Object.fromEntries(ASSETS.map((a) => { const t = s.tickers[a] || {}; return [a, { price: t.mark || null, change24h: t.change != null ? Math.round(t.change * 10000) / 10000 : null, funding: t.funding ?? null }]; })),
     selected,
-    keyLevels: desk.levels ? { asset: desk.asset, ...desk.levels } : null,
-    orderBook: desk.book ? { asset: desk.asset, ...desk.book } : null,
+    keyLevels: deskRead(desk.levels, 30 * 60000),
+    orderBook: deskRead(desk.book, 90000),
     news: s.news.items.slice(0, 10).map((n) => ({ title: n.title, source: n.source, ago: n.published ? ago(n.published) : null, assets: n.assets, sentiment: n.sentimentLabel, impact: n.impact, effect: n.effect })),
     mood: mood ? { overall: { label: mood.overall.label, score: r2(mood.overall.score) }, byAsset: Object.fromEntries(Object.entries(mood.byAsset || {}).map(([k, v]) => [k, { label: v.label, score: r2(v.score), count: v.count }])) } : null,
     signals: s.tweets.slice(0, 6).map((t) => ({ author: `@${t.author}`, ago: ago(t.tweet_at || t.created_at), summary: t.analysis && t.analysis.summary, decision: t.decision })),

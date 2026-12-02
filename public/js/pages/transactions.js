@@ -97,14 +97,17 @@ export function Transactions() {
   const anyFilter = q || type !== 'all' || category || account || method;
 
   return html`<div class="page">
-    ${(D.uncategorized > 0 || D.unlinkedAccounts > 0) && html`<div class="triage-strip" data-test="tx-triage-strip">
+    ${D.reviewCount > 0 && html`<div class="triage-strip" data-test="tx-triage-strip">
       <${Icon} name="auto_awesome" />
-      <span class="grow"><b>Needs review:</b> ${[
-        D.uncategorized > 0 ? `${plural(D.uncategorized, 'uncategorised transaction')}` : '',
-        D.unlinkedAccounts > 0 ? `${plural(D.unlinkedAccounts, 'missing account')}` : '',
-      ].filter(Boolean).join(' · ')}.</span>
-      ${D.uncategorized > 0 && category !== 'none' && html`<${Button} variant="ghost" size="sm" onClick=${() => setQuery({ category: 'none', range: 'all' })}>Filter<//>`}
-      <${Button} size="sm" icon="bolt" onClick=${() => openModal('review')}>Quick review (${D.uncategorized + D.unlinkedAccounts})<//>
+      <span class="t-text"><b>Needs review:</b> ${[
+        D.cardBillChecks.length > 0 ? `${plural(D.cardBillChecks.length, 'possible card bill')} counted as spending` : '',
+        D.uncategorized > 0 ? `${D.uncategorized} uncategorised` : '',
+        D.unlinkedAccounts > 0 ? `${D.unlinkedAccounts} without an account` : '',
+      ].filter(Boolean).join(' · ')}</span>
+      <div class="t-actions">
+        ${D.uncategorized > 0 && category !== 'none' && html`<${Button} variant="ghost" size="sm" icon="filter_list" onClick=${() => setQuery({ category: 'none', range: 'all' })}>Show uncategorised<//>`}
+        <${Button} size="sm" icon="bolt" onClick=${() => openModal('review')}>Quick review (${D.reviewCount})<//>
+      </div>
     </div>`}
     <${Card} class="pad-0" style="padding:18px 18px 8px">
       <div class="toolbar">
@@ -113,19 +116,19 @@ export function Transactions() {
           <input ref=${searchRef} id="tx-search" class="input" placeholder="Search merchant, note, category, amount…" value=${q} onInput=${(e) => setQuery({ q: e.currentTarget.value })} />
           ${q && html`<button class="icon-btn sm clear" aria-label="Clear search" onClick=${() => setQuery({ q: null })}><${Icon} name="close" /></button>`}
         </div>
-        <select class="select" style="width:auto;min-width:150px" value=${range} onChange=${(e) => setQuery({ range: e.currentTarget.value })} aria-label="Date range">
+        <select class="select" value=${range} onChange=${(e) => setQuery({ range: e.currentTarget.value })} aria-label="Date range">
           ${RANGES.map((r) => html`<option value=${r.value}>${r.value === 'period' ? periodLabel(D.period) : r.label}</option>`)}
         </select>
-        <select class="select" style="width:auto;min-width:170px" value=${category} onChange=${(e) => setQuery({ category: e.currentTarget.value })} aria-label="Category">
+        <select class="select" value=${category} onChange=${(e) => setQuery({ category: e.currentTarget.value })} aria-label="Category">
           <option value="">All categories</option>
           <option value="none">Uncategorised</option>
           ${activeCats.map((c) => html`<option value=${c.id}>${c.name}</option>`)}
         </select>
-        <select class="select hide-sm" style="width:auto;min-width:150px" value=${account} onChange=${(e) => setQuery({ account: e.currentTarget.value })} aria-label="Account">
+        <select class="select hide-sm" value=${account} onChange=${(e) => setQuery({ account: e.currentTarget.value })} aria-label="Account">
           <option value="">All accounts</option>
           ${s.accounts.filter((a) => !a.archived).map((a) => html`<option value=${a.id}>${a.name}</option>`)}
         </select>
-        <select class="select hide-sm" style="width:auto;min-width:140px" value=${method} onChange=${(e) => setQuery({ method: e.currentTarget.value })} aria-label="Payment method">
+        <select class="select hide-sm" value=${method} onChange=${(e) => setQuery({ method: e.currentTarget.value })} aria-label="Payment method">
           <option value="">Any method</option>
           <option value="sms">Auto-captured (SMS)</option>
           <option value="upi">UPI</option><option value="card">Card</option><option value="cash">Cash</option><option value="netbanking">Net banking</option><option value="auto_debit">Auto-debit</option>

@@ -200,6 +200,7 @@ function Topbar({ path, route }) {
       ${path === '/transactions' && html`<${Button} variant="secondary" icon="download" class="hide-sm" onClick=${() => openModal('import')}>Import<//>`}
       ${path === '/portfolio' && html`<${Button} variant="secondary" icon="add_card" class="hide-sm" onClick=${() => openModal('account')}>Add account<//>`}
       <${AddMenu} />
+      <button type="button" class="ai-top" aria-label="Ask Artha AI" title="Ask Artha AI" onClick=${() => window.dispatchEvent(new CustomEvent('artha:ask'))}><${Icon} name="auto_awesome" /></button>
     </div>
   </header>`;
 }
@@ -252,7 +253,7 @@ function useAndroidCapture(s) {
       if (d.type !== 'permission' || !d.sms) return;
       const on = !!d.sms.receive;
       if (on && !prevReceive.current && !offerHistory()) toast('Auto-capture is on for this phone', { tone: 'success', icon: 'bolt' });
-      if (!on && prevReceive.current !== false) toast('SMS access is off, so capture is paused. Turn it on in Settings → SMS auto-capture.', { tone: 'warn', icon: 'sms', duration: 7000 });
+      if (!on && prevReceive.current !== false) toast('SMS access is off, so capture is paused. Turn it on in Settings → Auto-capture (SMS & email).', { tone: 'warn', icon: 'sms', duration: 7000 });
       prevReceive.current = on;
     });
   }, [s.mode, token]);
@@ -292,7 +293,7 @@ function Shell() {
     ${s.recovery && s.mode === 'cloud' && html`<${RecoveryModal} />`}
     <${DialogHost} />
     <${Toasts} />
-    <${Assistant} app="artha" title="Artha AI" endpoint="api/chat" getContext=${arthaContext} getSuggestions=${arthaSuggestions} getToken=${arthaToken} />`;
+    <${Assistant} app="artha" title="Artha AI" endpoint="api/chat" getContext=${arthaContext} getSuggestions=${arthaSuggestions} getToken=${arthaToken} dockOnMobile />`;
 }
 
 function Boot({ text = 'Loading your money…' }) {

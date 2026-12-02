@@ -166,7 +166,7 @@ function DrawdownPanel({ dd, basis }) {
         ${stat('Max drawdown', ddText(m.dd), m.dd > 0 ? `${fmtDay(m.peakAt)} → ${fmtDay(m.at)} · ${m.recovered ? `back in ${daysText(m.recoveryDays)}` : 'not recovered yet'}` : 'never below a peak', m.dd > 0 ? 'down' : '')}
         ${stat('Now', ddText(cur.dd), cur.dd > 0 ? `needs +${pctText(cur.toRecover)} to get back` : 'at a new high', cur.dd > 0 ? 'down' : 'up')}
         ${stat('Days since peak', cur.underwater ? String(Math.floor(cur.daysSincePeak)) : '0', cur.underwater ? `peak ${fmtUsd(cur.peak, { dp: 0 })} on ${fmtDay(cur.peakAt)}` : 'you’re at the peak')}
-        ${stat('Longest underwater', dd.longest.days > 0 ? daysText(dd.longest.days) : '—', dd.longest.days > 0 ? `${fmtDay(dd.longest.from)} → ${dd.longest.ongoing ? 'still below' : fmtDay(dd.longest.to)}` : 'no dips yet')}
+        ${stat('Longest dip', dd.longest.days > 0 ? daysText(dd.longest.days) : '—', dd.longest.days > 0 ? `${fmtDay(dd.longest.from)} → ${dd.longest.ongoing ? 'still below' : fmtDay(dd.longest.to)}` : 'no dips yet')}
       </div>
       <p class="mk-note dd-note">${drawdownMeaning(dd)}</p>
     </div>` : html`<${Empty} icon="trending_down" title="No drawdowns to chart yet">The underwater chart — how far you are below your best equity — appears after your first closed trades.<//>`}
@@ -215,7 +215,7 @@ function FanChart({ mc, start }) {
   const area = (a, b) => `${line(a)}${mc.bands.slice().reverse().map((p) => `L${f1(x(p.t))},${f1(y(p[b]))}`).join('')}Z`;
   const ax = money ? niceTicks(lo * start, hi * start, 4) : niceTicks((lo - 1) * 100, (hi - 1) * 100, 4);
   const ticks = ax.ticks.map((v) => ({ v: money ? v / start : 1 + v / 100, label: money ? usdAxis(ax.step)(v) : `${v > 0 ? '+' : v < 0 ? MINUS : ''}${Math.abs(v).toFixed(ax.step >= 1 ? 0 : 1)}%` }));
-  const xt = [0, 0.25, 0.5, 0.75, 1].map((k) => Math.round(k * N));
+  const xt = (W < 520 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((k) => Math.round(k * N));
   const val = (v) => (money ? fmtUsd(v * start, { dp: 0 }) : signedPct(v - 1));
   const hb = hover != null ? mc.bands[hover] : null;
   const onMove = (e) => {
@@ -254,7 +254,7 @@ function KellyScale({ k, riskPct }) {
   const gapQH = at(k.half) - at(k.quarter);
   const gapHF = at(k.full) - at(k.half);
   return html`<div class="rl-ks" aria-hidden="true">
-    <div class="rl-ks-you" style=${`left:${p(you)}`}>You ${riskText(riskPct)}</div>
+    <div class=${`rl-ks-you${at(you) < 7 ? ' l' : at(you) > 93 ? ' r' : ''}`} style=${`left:${p(you)}`}>You ${riskText(riskPct)}</div>
     <div class="rl-ks-track">
       <i class="z1" style=${`left:0;width:${p(k.quarter)}`}></i>
       <i class="z2" style=${`left:${p(k.quarter)};width:${(gapQH).toFixed(2)}%`}></i>
@@ -405,7 +405,7 @@ export default function Performance() {
     </div>
     <div class="grid mt-14">
       <div class="s8"><${Panel} title="Equity curve" icon="show_chart" class="mk-fill" action=${html`<${Badge} tone=${mode === 'live' ? 'down' : 'gold'}>${mode}<//>`}>
-        <div class="panel-body">${curve.length >= 2 ? html`<${MiniChart} points=${curve} kind="area" height=${300} />` : html`<${Empty} icon="show_chart" title="Not enough history yet">The curve appears after your first closed trades.<//>`}</div>
+        <div class="panel-body">${curve.length >= 2 ? html`<${MiniChart} points=${curve} kind="area" height=${336} />` : html`<${Empty} icon="show_chart" title="Not enough history yet">The curve appears after your first closed trades.<//>`}</div>
       <//></div>
       <div class="s4"><${DrawdownPanel} dd=${dd} basis=${dd.basis} /></div>
       <div class="s8"><${Panel} title="Daily P&L" icon="bar_chart" class="mk-fill">

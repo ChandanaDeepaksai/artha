@@ -116,8 +116,8 @@ button.ob-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 
 /* ------------------------------------------------------------------ responsive */
 @media (max-width: 1200px) and (min-width: 761px) {
-  /* One column: keep the book, tape and level list at a readable width. */
-  .ob-ladder, .ob-tape, .ob-walls, .kl-list { max-width: 560px; }
+  /* One column: keep the book, tape and level list at a readable width instead of stretching across the page. */
+  .ob-body, .kl-body { max-width: 640px; }
 }
 @media (max-width: 400px) {
   .kl-row { grid-template-columns: 8px auto minmax(0, 1fr) auto 50px; gap: 6px; }

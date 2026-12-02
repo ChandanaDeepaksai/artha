@@ -357,6 +357,26 @@ export async function saveSettings(patch) {
   setT({ settings: { ...next, risk: mergeRisk(next.risk) } });
 }
 
+export const KILL_SWITCH_CONFIRM = {
+  title: 'Activate the kill switch?',
+  body: 'Closes every trade ARTHA opened (at market), cancels ARTHA\u2019s resting orders and blocks new trades until you release it. Positions and orders you opened yourself on Delta are not touched \u2014 close those on Delta.',
+  confirmLabel: 'Stop ARTHA trading',
+  danger: true,
+};
+
+/** Turn the kill switch on and tell the user exactly what is still exposed. */
+export async function activateKillSwitch() {
+  const res = await runCommand('kill_switch', { on: true });
+  const left = (res && Array.isArray(res.unresolved)) ? res.unresolved : [];
+  if (left.length) {
+    const list = left.map((u) => `${u.asset} ${u.side} (${u.reason})`).join('; ');
+    toast(`Kill switch ON, but ${left.length} ARTHA trade(s) could not be closed: ${list}. Close them on Delta now.`, { tone: 'bad', duration: 15000 });
+  } else {
+    toast('Kill switch on \u2014 all ARTHA trades closed or cancelled. Your own Delta positions were not touched.', { tone: 'good' });
+  }
+  return res;
+}
+
 export async function runCommand(type, payload, { success, quiet } = {}) {
   try {
     const res = await command(type, payload);

@@ -4,7 +4,7 @@
 import { html, render, useState, useEffect, cx, useKey } from '../js/lib/ui.js';
 import { useRoute, navigate } from '../js/lib/router.js';
 import { Brand, Icon, Button, Field, Modal, Logo, Avatar } from '../js/components/common.js';
-import { Assistant } from '../js/components/assistant.js';
+import { Assistant, askAssistant } from '../js/components/assistant.js';
 import { useL, getL, bootLife, openModal, closeModal, dismissToast, signIn, signOut, accessToken, resetDemo } from './store.js';
 
 export function Kpi({ label, value, sub, icon, tone = '' }) {
@@ -168,6 +168,7 @@ function Shell({ cfg }) {
           <div class="topbar-actions">
             ${actions}
             ${cfg.primaryAction && html`<${Button} icon=${cfg.primaryAction.icon || 'add'} class="hide-sm" onClick=${() => cfg.primaryAction.run()} title=${`${cfg.primaryAction.label} (N)`}>${cfg.primaryAction.label}<span class="kbd">N</span><//>`}
+            <button type="button" class="ai-top" aria-label=${`Ask Artha ${cfg.name} AI`} title=${`Ask Artha ${cfg.name} AI`} onClick=${() => askAssistant()}><${Icon} name="auto_awesome" /></button>
           </div>
         </header>
         <div class="page">
@@ -193,6 +194,7 @@ function Shell({ cfg }) {
       placeholder=${cfg.ai.placeholder || `Ask about your ${cfg.name.toLowerCase()}…`}
       intro=${cfg.ai.intro || `Ask anything about your ${cfg.name.toLowerCase()} data.`}
       fine=${cfg.ai.footnote || ''}
+      dockOnMobile
     />`;
 }
 

@@ -109,7 +109,7 @@ function whyOffline(e) {
  * getToken() → Promise<string|null>; optional: localAnswerFn(question, context) (offline brain), prompts, placeholder, intro,
  * subtitle, fine (the small print).
  */
-export function Assistant({ app, title = 'Artha AI', endpoint, getContext, getSuggestions, getToken, localAnswerFn, prompts: promptList, placeholder, intro, subtitle, fine }) {
+export function Assistant({ app, title = 'Artha AI', endpoint, getContext, getSuggestions, getToken, localAnswerFn, prompts: promptList, placeholder, intro, subtitle, fine, dockOnMobile = false }) {
   const storeKey = `artha.ai.${app}.v1`;
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState(() => { try { return JSON.parse(sessionStorage.getItem(storeKey) || '[]'); } catch { return []; } });
@@ -173,7 +173,7 @@ export function Assistant({ app, title = 'Artha AI', endpoint, getContext, getSu
   const onKeyDown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(); } };
 
   return html`<${Fragment}>
-    ${!open && html`<button class="ai-fab" onClick=${() => setOpen(true)} aria-label=${`Open ${title}`} title=${`${title} — ask anything`}><${Ico} name="auto_awesome" /><span class="ai-fab-label">Ask AI</span></button>`}
+    ${!open && html`<button class=${dockOnMobile ? 'ai-fab docked-sm' : 'ai-fab'} onClick=${() => setOpen(true)} aria-label=${`Open ${title}`} title=${`${title} — ask anything`}><${Ico} name="auto_awesome" /><span class="ai-fab-label">Ask AI</span></button>`}
     ${open && html`<section class="ai-panel" role="dialog" aria-label=${title}>
       <header class="ai-head">
         <span class="ai-logo"><${Ico} name="auto_awesome" /></span>
