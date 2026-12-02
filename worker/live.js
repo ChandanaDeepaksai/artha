@@ -235,7 +235,9 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     try {
       await delta.put('/v2/orders/bracket', { id: plan.orders && plan.orders.entry, product_id: m.productId, product_symbol: m.symbol, bracket_stop_loss_price: stop, bracket_stop_trigger_method: 'mark_price' });
     } catch (e) {
-      // Position-level bracket (after the entry filled)
+      // Only a definite "bracket not found" response permits the position-level fallback.
+      // A timeout/network failure is ambiguous: the PUT may already have succeeded.
+      if (!/bracket order not found|not found|404/i.test(String(e && e.message))) throw e;
       await delta.post('/v2/orders/bracket', {
         product_id: m.productId,
         product_symbol: m.symbol,
@@ -284,6 +286,22 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
       }
     }
     const bySymbol = Object.fromEntries(positions.map((p) => [p.product_symbol || (p.product && p.product.symbol), p]));
+    const activePlans = plans.filter((p) => p.mode === 'live' && ['placed', 'open'].includes(p.status));
+    const activeBySymbol = new Map();
+    for (const plan of activePlans) {
+      const symbol = MARKETS[plan.asset] && MARKETS[plan.asset].symbol;
+      if (!symbol) throw new Error(`Live plan ${plan.id} has an unknown market; reconciliation aborted`);
+      const list = activeBySymbol.get(symbol) || [];
+      list.push(plan);
+      activeBySymbol.set(symbol, list);
+    }
+    for (const [symbol, list] of activeBySymbol) {
+      if (list.length > 1) throw new Error(`Multiple active ARTHA plans exist for ${symbol}; exchange position ownership is ambiguous and reconciliation is locked`);
+      const position = bySymbol[symbol];
+      if (position && Number(position.size) !== 0 && Math.sign(Number(position.size)) !== dirOf(list[0].side)) {
+        throw new Error(`Delta ${symbol} position side conflicts with the active ARTHA plan; reconciliation is locked`);
+      }
+    }
     const events = [];
     const updated = [];
     for (const plan of plans.filter((p) => p.mode === 'live' && (p.status === 'placed' || p.status === 'open'))) {
