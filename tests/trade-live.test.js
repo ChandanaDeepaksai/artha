@@ -15,9 +15,10 @@ function fakeExchange(price = 60000) {
   let oid = 0;
   const symOf = (id) => Object.values(MARKETS).find((m) => String(m.productId) === String(id)).symbol;
   const ex = {
-    calls, pos, fills, price, failPut: false, failGetPath: null, env: 'testnet', authed: true,
+    calls, pos, fills, price, failPut: false, failLeverage: false, failGetPath: null, env: 'testnet', authed: true,
     async post(path, body) {
       calls.push(['POST', path, body]);
+      if (path.includes('/orders/leverage') && ex.failLeverage) throw new Error('simulated leverage failure');
       if (path !== '/v2/orders') return { ok: true };
       const id = ++oid;
       if (body.order_type !== 'market_order') return { id, unfilled_size: body.size, average_fill_price: null, state: 'open' };
@@ -67,6 +68,16 @@ const tests = [
     eq(r.plan.status, 'open');
     eq(r.plan.entry_fill, 60000);
     eq(r.plan.orders.tps.length, 2);
+  } },
+  { name: 'entry is blocked when Delta does not confirm requested leverage', async fn() {
+    const ex = fakeExchange();
+    ex.failLeverage = true;
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.execute(plan(), 60000, DEFAULT_RISK); }
+    catch (e) { failed = /leverage failure/.test(e.message); }
+    ok(failed, 'leverage failure must abort the entry');
+    eq(orders(ex).length, 0, 'no order sent after leverage setup failed');
   } },
   { name: 'limit entry rests; sync opens it when the position appears and places targets', async fn() {
     const ex = fakeExchange();
