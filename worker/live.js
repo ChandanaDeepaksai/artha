@@ -277,6 +277,12 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     for (const [name, rows] of [['positions', positions], ['orders', orders], ['wallet balances', wallet]]) {
       if (!Array.isArray(rows)) throw new Error(`Delta ${name} response is invalid; live reconciliation aborted`);
     }
+    for (const p of positions) {
+      const rawSize = p && p.size;
+      if (!p || rawSize == null || rawSize === '' || !Number.isFinite(Number(rawSize)) || !(p.product_symbol || (p.product && p.product.symbol))) {
+        throw new Error('Delta positions contain a malformed row; live reconciliation aborted');
+      }
+    }
     const bySymbol = Object.fromEntries(positions.map((p) => [p.product_symbol || (p.product && p.product.symbol), p]));
     const events = [];
     const updated = [];
@@ -313,14 +319,22 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
         updated.push(next);
       }
     }
-    const usd = wallet.find((w) => /USD/.test(w.asset_symbol || '')) || wallet[0] || {};
+    const usd = wallet.find((w) => String(w.asset_symbol || '').toUpperCase() === 'USD');
+    if (!usd || usd.balance == null || usd.balance === '' || !Number.isFinite(Number(usd.balance)) || !(Number(usd.balance) > 0)) {
+      throw new Error('Delta USD wallet balance is missing or invalid; live reconciliation aborted');
+    }
+    if (usd.available_balance == null || usd.available_balance === '' || !Number.isFinite(Number(usd.available_balance)) || Number(usd.available_balance) < 0) {
+      throw new Error('Delta USD available balance is missing or invalid; live reconciliation aborted');
+    }
     const unrealized = positions.reduce((a, p) => a + (Number(p.unrealized_pnl) || 0), 0);
+    const equity = Number(usd.balance) + unrealized;
+    if (!Number.isFinite(equity) || !(equity > 0)) throw new Error('Delta account equity is invalid; live reconciliation aborted');
     return {
       plans: updated,
       events,
       state: {
-        equity: Number(usd.balance) + (unrealized || 0) || Number(usd.balance) || 0,
-        available: Number(usd.available_balance) || null,
+        equity,
+        available: Number(usd.available_balance),
         unrealized,
         positions: positions.map((p) => ({ symbol: p.product_symbol, size: Number(p.size), entry: Number(p.entry_price), liq: Number(p.liquidation_price) || null, margin: Number(p.margin) || null, upnl: Number(p.unrealized_pnl) || null })),
         orders: orders.map((o) => ({ id: o.id, symbol: o.product_symbol, side: o.side, size: o.size, type: o.order_type, stop: o.stop_order_type, price: o.limit_price || o.stop_price, state: o.state })),
