@@ -286,6 +286,52 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
       }
     }
     const bySymbol = Object.fromEntries(positions.map((p) => [p.product_symbol || (p.product && p.product.symbol), p]));
+    const events = [];
+    const preUpdated = new Map();
+    // Resolve ambiguous entry POST outcomes by Delta's stable client order ID.
+    // A lookup failure or missing order is NOT proof that the POST was rejected.
+    for (const plan of plans.filter((p) => p.mode === 'live' && p.status === 'placed' && p.orders && p.orders.submission_unknown && p.orders.entry_client_id)) {
+      try {
+        const order = await delta.get(`/v2/orders/client_order_id/${encodeURIComponent(plan.orders.entry_client_id)}`);
+        if (!order || order.id == null || order.size == null || order.unfilled_size == null || order.unfilled_size === '' || !Number.isFinite(Number(order.size)) || !Number.isFinite(Number(order.unfilled_size)) || Number(order.size) < 1 || Number(order.unfilled_size) < 0 || Number(order.unfilled_size) > Number(order.size)) {
+          events.push({ kind: 'risk', message: `Entry ${plan.asset} remains unresolved: Delta returned no valid order details for client id ${plan.orders.entry_client_id}; no retry was sent.` });
+          continue;
+        }
+        const state = String(order.state || '').toLowerCase();
+        if (!['open', 'pending', 'closed', 'cancelled'].includes(state)) {
+          events.push({ kind: 'risk', message: `Entry ${plan.asset} remains unresolved: unexpected Delta order state ${state || '(missing)'}; no retry was sent.` });
+          continue;
+        }
+        const next = {
+          ...plan,
+          orders: { ...plan.orders, entry: order.id, submission_unknown: false, entry_order_state: state },
+          notes: state === 'open' || state === 'pending'
+            ? 'Entry order found on Delta and is being monitored.'
+            : 'Entry submission reconciled with Delta; waiting for position snapshot before changing plan status.',
+          updated_at: iso(),
+        };
+        if (state === 'cancelled' && Number(order.size) === Number(order.unfilled_size)) {
+          next.status = 'cancelled';
+          next.close_reason = 'exchange_entry_cancelled';
+          next.closed_at = iso();
+          events.push({ kind: 'cancel', message: `Delta confirms unfilled entry order for ${plan.asset} was cancelled.` });
+        } else {
+          const filled = Number(order.size) - Number(order.unfilled_size);
+          if (filled > 0 && !(Number(order.average_fill_price) > 0)) {
+            events.push({ kind: 'risk', message: `Entry ${plan.asset} has a reported fill but no valid average fill price; reconciliation remains locked.` });
+            continue;
+          }
+          if (filled > 0) {
+            next.orders.entry_filled_size = filled;
+            next.orders.entry_average_fill_price = Number(order.average_fill_price);
+          }
+          events.push({ kind: 'info', message: `Delta entry order ${order.id} reconciled (${state}); waiting for the position snapshot. No replacement order was sent.` });
+        }
+        preUpdated.set(plan.id, next);
+      } catch (e) {
+        events.push({ kind: 'risk', message: `Entry ${plan.asset} client-order lookup failed: ${e.message}. Outcome remains unknown; no retry was sent.` });
+      }
+    }
     const activePlans = plans.filter((p) => p.mode === 'live' && ['placed', 'open'].includes(p.status));
     const activeBySymbol = new Map();
     for (const plan of activePlans) {
@@ -302,9 +348,10 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
         throw new Error(`Delta ${symbol} position side conflicts with the active ARTHA plan; reconciliation is locked`);
       }
     }
-    const events = [];
     const updated = [];
-    for (const plan of plans.filter((p) => p.mode === 'live' && (p.status === 'placed' || p.status === 'open'))) {
+    for (const originalPlan of plans.filter((p) => p.mode === 'live' && (p.status === 'placed' || p.status === 'open'))) {
+      const plan = preUpdated.get(originalPlan.id) || originalPlan;
+      if (preUpdated.has(plan.id) && plan.status === 'cancelled') { updated.push(plan); continue; }
       const m = MARKETS[plan.asset];
       const pos = bySymbol[m.symbol];
       const size = pos ? Number(pos.size) : 0;
@@ -321,6 +368,8 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
         const done = await finalize(plan, plan.close_reason || 'exchange_closed');
         updated.push(done);
         events.push({ kind: 'close', message: `LIVE ${plan.side} ${m.symbol} closed on Delta (stop/target) · ${done.realized_pnl >= 0 ? '+' : ''}${Number(done.realized_pnl).toFixed(2)} USD` });
+      } else if (plan.status === 'placed' && preUpdated.has(plan.id)) {
+        updated.push(plan);
       } else if (plan.status === 'open' && size && Math.abs(size) < Number(plan.remaining)) {
         // A reduce-only target (or a manual trim on Delta) filled.
         let next = { ...plan, remaining: Math.abs(size), tp_index: (Number(plan.tp_index) || 0) + 1, updated_at: iso() };
