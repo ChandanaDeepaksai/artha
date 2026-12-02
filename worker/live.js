@@ -142,16 +142,31 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
 
   async function cancelOrders(plan, ids) {
     const m = MARKETS[plan.asset];
-    for (const id of ids.filter(Boolean)) {
-      try { await delta.del('/v2/orders', { id, product_id: m.productId }); } catch (e) { log.warn(`[live] cancel ${id}: ${e.message}`); }
+    const failures = [];
+    for (const id of [...new Set(ids.filter(Boolean))]) {
+      try {
+        await delta.del('/v2/orders', { id, product_id: m.productId });
+      } catch (e) {
+        log.warn(`[live] cancel ${id}: ${e.message}`);
+        failures.push(`${id}: ${e.message}`);
+      }
     }
+    if (failures.length) throw new Error(`Could not confirm cancellation of live orders (${failures.join('; ')}); plan state was not changed`);
   }
 
   async function positionFor(plan) {
     const m = MARKETS[plan.asset];
     const res = await delta.get('/v2/positions', { product_id: m.productId });
-    const p = Array.isArray(res) ? res[0] : res;
-    return p && Number(p.size) ? p : null;
+    if (Array.isArray(res)) {
+      const p = res.find((row) => Number(row.product_id) === Number(m.productId) || row.product_symbol === m.symbol) || null;
+      if (!p) return null;
+      if (!Number.isFinite(Number(p.size))) throw new Error(`Delta position response for ${m.symbol} has an invalid size`);
+      return Number(p.size) ? p : null;
+    }
+    if (!res || typeof res !== 'object' || !Number.isFinite(Number(res.size))) {
+      throw new Error(`Delta position response for ${m.symbol} is invalid; refusing to assume the position is flat`);
+    }
+    return Number(res.size) ? res : null;
   }
 
   /** Mark a plan closed, booking realized P&L from Delta fills (or the estimate we already have). */
@@ -174,24 +189,41 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     const m = MARKETS[plan.asset];
     const pos = await positionFor(plan);
     if (!pos) {
-      await cancelOrders(plan, (plan.orders && plan.orders.tps) || []);
-      return { plan: await finalize(plan, reason), events: [{ kind: 'close', message: `No open ${m.symbol} position on Delta — marked closed` }] };
+      await cancelOrders(plan, [plan.orders && plan.orders.entry, ...((plan.orders && plan.orders.tps) || [])]);
+      return { plan: await finalize(plan, reason), events: [{ kind: 'close', message: `No open ${m.symbol} position on Delta — exchange state confirmed flat` }] };
     }
-    const total = Math.abs(Number(pos.size));
+    const signedSize = Number(pos.size);
+    if (Math.sign(signedSize) !== dirOf(plan.side)) {
+      throw new Error(`Delta ${m.symbol} position side does not match this ${plan.side} plan; manual reconciliation required`);
+    }
+    if (!(percent > 0 && percent <= 100)) throw new Error('Close percentage must be greater than 0 and no more than 100');
+    const total = Math.abs(signedSize);
     const size = percent >= 100 ? total : Math.max(1, Math.floor((total * percent) / 100));
-    const o = await delta.post('/v2/orders', { product_id: m.productId, product_symbol: m.symbol, size, side: Number(pos.size) > 0 ? 'sell' : 'buy', order_type: 'market_order', reduce_only: true, client_order_id: cid(plan, `c${now().getTime() % 100000}`) });
-    const events = [{ kind: 'close', message: `LIVE close ${size}/${total} ${m.symbol} (${reason}) — order ${o.id}` }];
-    const px = Number(o.average_fill_price) || null;
-    if (size >= total) {
+    const o = await delta.post('/v2/orders', { product_id: m.productId, product_symbol: m.symbol, size, side: signedSize > 0 ? 'sell' : 'buy', order_type: 'market_order', reduce_only: true, client_order_id: cid(plan, `c${now().getTime() % 100000}`) });
+    const px = Number(o && o.average_fill_price) || null;
+    if (!o || !Number.isFinite(Number(o.unfilled_size)) || Number(o.unfilled_size) !== 0 || !(px > 0)) {
+      throw new Error(`Delta close order outcome is not fully confirmed for ${m.symbol}; reconciliation required before retrying`);
+    }
+    const after = await positionFor(plan);
+    const remaining = after ? Math.abs(Number(after.size)) : 0;
+    if (after && Math.sign(Number(after.size)) !== dirOf(plan.side)) {
+      throw new Error(`Delta ${m.symbol} position changed side during close; manual reconciliation required`);
+    }
+    if (remaining >= total) {
+      throw new Error(`Delta close order reported filled but the ${m.symbol} position did not decrease; reconciliation required`);
+    }
+    const filled = total - remaining;
+    const events = [{ kind: 'close', message: `LIVE close ${filled}/${total} ${m.symbol} (${reason}) — order ${o.id || 'confirmed'}` }];
+    if (!remaining) {
       await cancelOrders(plan, (plan.orders && plan.orders.tps) || []);
       return { plan: await finalize(plan, reason, px), events };
     }
-    const est = px && plan.entry_fill ? (px - Number(plan.entry_fill)) * dirOf(plan.side) * size * m.contractValue - px * size * m.contractValue * risk.taker_fee : 0;
+    const est = px && plan.entry_fill ? (px - Number(plan.entry_fill)) * dirOf(plan.side) * filled * m.contractValue - px * filled * m.contractValue * risk.taker_fee : 0;
     return {
       plan: {
-        ...plan, remaining: total - size, updated_at: iso(),
+        ...plan, remaining, updated_at: iso(),
         realized_pnl: r2((Number(plan.realized_pnl) || 0) + est),
-        fills: [...(plan.fills || []), { type: reason, price: px, contracts: size, pnl: r2(est), at: iso() }],
+        fills: [...(plan.fills || []), { type: reason, price: px, contracts: filled, pnl: r2(est), at: iso() }],
       },
       events,
     };
@@ -297,8 +329,20 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
   }
 
   async function killAll() {
-    try { await delta.del('/v2/orders/all', { cancel_limit_orders: true, cancel_stop_orders: true }); } catch (e) { log.warn(`[live] cancel all: ${e.message}`); }
-    try { await delta.post('/v2/positions/close_all', { close_all_portfolio: true, close_all_isolated: true }); } catch (e) { log.warn(`[live] close all: ${e.message}`); }
+    const failures = [];
+    try {
+      await delta.del('/v2/orders/all', { cancel_limit_orders: true, cancel_stop_orders: true });
+    } catch (e) {
+      log.warn(`[live] cancel all: ${e.message}`);
+      failures.push(`cancel orders: ${e.message}`);
+    }
+    try {
+      await delta.post('/v2/positions/close_all', { close_all_portfolio: true, close_all_isolated: true });
+    } catch (e) {
+      log.warn(`[live] close all: ${e.message}`);
+      failures.push(`close positions: ${e.message}`);
+    }
+    if (failures.length) throw new Error(`Kill switch could not confirm all exchange actions: ${failures.join('; ')}`);
   }
 
   return { apply, sync, killAll, execute, close, moveStop, placePartialTargets, realizedFromFills };
