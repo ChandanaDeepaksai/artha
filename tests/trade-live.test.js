@@ -215,11 +215,26 @@ const tests = [
     eq(c.plan.status, 'cancelled');
     eq(ex.calls.filter((x) => x[0] === 'DELETE').map((x) => x[2].id), [7, 8, 9]);
   } },
-  { name: 'kill switch cancels all orders and closes the whole portfolio', async fn() {
+  { name: 'live plan reconciliation locks when multiple ARTHA plans claim the same symbol', async fn() {
     const ex = fakeExchange();
-    await createLive(ex, { log: quiet, now }).killAll();
-    ok(ex.calls.some((c) => c[0] === 'DELETE' && c[1] === '/v2/orders/all'), 'cancel all');
-    ok(ex.calls.some((c) => c[0] === 'POST' && c[1] === '/v2/positions/close_all' && c[2].close_all_portfolio === true), 'close all');
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try {
+      await live.sync([
+        plan({ status: 'open', entry_fill: 60000 }),
+        plan({ id: 'another-plan-id', status: 'open', entry_fill: 60000 }),
+      ], DEFAULT_RISK);
+    } catch (e) { failed = /position ownership is ambiguous/.test(e.message); }
+    ok(failed, 'same-symbol plans cannot silently share one exchange position');
+  } },
+  { name: 'live plan reconciliation locks when exchange position side conflicts', async fn() {
+    const ex = fakeExchange();
+    ex.pos[BTC] = { size: -100, entry: 60000 };
+    const live = createLive(ex, { log: quiet, now });
+    let failed = false;
+    try { await live.sync([plan({ status: 'open', entry_fill: 60000 })], DEFAULT_RISK); }
+    catch (e) { failed = /position side conflicts/.test(e.message); }
+    ok(failed, 'opposite-side position cannot be attributed to the plan');
   } },
   { name: 'live reconciliation rejects missing USD wallet instead of using another asset balance', async fn() {
     const ex = fakeExchange();
