@@ -14,11 +14,8 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
   const iso = () => now().toISOString();
 
   async function ensureLeverage(m, lev) {
-    try {
-      await delta.post(`/v2/products/${m.productId}/orders/leverage`, { leverage: String(lev) });
-    } catch (e) {
-      log.warn(`[live] leverage ${m.symbol}: ${e.message}`);
-    }
+    // Never submit an entry if the exchange did not confirm the requested leverage.
+    await delta.post(`/v2/products/${m.productId}/orders/leverage`, { leverage: String(lev) });
   }
 
   /** Realized P&L of the position from Delta fills since it opened (reducing fills minus all commissions). */
