@@ -189,7 +189,7 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     const m = MARKETS[plan.asset];
     const pos = await positionFor(plan);
     if (!pos) {
-      await cancelOrders(plan, [plan.orders && plan.orders.entry, ...((plan.orders && plan.orders.tps) || [])]);
+      await cancelOrders(plan, (plan.orders && plan.orders.tps) || []);
       return { plan: await finalize(plan, reason), events: [{ kind: 'close', message: `No open ${m.symbol} position on Delta — exchange state confirmed flat` }] };
     }
     const signedSize = Number(pos.size);
