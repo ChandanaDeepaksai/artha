@@ -54,7 +54,7 @@ function fakeDb() {
   };
 }
 
-function harness({ settings = {}, prices = { BTC: 59100, ETH: 1650, XRP: 0.94, SOL: 70.6 }, chain = [], liveTrading = false, notify = { configured: false }, candles = async () => [] } = {}) {
+function harness({ settings = {}, prices = { BTC: 59100, ETH: 1650, XRP: 0.94, SOL: 70.6 }, chain = [], liveTrading = false, deltaAuthed = false, postOrder = async () => { throw new Error('live orders are not allowed in tests'); }, getOrder = async () => null, notify = { configured: false }, candles = async () => [] } = {}) {
   const db = fakeDb();
   db.tables.trade_settings = [{
     user_id: 'u1', bot_enabled: true, mode: 'paper', auto_execute: true, kill_switch: false,
@@ -65,13 +65,13 @@ function harness({ settings = {}, prices = { BTC: 59100, ETH: 1650, XRP: 0.94, S
   const px = { ...prices };
   const sent = [];
   const delta = {
-    env: 'testnet', authed: false,
+    env: 'testnet', authed: deltaAuthed,
     async tickers() { return Object.fromEntries(Object.entries(px).map(([a, p]) => [a, { mark_price: String(p), close: String(p) }])); },
     async candles(...args) { return candles(...args); },
     async optionChain() { return chain; },
     async refreshProducts() { return null; },
-    async get() { throw new Error('not authed'); },
-    async post(path, body) { sent.push({ path, body }); throw new Error('live orders are not allowed in tests'); },
+    async get(path) { return getOrder(path); },
+    async post(path, body) { sent.push({ path, body }); return postOrder(path, body); },
   };
   const queue = [];
   const x = { configured: true, async recentFromUsers() { const tweets = queue.splice(0); return { tweets, newestId: tweets.length ? tweets[tweets.length - 1].id : null }; } };
@@ -243,6 +243,63 @@ const tests = [
     eq(p.hedge.status, 'closed');
     ok(p.fills.some((f) => f.type === 'hedge'), 'hedge fill booked');
     ok(h.events().some((m) => /Hedge bought/.test(m)) && h.events().some((m) => /Hedge .* sold/.test(m)), 'hedge events logged');
+  } },
+  { name: 'live hedge is recorded only after Delta confirms a complete fill', async fn() {
+    const chain = syntheticChain('BTC', 59100, { nowMs: T0 });
+    const h = harness({
+      settings: { mode: 'live', hedge: { enabled: true, budget_pct: 1, strike: 'stop' } },
+      chain, liveTrading: true, deltaAuthed: true,
+      postOrder: async (_path, body) => ({ id: 701, size: body.size, unfilled_size: 0, state: 'closed', average_fill_price: '12.5' }),
+    });
+    await h.bot.start();
+    const plan = { id: 'live-hedge-buy-1', asset: 'BTC', side: 'long', mode: 'live', status: 'open', size_contracts: 1, remaining: 1, entry_fill: 59100, stop_loss: 58500, leverage: 2, created_at: new Date(T0).toISOString() };
+    const saved = await h.bot.attachHedge(plan);
+    eq(saved.hedge.status, 'open');
+    eq(saved.hedge.entry_premium, 12.5);
+    eq(saved.hedge.order_id, '701');
+    eq(h.sent.length, 1);
+    ok(h.sent[0].body.client_order_id, 'stable client order id supplied');
+  } },
+  { name: 'ambiguous live hedge buy is persisted and never blindly resubmitted', async fn() {
+    const chain = syntheticChain('BTC', 59100, { nowMs: T0 });
+    let submissions = 0;
+    const h = harness({
+      settings: { mode: 'live', hedge: { enabled: true, budget_pct: 1, strike: 'stop' } },
+      chain, liveTrading: true, deltaAuthed: true,
+      postOrder: async () => { submissions++; throw new Error('network timeout'); },
+      getOrder: async () => null,
+    });
+    await h.bot.start();
+    const plan = { id: 'live-hedge-unknown-1', asset: 'BTC', side: 'long', mode: 'live', status: 'open', size_contracts: 1, remaining: 1, entry_fill: 59100, stop_loss: 58500, leverage: 2, created_at: new Date(T0).toISOString() };
+    let saved = await h.bot.attachHedge(plan);
+    eq(saved.hedge.status, 'submission_unknown');
+    saved = await h.bot.attachHedge(saved);
+    eq(saved.hedge.status, 'submission_unknown');
+    eq(submissions, 1, 'only one buy request is sent');
+  } },
+  { name: 'live hedge sale is not booked until Delta confirms a complete fill', async fn() {
+    const chain = syntheticChain('BTC', 59100, { nowMs: T0 });
+    let calls = 0;
+    const h = harness({
+      settings: { mode: 'live', hedge: { enabled: true, budget_pct: 1, strike: 'stop' } },
+      chain, liveTrading: true, deltaAuthed: true,
+      postOrder: async (_path, body) => {
+        calls++;
+        if (body.side === 'buy') return { id: 702, size: body.size, unfilled_size: 0, state: 'closed', average_fill_price: '12.5' };
+        return { id: 703, size: body.size, unfilled_size: 1, state: 'cancelled', average_fill_price: '14' };
+      },
+      getOrder: async () => null,
+    });
+    await h.bot.start();
+    const plan = { id: 'live-hedge-sell-1', asset: 'BTC', side: 'long', mode: 'live', status: 'open', size_contracts: 1, remaining: 1, entry_fill: 59100, stop_loss: 58500, leverage: 2, created_at: new Date(T0).toISOString() };
+    const opened = await h.bot.attachHedge(plan);
+    const closing = await h.bot.settleHedge(opened, 'test_close');
+    eq(closing.hedge.status, 'closing_unknown');
+    eq(closing.realized_pnl || 0, 0, 'no estimated hedge P&L is booked');
+    eq(calls, 2);
+    const stillPending = await h.bot.settleHedge(closing, 'test_close');
+    eq(stillPending.hedge.status, 'closing_unknown');
+    eq(calls, 2, 'no duplicate sell request');
   } },
   { name: 'hedges over budget are skipped (and logged), explicit “Protect” overrides', async fn() {
     const h = harness({ settings: { hedge: { enabled: true, budget_pct: 0.01, strike: 'stop' } }, chain: syntheticChain('BTC', 59100, { nowMs: T0 }) });
