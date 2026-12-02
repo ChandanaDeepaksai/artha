@@ -89,9 +89,10 @@ const tests = [
     eq(r.plan.orders.submission_unknown, true);
     ok(r.plan.orders.entry_client_id, 'deterministic client order id retained');
     ok(/outcome is unknown/.test(r.plan.notes), 'plan explains reconciliation requirement');
-    eq(orders(ex).length, 0, 'no retry is attempted');
+    eq(orders(ex).length, 1, 'the original timed-out POST is recorded once');
     const sync = await live.sync([r.plan], DEFAULT_RISK);
     eq(sync.plans.length, 0, 'absence from one snapshot does not mark an unknown submission closed');
+    eq(orders(ex).length, 1, 'reconciliation does not retry the ambiguous submission');
   } },
   { name: 'limit entry rests; sync opens it when the position appears and places targets', async fn() {
     const ex = fakeExchange();
