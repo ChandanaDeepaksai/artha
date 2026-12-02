@@ -15,10 +15,11 @@ function fakeExchange(price = 60000) {
   let oid = 0;
   const symOf = (id) => Object.values(MARKETS).find((m) => String(m.productId) === String(id)).symbol;
   const ex = {
-    calls, pos, fills, price, failPut: false, failLeverage: false, failGetPath: null, env: 'testnet', authed: true,
+    calls, pos, fills, price, failPut: false, failLeverage: false, failOrderTimeout: false, failGetPath: null, env: 'testnet', authed: true,
     async post(path, body) {
       calls.push(['POST', path, body]);
       if (path.includes('/orders/leverage') && ex.failLeverage) throw new Error('simulated leverage failure');
+      if (path === '/v2/orders' && ex.failOrderTimeout) { const e = new Error('exchange may have accepted the request'); e.code = 'ETIMEDOUT'; throw e; }
       if (path !== '/v2/orders') return { ok: true };
       const id = ++oid;
       if (body.order_type !== 'market_order') return { id, unfilled_size: body.size, average_fill_price: null, state: 'open' };
@@ -78,6 +79,19 @@ const tests = [
     catch (e) { failed = /leverage failure/.test(e.message); }
     ok(failed, 'leverage failure must abort the entry');
     eq(orders(ex).length, 0, 'no order sent after leverage setup failed');
+  } },
+  { name: 'ambiguous entry timeout stays active for reconciliation and is never blindly retried', async fn() {
+    const ex = fakeExchange();
+    ex.failOrderTimeout = true;
+    const live = createLive(ex, { log: quiet, now });
+    const r = await live.execute(plan(), 60000, DEFAULT_RISK);
+    eq(r.plan.status, 'placed');
+    eq(r.plan.orders.submission_unknown, true);
+    ok(r.plan.orders.entry_client_id, 'deterministic client order id retained');
+    ok(/outcome is unknown/.test(r.plan.notes), 'plan explains reconciliation requirement');
+    eq(orders(ex).length, 0, 'no retry is attempted');
+    const sync = await live.sync([r.plan], DEFAULT_RISK);
+    eq(sync.plans.length, 0, 'absence from one snapshot does not mark an unknown submission closed');
   } },
   { name: 'limit entry rests; sync opens it when the position appears and places targets', async fn() {
     const ex = fakeExchange();
