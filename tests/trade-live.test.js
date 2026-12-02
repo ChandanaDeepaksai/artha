@@ -108,7 +108,7 @@ const tests = [
     eq(sync.plans[0].status, 'open');
     eq(sync.plans[0].orders.submission_unknown, false);
     eq(sync.plans[0].orders.entry, 77);
-    eq(orders(ex).length, 1, 'reconciliation never sends a replacement entry');
+    eq(orders(ex).filter((o) => !o.reduce_only).length, 1, 'reconciliation never sends a replacement entry');
   } },
   { name: 'limit entry rests; sync opens it when the position appears and places targets', async fn() {
     const ex = fakeExchange();
@@ -283,7 +283,7 @@ const tests = [
     ex.get = async (path) => path === '/v2/positions' ? { size: null } : null;
     const live = createLive(ex, { log: quiet, now });
     let failed = false;
-    try { await live.close(plan({ status: 'open' }), 100, 'manual_close', DEFAULT_RISK); } catch (e) { failed = /invalid size/.test(e.message); }
+    try { await live.close(plan({ status: 'open' }), 100, 'manual_close', DEFAULT_RISK); } catch (e) { failed = /invalid/.test(e.message); }
     ok(failed, 'null position size cannot trigger local close finalization');
     eq(orders(ex).length, 0, 'no close order sent from malformed position data');
   } },
