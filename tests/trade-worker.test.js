@@ -277,6 +277,36 @@ const tests = [
     eq(saved.hedge.status, 'submission_unknown');
     eq(submissions, 1, 'only one buy request is sent');
   } },
+  { name: 'live hedge buy is reconciled by client order id after an ambiguous timeout', async fn() {
+    const chain = syntheticChain('BTC', 59100, { nowMs: T0 });
+    let submissions = 0;
+    const h = harness({
+      settings: { mode: 'live', hedge: { enabled: true, budget_pct: 1, strike: 'stop' } },
+      chain, liveTrading: true, deltaAuthed: true,
+      postOrder: async () => { submissions++; throw new Error('network timeout'); },
+      getOrder: async () => ({ id: 704, size: 1, unfilled_size: 0, state: 'closed', average_fill_price: '13.25' }),
+    });
+    await h.bot.start();
+    const plan = { id: 'live-hedge-reconcile-1', asset: 'BTC', side: 'long', mode: 'live', status: 'open', size_contracts: 1, remaining: 1, entry_fill: 59100, stop_loss: 58500, leverage: 2, created_at: new Date(T0).toISOString() };
+    let saved = await h.bot.attachHedge(plan);
+    eq(saved.hedge.status, 'submission_unknown');
+    saved = await h.bot.attachHedge(saved);
+    eq(saved.hedge.status, 'open');
+    eq(saved.hedge.entry_premium, 13.25);
+    eq(submissions, 1, 'reconciliation does not submit another buy');
+  } },
+  { name: 'live hedge response with missing unfilled_size is not treated as a fill', async fn() {
+    const chain = syntheticChain('BTC', 59100, { nowMs: T0 });
+    const h = harness({
+      settings: { mode: 'live', hedge: { enabled: true, budget_pct: 1, strike: 'stop' } },
+      chain, liveTrading: true, deltaAuthed: true,
+      postOrder: async (_path, body) => ({ id: 705, size: body.size, unfilled_size: null, state: 'closed', average_fill_price: '13' }),
+    });
+    await h.bot.start();
+    const plan = { id: 'live-hedge-malformed-1', asset: 'BTC', side: 'long', mode: 'live', status: 'open', size_contracts: 1, remaining: 1, entry_fill: 59100, stop_loss: 58500, leverage: 2, created_at: new Date(T0).toISOString() };
+    const saved = await h.bot.attachHedge(plan);
+    eq(saved.hedge.status, 'submission_unknown');
+  } },
   { name: 'live hedge sale is not booked until Delta confirms a complete fill', async fn() {
     const chain = syntheticChain('BTC', 59100, { nowMs: T0 });
     let calls = 0;
