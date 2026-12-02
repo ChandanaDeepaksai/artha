@@ -92,7 +92,10 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   const hedgeOpenPnl = (p) => (p.hedge && p.hedge.status === 'open'
     ? hedgePnl(p.hedge, hedgeMark(p.hedge, { chain: (chains[p.asset] || {}).rows, spot: prices[p.asset], nowMs: now().getTime() })) : 0);
   const unrealizedPaper = () => plans.filter((p) => p.mode === 'paper' && p.status === 'open').reduce((a, p) => a + unrealizedPnl(p, prices[p.asset]) + hedgeOpenPnl(p), 0);
-  const equityNow = () => (settings.mode === 'live' && liveState ? liveState.equity : (Number(settings.paper_equity) || 0) + unrealizedPaper());
+  // Never substitute paper equity for a missing live account snapshot.
+  const equityNow = () => settings.mode === 'live'
+    ? (liveState && Number.isFinite(liveState.equity) && liveState.equity > 0 ? liveState.equity : 0)
+    : (Number(settings.paper_equity) || 0) + unrealizedPaper();
 
   async function dailyPnl() {
     const start = `${iso().slice(0, 10)}T00:00:00Z`;
@@ -235,6 +238,10 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
         await event('risk', `Automatic update permission is off — ${describeAction(action, plan)} was not applied`, null, plan.id);
         return null;
       }
+    }
+    if (plan.mode === 'live' && (!liveState || !(Number(liveState.equity) > 0))) {
+      await event('risk', `Live account snapshot is unavailable — ${describeAction(action, plan)} was not sent`, null, plan.id);
+      throw new Error('Live account reconciliation is unavailable; no live order or position change was sent');
     }
     if (action.type === 'execute') {
       const check = await executionRiskCheck(plan, !!action.automatic);
@@ -576,6 +583,9 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (!delta.authed) { setStatus('delta', false, 'Delta API key/secret not set on the worker'); return; }
     try {
       const res = await live.sync(plans, settings.risk);
+      if (!res.state || !(Number(res.state.equity) > 0) || !Number.isFinite(Number(res.state.equity))) {
+        throw new Error('Delta returned no valid positive account equity; live trading is locked');
+      }
       liveState = res.state;
       for (const p of res.plans) {
         const prev = plans.find((q) => q.id === p.id);
@@ -584,6 +594,8 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
       for (const e of res.events) await event(e.kind, e.message);
       setStatus('delta', true, `${delta.env === 'testnet' ? 'Demo' : 'Live'} account connected${liveTrading ? '' : ' (orders disabled: LIVE_TRADING≠true)'}`);
     } catch (e) {
+      // A failed refresh invalidates the previous snapshot. Never trade on stale account state.
+      liveState = null;
       setStatus('delta', false, /ip_not_whitelisted/.test(e.message) ? `This server's IP is not whitelisted for your Delta API key ${e.context ? JSON.stringify(e.context) : ''}` : e.message);
     }
   }
@@ -795,7 +807,6 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     const t = now().getTime();
     await loadSettings();
     if (t - timers.plans > 30000) { timers.plans = t; await loadPlans(); }
-    await processCommands();
     if (t - timers.prices > 2500) {
       timers.prices = t;
       await refreshPrices();
@@ -813,6 +824,8 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
       await expirePending();
       await riskMonitor();
     }
+    // Process user commands only after this tick's live reconciliation attempt.
+    await processCommands();
     await writeState();
     if (t - timers.hedges >= 60000) { timers.hedges = t; try { await sweepHedges(); } catch (e) { log.warn(`hedge sweep failed: ${e.message}`); } }
     if (t - timers.equity >= 60000) { timers.equity = t; await equitySnapshot(); await syncArtha(); }
