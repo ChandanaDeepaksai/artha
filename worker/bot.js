@@ -22,6 +22,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   let settings = null;
   let plans = [];
   const prices = {};
+  const priceAt = {};
   const statuses = {};
   let sinceId = null;
   const startTime = now().toISOString();
@@ -75,7 +76,13 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   async function refreshPrices() {
     try {
       const t = await delta.tickers();
-      for (const [asset, row] of Object.entries(t)) prices[asset] = Number(row.mark_price) || Number(row.close) || prices[asset];
+      const at = now().getTime();
+      let updated = 0;
+      for (const [asset, row] of Object.entries(t)) {
+        const value = Number(row && row.mark_price) || Number(row && row.close);
+        if (Number.isFinite(value) && value > 0) { prices[asset] = value; priceAt[asset] = at; updated++; }
+      }
+      if (!updated) throw new Error('Delta returned no valid market prices');
       setStatus('market', true, 'Delta market data');
     } catch (e) {
       setStatus('market', false, e.message);
@@ -188,6 +195,9 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
 
   async function executionRiskCheck(plan, automatic = false) {
     const market = MARKETS[plan.asset];
+    const quoteAge = now().getTime() - (Number(priceAt[plan.asset]) || 0);
+    const quoteMaxAgeMs = 15000;
+    const staleQuote = !(prices[plan.asset] > 0) || quoteAge < 0 || quoteAge > quoteMaxAgeMs;
     const ref = entryRef(plan, prices[plan.asset], settings.risk.zone_entry);
     const sizing = sizePosition({
       equity: equityNow(),
@@ -211,6 +221,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
       sizing,
     });
     const extra = [];
+    if (staleQuote) extra.push(`Market quote is missing or stale (${Number.isFinite(quoteAge) ? Math.max(0, Math.round(quoteAge / 1000)) : 'unknown'}s old; maximum 15s)`);
     const quantity = Math.floor(Number(plan.size_contracts) || 0);
     const notional = Math.abs(quantity) * (market ? market.contractValue : 1) * (Number(ref) || 0);
     if (Number(plan.leverage) > Number(settings.risk.max_leverage)) extra.push(`Leverage exceeds your current ${settings.risk.max_leverage}x limit`);
@@ -644,7 +655,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
       equity: round2(equityNow()), available: isLive ? liveState.available : null,
       unrealized: round2(isLive ? liveState.unrealized : unrealizedPaper()), realized_today: round2(realizedToday),
       positions: isLive ? [...liveState.positions, ...paperPositions] : paperPositions, orders: isLive ? liveState.orders : [],
-      statuses: { ...statuses, prices: { ...prices }, live_enabled: !!(liveTrading && delta.authed), delta_env: delta.env },
+      statuses: { ...statuses, prices: { ...prices }, price_at: { ...priceAt }, live_enabled: !!(liveTrading && delta.authed), delta_env: delta.env },
       x_since_id: sinceId, updated_at: iso(),
     }, { upsert: true, onConflict: 'user_id' });
   }
