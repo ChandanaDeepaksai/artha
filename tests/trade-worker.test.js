@@ -79,7 +79,7 @@ function harness({ settings = {}, prices = { BTC: 59100, ETH: 1650, XRP: 0.94, S
   let id = 1000;
   const bot = createBot({ db, delta, x, llm: null, notify, userId: 'u1', liveTrading, pollSeconds: 5, log: quiet, now: () => new Date(clock) });
   const h = {
-    db, bot, px, sent,
+    db, bot, px, sent, delta,
     post(author, text, extra = {}) { queue.push({ id: String(++id), author, text, created_at: new Date(clock).toISOString(), url: null, in_reply_to_id: null, ...extra }); },
     async tick(ms = 6000) { clock += ms; await bot.tick(); },
     async command(type, payload = {}) {
@@ -363,6 +363,18 @@ const tests = [
     eq(h.sent.length, 0, 'no order sent without a valid reconciled account snapshot');
     ok(h.events().some((m) => /Delta positions response is invalid|Live account snapshot is unavailable|no valid positive account equity/.test(m)), 'execution was explicitly blocked');
     eq(h.db.tables.trade_state[0].equity, 0, 'paper equity is never substituted for live equity');
+  } },
+  { name: 'trade execution is blocked when the last exchange quote is stale', async fn() {
+    const h = harness();
+    await h.bot.start();
+    h.delta.tickers = async () => { throw new Error('market data unavailable'); };
+    await h.tick(20000);
+    h.post('alpha', PLAN);
+    await h.tick(1000);
+    const p = h.plan('BTC');
+    eq(p.status, 'blocked');
+    ok(p.blockers.some((b) => /Market quote is missing or stale/.test(b)), 'stale quote is an execution blocker');
+    eq(h.sent.length, 0, 'no exchange mutation is sent');
   } },
   { name: 'live mode without LIVE_TRADING never sends an order', async fn() {
     const h = harness({ settings: { mode: 'live' } });
