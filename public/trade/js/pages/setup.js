@@ -52,7 +52,8 @@ export default function Setup() {
     try { await runCommand('reset_paper', { equity: v }, { success: 'Paper account reset' }); } catch { /* toast */ } finally { setBusy(''); }
   }
 
-  const envText = `# worker/.env  — keep this file on the server only
+  const envText = `# PRIVATE SINGLE-ACCOUNT WORKER ONLY — not a public multi-user credential setup
+# Never share this file or commit it. Public multi-user live trading is not supported yet.
 SUPABASE_URL=https://YOUR-PROJECT.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 TRADE_USER_ID=${uid && uid !== 'demo' ? uid : '<your user id from this page>'}
@@ -60,7 +61,7 @@ TRADE_USER_ID=${uid && uid !== 'demo' ? uid : '<your user id from this page>'}
 DELTA_ENV=testnet            # testnet = Delta demo account · prod = real money
 DELTA_API_KEY=
 DELTA_API_SECRET=
-LIVE_TRADING=false           # must be "true" (and Live mode on) for real orders
+LIVE_TRADING=false           # keep false: public multi-user live trading is not ready
 
 X_BEARER_TOKEN=              # developer.x.com · pay-per-use
 POLL_SECONDS=10
@@ -104,7 +105,7 @@ journalctl -u artha-trade -f`;
               <li><b>Delta API key.</b> Start with the Delta <a href="https://demo.delta.exchange" target="_blank" rel="noopener noreferrer">demo account</a> (DELTA_ENV=testnet). Under API Management create a key with <i>Read</i> + <i>Trading</i>, and whitelist the IP the worker printed.</li>
               <li><b>X API.</b> At <a href="https://developer.x.com" target="_blank" rel="noopener noreferrer">developer.x.com</a> create an app and copy its Bearer token. Reads are pay-per-use (about $0.005 per post), so two accounts posting ~30 times a day cost roughly $9/month.</li>
               <li><b>Optional:</b> an AI key for deeper reads of messy posts, and a Telegram bot (@BotFather) for instant alerts — put your chat id in Autopilot.</li>
-              <li><b>Go live last.</b> Paper-trade for a few weeks, then test on Delta’s demo, then set <code>DELTA_ENV=prod</code> and <code>LIVE_TRADING=true</code>, restart, and switch Autopilot → Trading mode → Live.</li>
+              <li><b>Do not enable real-money orders yet.</b> This worker currently supports one configured user and one shared Delta credential pair; it is not safe for public multi-user live trading. Keep <code>LIVE_TRADING=false</code> until per-user encrypted credentials, isolated worker sessions, recovery controls, and independent release verification are complete.</li>
             </ol>
           </div>
         <//>
