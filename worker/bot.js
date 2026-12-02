@@ -239,7 +239,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
         return null;
       }
     }
-    if (plan.mode === 'live' && (!liveState || !(Number(liveState.equity) > 0))) {
+    if (plan.mode === 'live' && liveTrading && delta.authed && (!liveState || !(Number(liveState.equity) > 0))) {
       await event('risk', `Live account snapshot is unavailable — ${describeAction(action, plan)} was not sent`, null, plan.id);
       throw new Error('Live account reconciliation is unavailable; no live order or position change was sent');
     }
