@@ -269,8 +269,47 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   }
 
   // ---------------------------------------------------------------- options hedges
-  /** Buy a protective put (long) / call (short) for an open BTC/ETH position. */
+  const hedgeOrderId = (planId, action) => `ah${action}${String(planId).replace(/-/g, '').slice(0, 18)}`.slice(0, 32);
+  const confirmedHedgeFill = (order, expectedSize) => {
+    const size = Number(order && order.size);
+    const unfilled = Number(order && order.unfilled_size);
+    const price = Number(order && order.average_fill_price);
+    return !!(order && order.id != null && order.state === 'closed'
+      && Number.isFinite(size) && size === Number(expectedSize)
+      && Number.isFinite(unfilled) && unfilled === 0
+      && Number.isFinite(price) && price > 0);
+  };
+  async function findHedgeOrder(clientOrderId) {
+    if (!clientOrderId) return null;
+    return delta.get(`/v2/orders/client_order_id/${encodeURIComponent(clientOrderId)}`);
+  }
+  function hedgeFromPending(pending, order) {
+    const sug = pending.suggestion;
+    return makeHedge(sug, {
+      asset: pending.asset, mode: 'live', now: iso(),
+      fillPremium: Number(order.average_fill_price), iv: pending.iv,
+      orderId: String(order.id),
+    });
+  }
   async function attachHedge(plan, { force = false } = {}) {
+    // A timed-out submission is reconciled by client_order_id; it is never blindly resubmitted.
+    if (plan.hedge && plan.hedge.status === 'submission_unknown') {
+      const pending = plan.hedge;
+      try {
+        const order = await findHedgeOrder(pending.client_order_id);
+        if (!confirmedHedgeFill(order, pending.suggestion.contracts)) {
+          await event('risk', `Hedge buy ${pending.symbol} remains unconfirmed on Delta; no retry was sent.`, { order }, plan.id);
+          return plan;
+        }
+        const hedge = hedgeFromPending(pending, order);
+        const saved = await savePlan({ ...plan, hedge });
+        await event('order', `Hedge buy reconciled: ${hedge.contracts}× ${hedge.symbol} at ${hedge.entry_premium}`, { hedge }, plan.id);
+        return saved;
+      } catch (e) {
+        await event('risk', `Hedge buy ${pending.symbol} could not yet be reconciled: ${e.message}; no retry was sent.`, null, plan.id);
+        return plan;
+      }
+    }
     let chain;
     try { chain = await chainFor(plan.asset, 0); } catch (e) {
       await event('error', `Hedge for ${plan.side} ${plan.asset} skipped — option chain unavailable: ${e.message}`, null, plan.id);
@@ -285,8 +324,6 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     }
     const sug = res.suggestion;
     const row = chainRows(chain).find((r) => r.symbol === sug.symbol);
-    let fill = sug.premium;
-    let orderId = null;
     if (plan.mode === 'live') {
       if (!liveTrading || !delta.authed) {
         const msg = 'Live hedge not sent — live trading is switched off on the worker';
@@ -294,35 +331,80 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
         if (force) throw new Error(msg);
         return plan;
       }
-      const o = await delta.post('/v2/orders', { product_symbol: sug.symbol, size: sug.contracts, side: 'buy', order_type: 'market_order', client_order_id: `hdg${String(plan.id).replace(/-/g, '').slice(0, 12)}${Date.now().toString(36)}`.slice(0, 32) });
-      fill = Number(o && o.average_fill_price) || sug.premium;
-      orderId = o && o.id ? String(o.id) : null;
+      const clientOrderId = hedgeOrderId(plan.id, 'b');
+      const pending = {
+        status: 'submission_unknown', mode: 'live', symbol: sug.symbol, type: sug.type,
+        strike: sug.strike, expiry: sug.expiry, contracts: sug.contracts,
+        client_order_id: clientOrderId, suggestion: sug, asset: plan.asset, iv: row && row.iv,
+        requested_at: iso(),
+      };
+      // Persist the intent before the network call so a timeout/restart cannot cause a duplicate buy.
+      let saved = await savePlan({ ...plan, hedge: pending });
+      try {
+        const order = await delta.post('/v2/orders', {
+          product_symbol: sug.symbol, size: sug.contracts, side: 'buy',
+          order_type: 'market_order', client_order_id: clientOrderId,
+        });
+        if (!confirmedHedgeFill(order, sug.contracts)) {
+          await event('risk', `Delta did not confirm a complete hedge buy for ${sug.symbol}; order remains under reconciliation and will not be retried.`, { order }, plan.id);
+          return saved;
+        }
+        const hedge = hedgeFromPending(pending, order);
+        saved = await savePlan({ ...saved, hedge });
+        await event('order', `Hedge bought: ${hedge.contracts}× ${hedge.symbol} at ${hedge.entry_premium} (cost ${hedge.cost.toFixed(2)}) — ${sug.note}`, { hedge }, plan.id);
+        return saved;
+      } catch (e) {
+        await event('risk', `Hedge buy submission for ${sug.symbol} is unconfirmed: ${e.message}. Reconciliation is required; no retry will be sent.`, { client_order_id: clientOrderId }, plan.id);
+        return saved;
+      }
     }
-    const hedge = makeHedge(sug, { asset: plan.asset, mode: plan.mode, now: iso(), fillPremium: fill, iv: row && row.iv, orderId });
+    const hedge = makeHedge(sug, { asset: plan.asset, mode: plan.mode, now: iso(), fillPremium: sug.premium, iv: row && row.iv });
     const saved = await savePlan({ ...plan, hedge });
-    await event('order', `Hedge bought: ${hedge.contracts}× ${hedge.symbol} at ${hedge.entry_premium} (cost $${hedge.cost.toFixed(2)}) — ${sug.note}`, { hedge }, plan.id);
+    await event('order', `Hedge bought: ${hedge.contracts}× ${hedge.symbol} at ${hedge.entry_premium} (cost ${hedge.cost.toFixed(2)}) — ${sug.note}`, { hedge }, plan.id);
     return saved;
   }
 
-  /** Sell (or settle at expiry) a plan's hedge and book its P&L into the plan. */
+  /** Sell (or settle at expiry) a plan's hedge and book P&L only after a confirmed exchange fill. */
   async function settleHedge(plan, reason = 'position_closed') {
-    const h = plan.hedge;
-    if (!h || h.status !== 'open') return plan;
+    let h = plan.hedge;
+    if (!h || !['open', 'closing_unknown'].includes(h.status)) return plan;
     const expired = Date.parse(h.expiry) <= now().getTime();
-    let chain = null;
-    if (!expired) { try { chain = await chainFor(plan.asset, 0); } catch { /* fall back to model price */ } }
-    let exit = hedgeMark(h, { chain, spot: prices[plan.asset], nowMs: now().getTime() });
+    let exit = hedgeMark(h, { chain: (chains[plan.asset] || {}).rows, spot: prices[plan.asset], nowMs: now().getTime() });
     if (h.mode === 'live' && !expired) {
       if (!liveTrading || !delta.authed) {
         await event('risk', `Hedge ${h.symbol} could not be sold — live trading is off on the worker. Close it on Delta.`, null, plan.id);
         return plan;
       }
-      try {
-        const o = await delta.post('/v2/orders', { product_symbol: h.symbol, size: h.contracts, side: 'sell', order_type: 'market_order', reduce_only: true });
-        exit = Number(o && o.average_fill_price) || exit;
-      } catch (e) {
-        await event('error', `Selling hedge ${h.symbol} failed: ${e.message}`, null, plan.id);
-        return plan;
+      if (h.status === 'closing_unknown') {
+        try {
+          const order = await findHedgeOrder(h.close_client_order_id);
+          if (!confirmedHedgeFill(order, h.contracts)) {
+            await event('risk', `Hedge sale ${h.symbol} remains unconfirmed on Delta; no retry was sent.`, { order }, plan.id);
+            return plan;
+          }
+          exit = Number(order.average_fill_price);
+        } catch (e) {
+          await event('risk', `Hedge sale ${h.symbol} could not yet be reconciled: ${e.message}; no retry was sent.`, null, plan.id);
+          return plan;
+        }
+      } else {
+        const clientOrderId = hedgeOrderId(plan.id, 's');
+        h = { ...h, status: 'closing_unknown', close_client_order_id: clientOrderId, close_requested_at: iso() };
+        plan = await savePlan({ ...plan, hedge: h });
+        try {
+          const order = await delta.post('/v2/orders', {
+            product_symbol: h.symbol, size: h.contracts, side: 'sell',
+            order_type: 'market_order', reduce_only: true, client_order_id: clientOrderId,
+          });
+          if (!confirmedHedgeFill(order, h.contracts)) {
+            await event('risk', `Delta did not confirm a complete hedge sale for ${h.symbol}; hedge remains open pending reconciliation and will not be resold automatically.`, { order }, plan.id);
+            return plan;
+          }
+          exit = Number(order.average_fill_price);
+        } catch (e) {
+          await event('risk', `Hedge sale submission for ${h.symbol} is unconfirmed: ${e.message}. Reconciliation is required; no retry will be sent.`, { client_order_id: clientOrderId }, plan.id);
+          return plan;
+        }
       }
     }
     const { hedge, pnl } = closeHedge(h, exit, { now: iso(), reason: expired ? 'expired' : reason });
@@ -338,18 +420,25 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     let p = saved;
     try {
       if (wantsHedge(prev, p, settings.hedge)) p = await attachHedge(p);
-      if (hedgeNeedsClose(p, now().getTime())) p = await settleHedge(p, p.close_reason || 'position_closed');
+      if (hedgeNeedsClose(p, now().getTime()) || (p.hedge && p.hedge.status === 'closing_unknown')) p = await settleHedge(p, p.close_reason || 'position_closed');
+      if (p.hedge && p.hedge.status === 'submission_unknown') p = await attachHedge(p);
     } catch (e) {
       await event('error', `Hedge handling failed: ${e.message}`, null, saved.id);
     }
     return p;
   }
 
-  /** Safety net: hedges left open on plans that already ended (e.g. a failed sell). */
+  /** Reconcile ambiguous hedge orders; never submit a second order for the same intent. */
   async function sweepHedges() {
-    const rows = await db.select('trade_plans', { user_id: `eq.${userId}`, 'hedge->>status': 'eq.open', status: `not.in.(${ACTIVE_STATUSES.join(',')})` });
-    for (const p of rows) await settleHedge(p, p.close_reason || 'position_closed');
-    for (const p of plans.filter((q) => hedgeNeedsClose(q, now().getTime()))) await settleHedge(p, 'expired');
+    const rows = await db.select('trade_plans', { user_id: `eq.${userId}`, 'hedge->>status': 'in.(open,closing_unknown,submission_unknown)', status: `not.in.(${ACTIVE_STATUSES.join(',')})` });
+    for (const p of rows) {
+      if (p.hedge.status === 'submission_unknown') await attachHedge(p);
+      else await settleHedge(p, p.close_reason || 'position_closed');
+    }
+    for (const p of plans) {
+      if (p.hedge && p.hedge.status === 'submission_unknown') await attachHedge(p);
+      else if (hedgeNeedsClose(p, now().getTime()) || (p.hedge && p.hedge.status === 'closing_unknown')) await settleHedge(p, p.close_reason || 'expired');
+    }
   }
 
   // ---------------------------------------------------------------- alerts: sudden moves, big candles, news
