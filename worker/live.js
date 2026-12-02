@@ -177,6 +177,7 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     return {
       ...plan,
       status: 'closed', remaining: 0, closed_at: iso(), close_reason: reason, updated_at: iso(),
+      orders: { ...(plan.orders || {}), close_intent: null },
       exit_price: rz ? rz.exit : fallbackExit,
       realized_pnl: realized,
       fees: rz ? rz.fees : plan.fees,
@@ -184,7 +185,7 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     };
   }
 
-  async function close(plan, percent = 100, reason = 'manual_close', riskSettings) {
+  async function close(plan, percent = 100, reason = 'manual_close', riskSettings, clientOrderId = null) {
     const risk = mergeRisk(riskSettings);
     const m = MARKETS[plan.asset];
     const pos = await positionFor(plan);
@@ -199,7 +200,7 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     if (!(percent > 0 && percent <= 100)) throw new Error('Close percentage must be greater than 0 and no more than 100');
     const total = Math.abs(signedSize);
     const size = percent >= 100 ? total : Math.max(1, Math.floor((total * percent) / 100));
-    const o = await delta.post('/v2/orders', { product_id: m.productId, product_symbol: m.symbol, size, side: signedSize > 0 ? 'sell' : 'buy', order_type: 'market_order', reduce_only: true, client_order_id: cid(plan, `c${now().getTime() % 100000}`) });
+    const o = await delta.post('/v2/orders', { product_id: m.productId, product_symbol: m.symbol, size, side: signedSize > 0 ? 'sell' : 'buy', order_type: 'market_order', reduce_only: true, client_order_id: clientOrderId || cid(plan, 'c') });
     const px = Number(o && o.average_fill_price) || null;
     if (!o || !Number.isFinite(Number(o.unfilled_size)) || Number(o.unfilled_size) !== 0 || !(px > 0)) {
       throw new Error(`Delta close order outcome is not fully confirmed for ${m.symbol}; reconciliation required before retrying`);
@@ -221,7 +222,7 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     const est = px && plan.entry_fill ? (px - Number(plan.entry_fill)) * dirOf(plan.side) * filled * m.contractValue - px * filled * m.contractValue * risk.taker_fee : 0;
     return {
       plan: {
-        ...plan, remaining, updated_at: iso(),
+        ...plan, remaining, updated_at: iso(), orders: { ...(plan.orders || {}), close_intent: null },
         realized_pnl: r2((Number(plan.realized_pnl) || 0) + est),
         fills: [...(plan.fills || []), { type: reason, price: px, contracts: filled, pnl: r2(est), at: iso() }],
       },
@@ -252,10 +253,10 @@ export function createLive(delta, { log = console, now = () => new Date() } = {}
     switch (action.type) {
       case 'execute': return execute(plan, price, riskSettings);
       case 'cancel':
-        if (plan.status === 'open') return close(plan, 100, 'cancelled_by_author', riskSettings);
+        if (plan.status === 'open') return close(plan, 100, 'cancelled_by_author', riskSettings, action.clientOrderId);
         await cancelOrders(plan, [plan.orders && plan.orders.entry, ...((plan.orders && plan.orders.tps) || [])]);
         return { plan: { ...plan, status: 'cancelled', closed_at: iso(), close_reason: action.reason || 'cancelled' }, events: [{ kind: 'cancel', message: `LIVE cancelled ${plan.side} ${plan.asset} (${action.reason || 'manual'})` }] };
-      case 'close': return close(plan, action.percent || 100, action.reason ? String(action.reason).toLowerCase().replace(/[^a-z]+/g, '_') : 'manual_close', riskSettings);
+      case 'close': return close(plan, action.percent || 100, action.reason ? String(action.reason).toLowerCase().replace(/[^a-z]+/g, '_') : 'manual_close', riskSettings, action.clientOrderId);
       case 'move_sl': return moveStop(plan, action.price);
       case 'set_tps': {
         await cancelOrders(plan, (plan.orders && plan.orders.tps) || []);
