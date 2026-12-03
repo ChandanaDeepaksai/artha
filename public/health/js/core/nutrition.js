@@ -8,6 +8,7 @@
 //   weight at BMI 25 as reference. Fat 25 % (cutting) / 28 % of kcal; carbs fill the rest; fibre ≈ 15 g per 1,000 kcal (NIN);
 //   water ≈ 35 ml/kg (+500 ml on training days). profile.targets.{kcal, protein, waterMl} override the computed numbers.
 import { INGREDIENT_BY_ID, dietAllows, blockSet, ingredientBlocked, matchIngredient, fmtQty } from './foods.js';
+import { foodRule } from './meds.js';
 
 export const ACTIVITY = { sedentary: 1.2, light: 1.375, moderate: 1.55, active: 1.725, athlete: 1.9 };
 const ACTIVITY_WORDS = {
@@ -335,7 +336,8 @@ export function eatingPatternInfo(profile = {}, { meds = [] } = {}) {
     if (/reflux|gerd|acidity|ulcer/.test(conditions)) {
       cautions.push('Very large meals can make reflux or acidity worse — smaller, more frequent meals may suit you better.');
     }
-    if ((meds || []).some((m) => m && (m.with_food || m.withFood)) || p.medsWithFood) {
+    // Only medicines that need food: one taken on an empty stomach (e.g. thyroxine) isn't "taken with food".
+    if ((meds || []).some((m) => m && m.active !== false && ['with', 'after', 'before'].includes(foodRule(m.with_food ?? m.withFood))) || p.medsWithFood) {
       cautions.push('Some of your medicines are taken with food — check their timing fits your eating window, or ask your doctor.');
     }
   }

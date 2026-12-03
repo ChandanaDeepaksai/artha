@@ -10,9 +10,11 @@
 // - Steps vs the user's goal (default 8,000; benefits plateau ~7,000–10,000/day for adults — Paluch et al., Lancet Public Health 2022).
 // - Weight trend moving in the goal's direction at a sustainable pace (≤ ~1% of body weight a week when losing).
 // - Medicine doses taken as scheduled.
+// Weekly-report extras (only shown with enough data): weekend vs weekday calories (last 2 weeks), resting heart rate vs your
+// own previous three weeks, and the medicine dose that is missed most often.
 import { addDays } from '../../../js/lib/dates.js';
 import { weightStats, dailyTrend } from './weight.js';
-import { adherence } from './meds.js';
+import { adherence, dosesForDate, hhmm } from './meds.js';
 import { workoutVolume, isTrainingSession, prEvents } from './workouts.js';
 
 export const SCORE_WEIGHTS = { calories: 15, protein: 15, training: 20, sleep: 15, steps: 15, weight: 10, meds: 10 };
@@ -55,14 +57,17 @@ const nightScore = (h) => (h >= 7 && h <= 9.5 ? 1 : h < 7 ? clamp((h - 5) / 2, 0
 
 /**
  * 0–100 score for the last 7 days from up to seven parts (calories, protein, training, sleep, steps, weight trend, medicines).
- * Food, steps and medicines use the 7 complete days before today; training and sleep (last night) include today.
- * data = { profile, targets, intakeByDate, body, workouts, daily, meds, medLogs, today }
+ * Food, steps and medicines use the 7 complete days before today; training and sleep (last night) include today. With
+ * `to` (the weekly report) every part covers the same 7 days ending on `to`, so the score agrees with the report's numbers.
+ * data = { profile, targets, intakeByDate, body, workouts, daily, meds, medLogs, today, to? }
  * → { score|null, grade, parts: [{ key, label, score|null, max, pct|null, note, missing }], available, from, to }
  */
 export function healthScore(data = {}) {
-  const { profile = {}, targets = {}, intakeByDate = {}, body = [], workouts = [], daily = [], meds = [], medLogs = [], today } = data;
-  const complete = range(addDays(today, -7), addDays(today, -1));
-  const week = range(addDays(today, -6), today);
+  const { profile = {}, targets = {}, intakeByDate = {}, body = [], workouts = [], daily = [], meds = [], medLogs = [], today, to } = data;
+  const end = to || addDays(today, -1);
+  const complete = range(addDays(end, -6), end);
+  const week = to ? complete : range(addDays(today, -6), today);
+  const last = to || today;
   const dailyBy = new Map((daily || []).filter(Boolean).map((r) => [r.date, r]));
   const parts = [];
   const add = (key, frac, note) => parts.push({
@@ -98,7 +103,7 @@ export function healthScore(data = {}) {
   else if (!everTrained) miss('training', 'Log a workout to include training.');
   else {
     const target = clamp(goalDays || 3, 1, 7);
-    const sessions = new Set(workouts.filter((w) => isTrainingSession(w) && w.date >= week[0] && w.date <= today).map((w) => w.date)).size;
+    const sessions = new Set(workouts.filter((w) => isTrainingSession(w) && w.date >= week[0] && w.date <= week[week.length - 1]).map((w) => w.date)).size;
     add('training', Math.min(1, sessions / target), `${sessions} of ${target} planned sessions in the last 7 days.`);
   }
 
@@ -114,7 +119,7 @@ export function healthScore(data = {}) {
   if (steps.length < 3) miss('steps', 'Connect your phone or watch to include steps.');
   else add('steps', Math.min(1, mean(steps) / stepsGoal), `Avg ${int(mean(steps))} steps a day vs your ${int(stepsGoal)} goal.`);
 
-  const ws = weightStats(body, { today, goalKg: profile.goalKg });
+  const ws = weightStats(body, { today: last, goalKg: profile.goalKg });
   if (ws.ratePerWeek === null) miss('weight', 'Weigh in a few times a week for 2 weeks to include your weight trend.');
   else {
     const dir = goalDirection(profile, ws.trendNow);
@@ -129,7 +134,7 @@ export function healthScore(data = {}) {
         : rate < 0.1 ? 'Weight trend is flat this fortnight.' : `Trend is up ${rate} kg a week while your goal is to lose.`;
     } else if (dir === 'gain') {
       frac = rate >= 0.1 ? (rate > 0.5 ? 0.7 : 1) : rate > -0.1 ? 0.5 : 0.2;
-      note = rate >= 0.1 ? `Gaining ${rate} kg a week${rate > 0.5 ? ' — faster than ~0.5 kg a week is mostly fat' : ' — steady'}.`
+      note = rate >= 0.1 ? `Gaining ${rate} kg a week${rate > 0.5 ? ' — faster than ~0.5 kg a week adds more fat than muscle' : ' — steady'}.`
         : rate > -0.1 ? 'Weight trend is flat — eat a little more to gain.' : `Trend is down ${Math.abs(rate)} kg a week while your goal is to gain.`;
     } else {
       frac = Math.abs(rate) <= 0.2 ? 1 : Math.abs(rate) <= 0.4 ? 0.6 : 0.3;
@@ -148,7 +153,7 @@ export function healthScore(data = {}) {
   const score = max ? Math.round((have.reduce((a, p) => a + p.frac * p.max, 0) / max) * 100) : null;
   for (const p of parts) delete p.frac;
   const grade = score === null ? null : score >= 80 ? 'great' : score >= 60 ? 'good' : score >= 40 ? 'fair' : 'needs work';
-  return { score, grade, parts, available: have.length, from: complete[0], to: today };
+  return { score, grade, parts, available: have.length, from: complete[0], to: last };
 }
 
 function trendAt(series, date) {
@@ -203,10 +208,71 @@ function period(data, from, to) {
   };
 }
 
+const isWeekend = (d) => new Date(`${d}T12:00:00Z`).getUTCDay() % 6 === 0; // Sunday 0, Saturday 6
+/** '13:30' → '1:30 pm' */
+const clock12 = (t) => {
+  const h = Number(String(t).slice(0, 2));
+  return `${h % 12 || 12}:${String(t).slice(3, 5)} ${h < 12 ? 'am' : 'pm'}`;
+};
+
+/**
+ * Weekend vs weekday eating over the 14 days ending `to`: average logged calories on Saturdays and Sundays vs Monday–Friday.
+ * → { weekend, weekday, gap, weekendDays, weekdayDays } | null (needs ≥ 2 logged weekend days and ≥ 4 logged weekdays).
+ */
+export function weekendGap(intakeByDate = {}, to) {
+  if (!to) return null;
+  const end = [];
+  const work = [];
+  for (const d of range(addDays(to, -13), to)) {
+    const kcal = Number(intakeByDate && intakeByDate[d] && intakeByDate[d].kcal);
+    if (kcal > 0) (isWeekend(d) ? end : work).push(kcal);
+  }
+  if (end.length < 2 || work.length < 4) return null;
+  const weekend = Math.round(mean(end));
+  const weekday = Math.round(mean(work));
+  return { weekend, weekday, gap: weekend - weekday, weekendDays: end.length, weekdayDays: work.length };
+}
+
+/**
+ * Resting heart rate in the 7 days ending `to` vs your own usual (the 21 days before), from Health Connect / Apple Health.
+ * → { avg, usual, change } in bpm (1 dp) | null (needs ≥ 3 readings this week and ≥ 7 before).
+ */
+export function restingHrChange(daily = [], to) {
+  if (!to) return null;
+  const by = new Map((daily || []).filter(Boolean).map((r) => [r.date, Number(r.resting_hr ?? r.restingHr) || 0]));
+  const pick = (from, until) => range(from, until).map((d) => by.get(d) || 0).filter((v) => v >= 25 && v <= 150);
+  const week = pick(addDays(to, -6), to);
+  const before = pick(addDays(to, -27), addDays(to, -7));
+  if (week.length < 3 || before.length < 7) return null;
+  return { avg: r1(mean(week)), usual: r1(mean(before)), change: r1(mean(week) - mean(before)) };
+}
+
+/**
+ * The scheduled dose (medicine + time) most often left unmarked — neither Taken nor Skipped — between from and to.
+ * → { medId, name, time, missed, scheduled } | null (null unless some dose was missed at least twice).
+ */
+export function mostMissedDose(meds = [], medLogs = [], from, to) {
+  if (!from || !to) return null;
+  const marked = new Set((medLogs || []).filter(Boolean).map((l) => `${l.med_id ?? l.medId}|${l.date}|${hhmm(l.time)}`));
+  const by = new Map();
+  for (const d of range(from, to)) {
+    for (const dose of dosesForDate(meds, d)) {
+      const k = `${dose.medId}|${dose.time}`;
+      const b = by.get(k) || { medId: dose.medId, name: dose.name, time: dose.time, missed: 0, scheduled: 0 };
+      b.scheduled += 1;
+      if (!marked.has(`${dose.medId}|${d}|${dose.time}`)) b.missed += 1;
+      by.set(k, b);
+    }
+  }
+  const worst = [...by.values()].sort((a, b) => b.missed - a.missed || b.missed / b.scheduled - a.missed / a.scheduled)[0];
+  return worst && worst.missed >= 2 ? worst : null;
+}
+
 /**
  * Last 7 complete days (to = data.to or yesterday) vs the 7 before, with plain-words highlights and things to watch.
  * → { from, to, weightChange, avgKcal, avgProtein, loggedDays, proteinDays, kcalDays, overDays, underDays, workouts, sets, cardioMin,
- *     avgSleepMin, avgSteps, adherencePct, missedDoses, prs, prev: {...same numbers}, highlights: [], watch: [] }
+ *     avgSleepMin, avgSteps, adherencePct, missedDoses, prs, prev: {...same numbers}, weekend, restingHr, missedDose, highlights: [], watch: [] }
+ * missedDoses = scheduled doses not marked taken (missed or skipped); weekend / restingHr / missedDose: see the helpers above.
  */
 export function weeklyReport(data = {}) {
   const { profile = {}, targets = {}, workouts = [], today } = data;
@@ -220,6 +286,9 @@ export function weeklyReport(data = {}) {
   const goalDays = Number(profile.trainingDays) || 0;
   const stepsGoal = stepsGoalOf(profile, targets);
   const dir = goalDirection(profile, cur.trendKg);
+  const weekend = weekendGap(data.intakeByDate, to);
+  const restingHr = restingHrChange(data.daily, to);
+  const missedDose = mostMissedDose(data.meds, data.medLogs, from, to);
   const highlights = [];
   const watch = [];
 
@@ -239,20 +308,32 @@ export function weeklyReport(data = {}) {
     if (dir === 'gain' && c >= 0.1) highlights.push(`Weight trend up ${c} kg this week — on the way to your goal.`);
     if (dir === 'maintain' && Math.abs(c) < 0.3) highlights.push('Weight held steady this week.');
   }
-  if (cur.avgSleepMin !== null && cur.avgSleepMin >= 420) highlights.push(`Slept ${hm(cur.avgSleepMin)} on average — right in the healthy 7–9 h range.`);
-  else if (cur.avgSleepMin !== null && prev.avgSleepMin !== null && cur.avgSleepMin - prev.avgSleepMin >= 20) {
+  // 7–9 h is the adult range (AASM/SRS): a 10-hour average isn't "right in" it.
+  if (cur.avgSleepMin !== null && cur.avgSleepMin >= 420 && cur.avgSleepMin <= 540) {
+    highlights.push(`Slept ${hm(cur.avgSleepMin)} on average — right in the healthy 7–9 h range.`);
+  } else if (cur.avgSleepMin !== null && cur.avgSleepMin < 420 && prev.avgSleepMin !== null && cur.avgSleepMin - prev.avgSleepMin >= 20) {
     highlights.push(`Sleep up ${Math.round(cur.avgSleepMin - prev.avgSleepMin)} min a night vs last week.`);
   }
   if (cur.avgSteps !== null && cur.avgSteps >= stepsGoal) highlights.push(`Averaged ${int(cur.avgSteps)} steps — above your ${int(stepsGoal)} goal.`);
+  if (restingHr && restingHr.change <= -3) {
+    highlights.push(`Resting heart rate ${int(restingHr.avg)} bpm, ${int(-restingHr.change)} below your usual ${int(restingHr.usual)} — ` +
+      'often a sign of improving fitness.');
+  }
   if (cur.adherencePct !== null && cur.adherencePct >= 90) highlights.push(`Took ${cur.adherencePct}% of medicine doses as scheduled.`);
 
-  if (cur.loggedDays < 4) watch.push(`Food logged on only ${cur.loggedDays} of 7 days — the nutrition numbers are rough.`);
+  if (!cur.loggedDays) watch.push('No food logged this week — log a few days to see your calories and protein here.');
+  else if (cur.loggedDays < 4) watch.push(`Food logged on only ${cur.loggedDays} of 7 days — the nutrition numbers are rough.`);
   if (pT && cur.loggedDays >= 3 && cur.proteinDays <= cur.loggedDays / 2) {
     watch.push(`Protein short on ${cur.loggedDays - cur.proteinDays} of ${cur.loggedDays} days (avg ${cur.avgProtein} g vs ${Math.round(pT)} g) — ` +
       'add a protein food to each meal.');
   }
   if (kT && dir !== 'gain' && cur.overDays >= 3) watch.push(`Calories over target on ${cur.overDays} days.`);
   if (kT && dir === 'gain' && cur.underDays >= 3) watch.push(`Calories under target on ${cur.underDays} days — hard to gain without eating enough.`);
+  // Weekend eating: only when the weekends are clearly higher and (with a target) above it — the classic "5 good days, 2 big ones".
+  if (weekend && dir !== 'gain' && weekend.gap >= 300 && (!kT || weekend.weekend > kT * 1.1)) {
+    watch.push(`Weekends ran about ${int(weekend.gap)} kcal a day above weekdays (${int(weekend.weekend)} vs ${int(weekend.weekday)} kcal, last 2 weeks) — ` +
+      'planning Saturday’s and Sunday’s meals keeps that in check.');
+  }
   if (goalDays && cur.workouts < goalDays) {
     watch.push(cur.workouts ? `${cur.workouts} of ${goalDays} planned workouts — book the next one in your calendar.`
       : 'No workouts this week — even one short session keeps the habit going.');
@@ -260,16 +341,24 @@ export function weeklyReport(data = {}) {
   if (cur.avgSleepMin !== null && cur.avgSleepMin < 420) {
     watch.push(`Sleep averaged ${hm(cur.avgSleepMin)} — under 7 h makes hunger, recovery and mood harder.`);
   }
+  if (restingHr && restingHr.change >= 5) {
+    watch.push(`Resting heart rate averaged ${int(restingHr.avg)} bpm, ${int(restingHr.change)} above your usual ${int(restingHr.usual)} — short sleep, ` +
+      'stress, a cold or hard training can raise it, so an easier few days may help. If it stays high and you feel unwell, talk to a doctor.');
+  }
   if (cur.avgSteps !== null && cur.avgSteps < stepsGoal * 0.7) {
-    watch.push(`Steps averaged ${int(cur.avgSteps)} — a 15-minute walk after meals adds about 2,000.`);
+    watch.push(`Steps averaged ${int(cur.avgSteps)} — a 15-minute walk after a meal adds about 1,500–2,000.`);
   }
   if (cur.adherencePct !== null && cur.adherencePct < 80) {
-    watch.push(`${cur.missedDoses} medicine dose${cur.missedDoses === 1 ? '' : 's'} missed or not logged (${cur.adherencePct}% taken).`);
+    watch.push(`${cur.missedDoses} medicine dose${cur.missedDoses === 1 ? '' : 's'} missed or skipped (${cur.adherencePct}% taken)` +
+      `${missedDose ? ` — most often ${missedDose.name} at ${clock12(missedDose.time)}` : ''}.`);
+  } else if (missedDose && missedDose.missed >= 3) {
+    watch.push(`${missedDose.name} at ${clock12(missedDose.time)} wasn’t marked taken on ${missedDose.missed} of ${missedDose.scheduled} days — ` +
+      'a phone reminder or keeping it where you’ll see it helps.');
   }
   if (cur.weightChange !== null) {
     const c = cur.weightChange;
     if (dir === 'lose' && c >= 0.3) watch.push(`Weight trend up ${c} kg this week while your goal is to lose — check portions and snacks.`);
     if (dir === 'gain' && c <= -0.3) watch.push(`Weight trend down ${Math.abs(c)} kg this week while your goal is to gain — add a snack.`);
   }
-  return { from, to, ...cur, prs, prev, highlights, watch };
+  return { from, to, ...cur, prs, prev, weekend, restingHr, missedDose, highlights, watch };
 }

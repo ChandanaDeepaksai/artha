@@ -327,7 +327,7 @@ export function BasketView({ status, ctx: extra, class: klass }) {
         </div>
         <div class="bk-actions">
           <${Button} type="submit" icon="shopping_cart" loading=${busy}>Compare basket<//>
-          <${Button} variant="secondary" icon="add_photo_alternate" onClick=${() => openModal('deal-share', { category: 'groceries' })}>Share cart screenshot<//>
+          <${Button} variant="secondary" icon="add_photo_alternate" onClick=${() => openModal('deal-share', { category: 'groceries', basket: true })}>Share cart screenshot<//>
           ${(b.text || lines.length > 0) && html`<${Button} variant="ghost" icon="close" onClick=${clearAll}>Clear<//>`}
         </div>
       </form>

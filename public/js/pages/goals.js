@@ -1,5 +1,5 @@
 // Savings goals.
-import { html, useEffect } from '../lib/ui.js';
+import { html, useEffect, useMediaQuery } from '../lib/ui.js';
 import { Card, Icon, Button, Bar, CatIcon, Empty, Badge } from '../components/common.js';
 import { Ring } from '../components/charts.js';
 import { useStore, useDerived, openModal } from '../data/store.js';
@@ -25,17 +25,19 @@ export function Goals() {
   const target = infos.reduce((a, x) => a + x.i.target, 0);
   const monthly = infos.reduce((a, x) => a + (x.i.perMonth || 0), 0);
   const surplus = D.avg.income - D.avg.spend;
+  // Phones: a smaller ring so the total keeps its own column instead of overflowing the card.
+  const phone = useMediaQuery('(max-width: 760px)');
 
   return html`<div class="page">
-    <div class="grid">
+    ${goals.length > 0 && html`<div class="grid">
       <${Card} class="span-12">
-        <div class="row gap-24 wrap">
-          <${Ring} value=${target ? saved / target : 0} size=${128} thickness=${12} color="#b88a2e">
-            <span class="v num" style="font-size:26px">${pct(target ? saved / target : 0)}</span><span class="l">funded</span>
+        <div class="row gap-24 wrap goals-hero">
+          <${Ring} value=${target ? saved / target : 0} size=${phone ? 96 : 128} thickness=${phone ? 10 : 12} color="#b88a2e">
+            <span class="v num" style=${`font-size:${phone ? 22 : 26}px`}>${pct(target ? saved / target : 0)}</span><span class="l">funded</span>
           <//>
           <div class="grow col gap-8">
             <span class="label">Saved towards goals</span>
-            <div class="row gap-12" style="align-items:baseline"><span class="display num" style="font-size:38px">${money(saved)}</span><span class="muted">of ${money(target)}</span></div>
+            <div class="row wrap gh-total"><span class="display num">${money(saved)}</span><span class="muted">of ${money(target)}</span></div>
             <div class="row gap-8 wrap">
               <${Badge} tone="brand" icon="flag">${plural(goals.length, 'goal')}<//>
               ${monthly > 0 && html`<${Badge} tone="gold" icon="calendar_month">${money(monthly)}/month needed<//>`}
@@ -45,8 +47,8 @@ export function Goals() {
           <${Button} icon="add" onClick=${() => openModal('goal')}>New goal<//>
         </div>
       <//>
-    </div>
-    ${goals.length === 0 ? html`<${Card} class="mt-20"><${Empty} icon="flag" title="What are you saving for?"
+    </div>`}
+    ${goals.length === 0 ? html`<${Card}><${Empty} icon="flag" title="What are you saving for?"
         action=${html`<div class="row gap-8 wrap" style="justify-content:center"><${Button} icon="shield" onClick=${() => setQuery({ new: 'emergency' })}>Emergency fund<//><${Button} variant="secondary" icon="add" onClick=${() => openModal('goal')}>Custom goal<//></div>`}>
         Goals turn saving into progress you can see. Start with an emergency fund worth 6 months of expenses.<//><//>`
       : html`<div class="goals-grid mt-20">

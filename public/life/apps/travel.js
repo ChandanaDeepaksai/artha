@@ -120,7 +120,7 @@ function TripsPage() {
     <div class="l-kpis">
       <${Kpi} label="Trip budget" value=${money(trip.budget)} sub=${`${trip.startDate} → ${trip.endDate}`} icon="savings" />
       <${Kpi} label="Booked + spent" value=${money(totalSpent)} sub=${`${sum.matchedTx.length} card/UPI spends auto-matched`} icon="receipt_long" tone=${totalSpent > trip.budget ? 'neg' : 'pos'} />
-      <${Kpi} label="Remaining" value=${money(trip.budget - totalSpent)} sub=${trip.currency !== 'INR' ? (() => { const fx = convertFx(Math.max(0, trip.budget - totalSpent), 'INR', trip.currency); return `≈ ${(fx >= 1000 ? Math.round(fx) : fx).toLocaleString('en-IN')} ${trip.currency}`; })() : 'Local currency: INR'} icon="account_balance_wallet" />
+      <${Kpi} label="Remaining" value=${money(trip.budget - totalSpent)} sub=${trip.currency !== 'INR' ? (() => { const fx = convertFx(Math.max(0, trip.budget - totalSpent), 'INR', trip.currency); return `≈ ${(fx >= 1000 ? Math.round(fx) : fx).toLocaleString('en-US')} ${trip.currency}`; })() : 'Local currency: INR'} icon="account_balance_wallet" />
       <${Kpi} label="Packing ready" value=${`${(trip.packing || []).filter((x) => x.done).length}/${(trip.packing || []).length}`} sub="Checklist progress" icon="luggage" />
     </div>
 
@@ -149,7 +149,7 @@ function TripsPage() {
           <${Button} type="submit" size="sm" icon="add">Add<//>
         </form>
         <div class="col gap-8">${(trip.packing || []).map((p) => html`<div class=${cx('l-habit-row', p.done && 'done')} key=${p.id}>
-          <button type="button" class=${cx('l-habit-chk', p.done && 'on')} onClick=${() => togglePack(p.id)}>${p.done && html`<${Icon} name="check" size=${16} />`}</button>
+          <button type="button" class=${cx('l-habit-chk', p.done && 'on')} aria-label=${`${p.done ? 'Uncheck' : 'Check'} ${p.item}`} aria-pressed=${!!p.done} onClick=${() => togglePack(p.id)}>${p.done && html`<${Icon} name="check" size=${16} />`}</button>
           <span class="grow" style=${p.done ? 'text-decoration:line-through;color:var(--muted)' : ''}>${p.item}</span>
         </div>`)}</div>
       <//>
@@ -208,26 +208,31 @@ function CardsAndFxPage() {
 
   return html`<div class="stack">
     <div class="l-kpis c3">
-      <${Kpi} label="Best lounge card" value=${opt.bestLounge ? opt.bestLounge.name : 'None detected'} sub=${opt.bestLounge ? `${opt.bestLounge.domesticLoungesYr === 999 ? 'Unlimited' : opt.bestLounge.domesticLoungesYr} domestic · ${opt.bestLounge.intlLoungesYr} intl / yr` : 'Add credit cards in Artha Accounts'} icon="airline_seat_recline_extra" tone="pos" />
-      <${Kpi} label="Lowest forex card" value=${opt.bestForex ? `${opt.bestForex.forexPct}%` : '3.5%'} sub=${opt.bestForex ? `${opt.bestForex.name} (~${money(opt.bestForex.forexFeeInr)} on ${money(fxBudget, { compact: true })})` : 'Add cards in Accounts'} icon="currency_exchange" />
-      <${Kpi} label="Zero-forex savings" value=${money(opt.zeroForexSavings)} sub=${`vs a 0% forex card on ${money(fxBudget, { compact: true })} abroad`} icon="savings" tone="warn" />
+      <${Kpi} label="Best lounge card" value=${opt.bestLounge ? opt.bestLounge.name : 'None detected'} sub=${opt.bestLounge ? `${opt.bestLounge.domesticLoungesYr === 999 ? 'Unlimited' : opt.bestLounge.domesticLoungesYr} domestic · ${opt.bestLounge.intlLoungesYr} intl / yr` : 'Add credit cards in Artha Accounts'} icon="airline_seat_recline_extra" tone=${opt.bestLounge ? 'pos' : ''} />
+      <${Kpi} label="Lowest forex card" value=${opt.bestForex ? `${opt.bestForex.forexPct}%` : '—'} sub=${opt.bestForex ? `${opt.bestForex.name} (~${money(opt.bestForex.forexFeeInr)} on ${money(fxBudget, { compact: true })})` : 'Add cards in Accounts'} icon="currency_exchange" />
+      <${Kpi} label="Zero-forex savings" value=${opt.cards.length ? money(opt.zeroForexSavings) : '—'} sub=${opt.cards.length ? `vs a 0% forex card on ${money(fxBudget, { compact: true })} abroad` : 'Compare once you add a credit card'} icon="savings" tone=${opt.cards.length && opt.zeroForexSavings > 0 ? 'warn' : ''} />
     </div>
 
     <${Card} title="Your credit cards for travel" sub="Matched automatically from your Artha Accounts & last 90 days of card spends"
       action=${html`<div class="row gap-8"><span class="xs muted">Foreign spend (₹)</span><input class="input" style="width:120px;height:34px" type="number" step="10000" value=${fxBudget} onInput=${(e) => setFxBudget(Number(e.currentTarget.value) || 0)} /></div>`}>
       ${opt.cards.length ? html`<div class="l-tbl-wrap"><table class="l-tbl">
-        <thead><tr><th>Card</th><th>Domestic / Intl lounges</th><th>90d spend check</th><th class="r">Forex markup</th><th class="r">Fee on ${money(fxBudget, { compact: true })}</th><th></th></tr></thead>
-        <tbody>${opt.cards.map((c, i) => html`<tr class=${i === 0 ? 'win' : ''} key=${c.accountId}>
-          <td>
-            <div class="row gap-6 wrap"><b>${c.accountName}</b>${c.unrecognised && html`<${Badge} tone="warn">Unknown card<//>`}${c.customized && html`<${Badge} tone="brand">Custom<//>`}</div>
-            <div class="xs muted">${c.portalNote}</div>
-          </td>
-          <td>${c.domesticLoungesYr === 999 ? 'Unlimited' : `${c.domesticLoungesYr} dom · ${c.intlLoungesYr} intl`}</td>
-          <td>${c.spendReqQtr === 0 ? html`<${Badge} tone="pos">No spend cap<//>` : c.loungeUnlocked ? html`<${Badge} tone="pos">Unlocked (${money(c.qtrSpend, { compact: true })})<//>` : html`<${Badge} tone="warn">Need ${money(c.spendShortfall, { compact: true })} more<//>`}</td>
-          <td class="r"><b>${c.forexPct}%</b> <span class="xs muted">+ GST</span></td>
-          <td class="r"><b>${money(c.forexFeeInr)}</b></td>
-          <td class="r"><${Button} size="sm" variant=${c.unrecognised ? 'secondary' : 'ghost'} onClick=${() => openModal('card-perks', { card: c })}>${c.unrecognised ? 'Set perks' : 'Edit'}<//></td>
-        </tr>`)}</tbody>
+        <thead><tr><th>Card</th><th class="hide-sm">Domestic / Intl lounges</th><th class="hide-sm">90d spend check</th><th class="r hide-sm">Forex markup</th><th class="r">Fee on ${money(fxBudget, { compact: true })}</th><th></th></tr></thead>
+        <tbody>${opt.cards.map((c, i) => {
+          const lounges = c.domesticLoungesYr === 999 ? 'Unlimited' : `${c.domesticLoungesYr} dom · ${c.intlLoungesYr} intl`;
+          const spendNote = c.spendReqQtr === 0 ? 'No spend cap' : c.loungeUnlocked ? 'Unlocked' : `Need ${money(c.spendShortfall, { compact: true })} more`;
+          return html`<tr class=${i === 0 ? 'win' : ''} key=${c.accountId}>
+            <td>
+              <div class="row gap-6 wrap"><b>${c.accountName}</b>${c.unrecognised && html`<${Badge} tone="warn">Unknown card<//>`}${c.customized && html`<${Badge} tone="brand">Custom<//>`}</div>
+              <div class="xs muted hide-sm">${c.portalNote}</div>
+              <div class="xs muted show-sm">${lounges} · ${c.forexPct}% forex · ${spendNote}</div>
+            </td>
+            <td class="hide-sm">${lounges}</td>
+            <td class="hide-sm">${c.spendReqQtr === 0 ? html`<${Badge} tone="pos">No spend cap<//>` : c.loungeUnlocked ? html`<${Badge} tone="pos">Unlocked (${money(c.qtrSpend, { compact: true })})<//>` : html`<${Badge} tone="warn">Need ${money(c.spendShortfall, { compact: true })} more<//>`}</td>
+            <td class="r hide-sm"><b>${c.forexPct}%</b> <span class="xs muted">+ GST</span></td>
+            <td class="r"><b>${money(c.forexFeeInr)}</b></td>
+            <td class="r"><${Button} size="sm" variant=${c.unrecognised ? 'secondary' : 'ghost'} onClick=${() => openModal('card-perks', { card: c })}>${c.unrecognised ? 'Set perks' : 'Edit'}<//></td>
+          </tr>`;
+        })}</tbody>
       </table></div>` : html`<${Empty} icon="credit_card" title="No credit cards found in Accounts">Add your credit cards in Artha Accounts to see lounge eligibility and forex fees automatically.<//>`}
     <//>
 

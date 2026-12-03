@@ -135,6 +135,10 @@
   /* Tables scroll sideways inside their card; don't break dates, numbers and badges over several lines. */
   .l-tbl td.xs, .l-tbl td.r, .l-tbl th, .l-tbl span.xs, .l-tbl .badge { white-space: nowrap; }
   .l-tbl td:first-child:not(.xs), .l-tbl td:has(> b + div) { min-width: 150px; }
+  /* Tighter cells so the amount columns (which stay visible on phones) fit beside the name without sideways scrolling. */
+  .l-tbl th, .l-tbl td { padding-left: 6px; padding-right: 6px; }
+  /* Inline "teach me" forms: give the text box its own full-width line instead of squeezing it to a few letters. */
+  .l-app form.row.wrap > .input.grow { flex: 1 1 100%; }
 }
 @media print {
   .sidebar, .topbar, .bottom-nav, .demo-banner, .ai-fab, .no-print { display: none !important; }

@@ -9,6 +9,7 @@ import { MARKETS, ASSETS, fmtPrice, fmtPct } from './core/markets.js';
 import { FONTS, THEMES, preloadFonts } from './theme.js';
 import { Assistant, askAssistant } from '../../js/components/assistant.js';
 import { tradeContext, tradeSuggestions } from './assistant-context.js';
+import { protectionAlert, workerState } from './server-status.js';
 import Terminal from './pages/terminal.js';
 import Signals from './pages/signals.js';
 import News from './pages/news.js';
@@ -109,6 +110,7 @@ function Header({ path }) {
   const pending = s.plans.filter((p) => p.status === 'pending_approval' || p.pending_update).length;
   const online = workerOnline();
   const feed = FEED[s.feed] || ['warn', s.feed];
+  const liveStage = (s.wstate && s.wstate.statuses && s.wstate.statuses.live_enabled && s.wstate.statuses.live_stage) || null;
   async function kill() {
     if (st.kill_switch) {
       if (await confirmT({ title: 'Release the kill switch?', body: 'New trades will be allowed again, subject to your risk rules.', confirmLabel: 'Release' })) runCommand('kill_switch', { on: false }, { success: 'Kill switch released' }).catch(() => {});
@@ -123,7 +125,7 @@ function Header({ path }) {
     <div class="t-status">
       <span class=${`pill feed ${feed[0]} hide-sm`} title=${`Delta Exchange market data: ${feed[1]}`}><span class="dot"></span><span class="pl">${feed[1]}</span></span>
       ${s.mode === 'cloud' && html`<a class=${`pill ${online ? 'ok' : 'bad'} hide-sm`} href="#/setup" title="Autopilot server status"><span class="dot"></span><span class="pl">${online ? 'Autopilot online' : 'Autopilot offline'}</span></a>`}
-      <span class=${`pill ${s.mode === 'demo' ? 'demo' : st.mode === 'live' ? 'live' : 'paper'}`}>${s.mode === 'demo' ? 'DEMO · PAPER' : st.mode === 'live' ? 'LIVE' : 'PAPER'}</span>
+      <span class=${`pill ${s.mode === 'demo' ? 'demo' : st.mode === 'live' ? 'live' : 'paper'}`} title=${liveStage === 'canary' ? 'Real-money canary: tiny fixed limits until the operator ends the canary' : ''}>${s.mode === 'demo' ? 'DEMO · PAPER' : st.mode === 'live' ? (liveStage === 'canary' ? 'LIVE · CANARY' : liveStage === 'testnet' ? 'LIVE · DEMO ACCOUNT' : 'LIVE') : 'PAPER'}</span>
       <${Bell} />
       <${Appearance} />
       <button class="icon-btn t-ai" onClick=${() => askAssistant()} title="Ask Trade AI" aria-label="Ask Trade AI"><${Icon} name="auto_awesome" /></button>
@@ -131,6 +133,27 @@ function Header({ path }) {
       ${s.mode === 'cloud' && html`<button class="icon-btn" onClick=${() => signOut()} title="Sign out" aria-label="Sign out"><${Icon} name="logout" /></button>`}
     </div>
   </header>`;
+}
+
+/**
+ * Server problems that matter on every page, not only on Autopilot / Setup (phones hide the header's status pills):
+ * a position on Delta without ARTHA's stop, or a trading server that has stopped answering.
+ */
+function StatusStrip({ path }) {
+  const s = useT();
+  if (s.mode !== 'cloud') return null;
+  const bare = protectionAlert(s);
+  const ws = workerState(s);
+  return html`${bare && path !== '/bot' && html`<div class="callout bad sys-strip" role="alert" data-test="unprotected-strip">
+      <${Icon} name="gpp_maybe" /><span><b>No stop-loss on Delta</b> for ${bare.list}. ${bare.action}</span>
+      <a class="btn btn-xs btn-line" href="#/bot">Autopilot</a>
+    </div>`}
+    ${(ws === 'never' || ws === 'stale') && path !== '/setup' && html`<div class="callout warn sys-strip" role="status" data-test="worker-offline-strip">
+      <${Icon} name="cloud_off" /><span>${ws === 'never'
+        ? html`<b>The trading server isn’t connected yet.</b> Orders, alerts and reading posts all run on it.`
+        : html`<b>The trading server last checked in ${timeAgo(s.wstate.heartbeat_at)} ago.</b> Until it is back, ARTHA can’t read posts, send orders or manage open trades.`}</span>
+      <a class="btn btn-xs btn-line" href="#/setup">Setup</a>
+    </div>`}`;
 }
 
 function SignIn() {
@@ -185,7 +208,7 @@ export function App() {
     ${s.mode === 'demo' && html`<div class="demo-strip"><${Icon} name="science" /><span>Demo: sample trade ideas from two fictional accounts (<b>@demo_alpha</b>, <b>@demo_beta</b>), paper-traded on live Delta prices. Add the accounts you follow in Autopilot → Sources on X.</span><button class="btn btn-xs btn-line" onClick=${() => command('next_post').catch(() => {})}>Send a sample post now</button></div>`}
     <${Header} path=${route.path} />
     <${Ribbon} onSelect=${select} />
-    <main class="t-main" key=${route.path}><${Page} route=${route} /></main>
+    <main class="t-main" key=${route.path}><${StatusStrip} path=${route.path} /><${Page} route=${route} /></main>
     <footer class="t-foot"><span>Artha Trade · market data from Delta Exchange India · news from public crypto feeds</span><span>Not investment advice. Leveraged derivatives can lose money quickly.</span></footer>
     <${Toasts} /><${ConfirmHost} />
     ${s.priceAlert && html`<${PriceAlertModal} key=${`${s.priceAlert.asset}:${s.priceAlert.price}`} asset=${s.priceAlert.asset} price=${s.priceAlert.price} />`}

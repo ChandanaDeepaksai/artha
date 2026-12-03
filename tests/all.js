@@ -34,8 +34,14 @@ import tradeMultiuserSuite from './trade-multiuser.test.js';
 import tradePreflightSuite from './trade-preflight.test.js';
 import moneyAccuracySuite from './money-accuracy.test.js';
 import emailCaptureSuite from './email-capture.test.js';
+import tradeGoliveSuite from './trade-golive.test.js';
+import repoIntegritySuite from './repo-integrity.test.js';
+import tradeChaosSuite from './trade-chaos.test.js';
+import qaMoneySuite from './qa-money.test.js';
+import tradeUiSuite from './trade-ui.test.js';
+import moneyInsightsSuite from './money-insights.test.js';
 
-export const suites = [smsParserSuite, coreSuite, ingestSuite, tradeAnalyzerSuite, tradeIndicatorsSuite, tradeCoreSuite, tradeWorkerSuite, tradeLiveSuite, tradeAlertsSuite, assistantSuite, newsSuite, tradeTimingSuite, tradeScreenerSuite, tradeBacktestSuite, tradeLevelsSuite, tradeRiskSuite, plannerSuite, reportsSuite, stocksSuite, dealsSuite, dealsApiSuite, dealInsightsSuite, basketSuite, healthNutritionSuite, healthTrainingSuite, healthApiSuite, healthCoachSuite, lifeSuite, integrationClientsSuite, tradeSafetyAuditSuite, tradeSafetyWorkerSuite, tradeMultiuserSuite, tradePreflightSuite, moneyAccuracySuite, emailCaptureSuite];
+export const suites = [smsParserSuite, coreSuite, ingestSuite, tradeAnalyzerSuite, tradeIndicatorsSuite, tradeCoreSuite, tradeWorkerSuite, tradeLiveSuite, tradeAlertsSuite, assistantSuite, newsSuite, tradeTimingSuite, tradeScreenerSuite, tradeBacktestSuite, tradeLevelsSuite, tradeRiskSuite, plannerSuite, reportsSuite, stocksSuite, dealsSuite, dealsApiSuite, dealInsightsSuite, basketSuite, healthNutritionSuite, healthTrainingSuite, healthApiSuite, healthCoachSuite, lifeSuite, integrationClientsSuite, tradeSafetyAuditSuite, tradeSafetyWorkerSuite, tradeMultiuserSuite, tradePreflightSuite, moneyAccuracySuite, emailCaptureSuite, tradeGoliveSuite, repoIntegritySuite, tradeChaosSuite, qaMoneySuite, tradeUiSuite, moneyInsightsSuite];
 
 export async function run(list = suites) {
   const t0 = Date.now();

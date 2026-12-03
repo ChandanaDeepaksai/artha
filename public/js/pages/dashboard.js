@@ -6,21 +6,23 @@ import { useDerived, useStore, openModal, markBillPaid, updateSettings, today, i
 import { isAndroidApp } from '../lib/android.js';
 import { navigate } from '../lib/router.js';
 import { money, moneyParts, pct, plural } from '../lib/format.js';
-import { fmtDayMonth, fmtDue, fmtRelative, greeting, nowParts, addDays } from '../lib/dates.js';
-import { goalInfo } from '../core/analytics.js';
+import { fmtDayMonth, fmtDue, fmtRelative, fmtRelativeShort, greeting, nowParts, addDays } from '../lib/dates.js';
+import { goalInfo, incomeValue } from '../core/analytics.js';
 import { methodLabel } from '../core/defaults.js';
 import { ForecastCard } from './planner.js';
 import { DealsOverviewCard } from './deal-panels.js';
 
-export function TxRow({ tx, D, compact, onCategory }) {
+/** dated: show the day (Today, Yesterday, Wed, 30 Nov) instead of the time — for lists without day headings. */
+export function TxRow({ tx, D, compact, dated, onCategory }) {
   const cat = tx.category_id ? D.catMap.get(tx.category_id) : null;
   const acc = tx.account_id ? D.accMap.get(tx.account_id) : tx.to_account_id ? D.accMap.get(tx.to_account_id) : null;
   const sign = tx.type === 'income' ? '+' : tx.type === 'transfer' ? '' : '−';
   const meta = [
     acc ? acc.name : null,
     tx.app || (tx.method && tx.method !== 'other' ? methodLabel(tx.method) : null),
-    compact ? fmtRelative(tx.date, D.today) : tx.time,
   ].filter(Boolean);
+  // The time / day never shrinks; a long account or method name is shortened instead.
+  const when = compact ? fmtRelative(tx.date, D.today) : dated ? fmtRelativeShort(tx.date, D.today) : tx.time;
   return html`<div class=${compact ? 'tx-row compact' : 'tx-row'} onClick=${() => openModal('tx', { tx })} role="button" tabindex="0"
       onKeyDown=${(e) => { if (e.key === 'Enter') openModal('tx', { tx }); }}>
     <${CatIcon} cat=${cat} icon=${!cat ? (tx.type === 'income' ? 'south_west' : tx.type === 'transfer' ? 'swap_horiz' : 'help') : undefined} />
@@ -29,6 +31,7 @@ export function TxRow({ tx, D, compact, onCategory }) {
       <div class="t-meta">
         ${tx.source === 'sms' && html`<span class="sms-badge" title="Captured from SMS"><${Icon} name="bolt" fill />Auto</span>`}
         ${meta.map((m, i) => html`${(i > 0 || tx.source === 'sms') && html`<span class="dot"></span>`}<span class="truncate">${m}</span>`)}
+        ${when && html`${(meta.length > 0 || tx.source === 'sms') && html`<span class="dot"></span>`}<span class="t-when">${when}</span>`}
         ${compact && cat && html`<span class="dot"></span><span class="truncate">${cat.name}</span>`}
       </div>
     </div>
@@ -110,7 +113,7 @@ function Stat({ label, icon, tint, color, value, delta, inverse, foot, spark, sp
         <span class="stat-icon" style=${`background:${tint};color:${color}`}><${Icon} name=${icon} fill /></span>
       </div>
       <div class="value num">${value}</div>
-      <div class="foot">${delta != null && html`<${Delta} value=${delta} inverse=${inverse} />`}<span class="truncate">${foot}</span></div>
+      <div class="foot">${delta != null && html`<${Delta} value=${delta} inverse=${inverse} />`}<span class="foot-text">${foot}</span></div>
       ${spark && html`<div class="mt-4"><${Sparkline} values=${spark} color=${sparkColor || color} height=${34} /></div>`}
     </div>
   <//>`;
@@ -211,9 +214,9 @@ export function Dashboard() {
         delta=${spendDelta} inverse foot=${`vs ${money(D.sumPrevToDate.spend, { compact: true })} ${cur ? 'same time last month' : 'previous period'}`}
         spark=${dailyCur.filter((v) => v != null)} sparkColor="#d4673f" />
       <${Stat} label="Income" icon="south_west" tint="#e4f2eb" color="#13795b" value=${money(D.sum.income)}
-        delta=${incomeDelta} foot=${D.sum.income ? `${plural(D.txPeriod.filter((t) => t.type === 'income').length, 'credit')} this period` : 'No income recorded yet'} />
+        delta=${incomeDelta} foot=${D.sum.income ? `${plural(D.txPeriod.filter((t) => incomeValue(t, D.catMap) > 0).length, 'credit')} this period` : 'No income recorded yet'} />
       <${Stat} label="Saved" icon="savings" tint="#f7efdc" color="#a37a22" value=${money(D.sum.net)}
-        foot=${D.sum.savingsRate != null ? `${pct(Math.max(D.sum.savingsRate, 0))} of income saved` : 'Add income to see your savings rate'} />
+        foot=${D.sum.savingsRate == null ? 'Add income to see your savings rate' : D.sum.savingsRate < 0 ? `${money(-D.sum.net, { compact: true })} more spent than earned` : `${pct(D.sum.savingsRate)} of income saved`} />
       <${Stat} label="Safe to spend" icon="verified_user" tint="#e6f1ec" color="#0e5a4a" value=${cur ? `${money(D.totals.perDay)}/day` : money(D.totals.left)}
         foot=${cur ? `${money(D.totals.left, { compact: true })} left in budgets · ${plural(D.totals.daysLeft, 'day')}` : 'Unspent budget that period'} />
 
@@ -256,7 +259,7 @@ export function Dashboard() {
       <//>
 
       <${Card} class="span-8" title="Recent activity" action=${html`<${CardLink} href="/transactions">All transactions<//>`}>
-        ${recent.length ? html`<div class="list" style="margin:-6px">${recent.map((t) => html`<${TxRow} tx=${t} D=${D} key=${t.id} />`)}</div>`
+        ${recent.length ? html`<div class="list" style="margin:-6px">${recent.map((t) => html`<${TxRow} tx=${t} D=${D} key=${t.id} dated />`)}</div>`
           : html`<${Empty} icon="receipt_long" title="No transactions yet" action=${html`<${Button} icon="add" onClick=${() => openModal('tx')}>Add transaction<//>`}>Add one manually, paste a bank SMS, or import your history.<//>`}
       <//>
 

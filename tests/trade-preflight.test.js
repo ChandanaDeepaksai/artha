@@ -10,8 +10,8 @@ function fakeDelta(over = {}) {
   const d = {
     writes,
     async publicGet(path) { return path === '/v2/products' ? products : null; },
-    async get(path) {
-      if (over.get) { const r = await over.get(path); if (r !== undefined) return r; }
+    async get(path, q) {
+      if (over.get) { const r = await over.get(path, q); if (r !== undefined) return r; }
       if (path === '/v2/wallet/balances') return [{ asset_symbol: 'USD', balance: '1000', available_balance: '900' }];
       if (path === '/v2/positions/margined') return [];
       if (path === '/v2/orders') return [];
@@ -20,6 +20,7 @@ function fakeDelta(over = {}) {
       return null;
     },
     async getPage() { return { result: [], meta: {} }; },
+    async clockSkew() { return over.clockSkew ? over.clockSkew() : { skewMs: 120, uncertaintyMs: 40, source: 'request-in-time' }; },
     async post(path) { writes.push(path); return {}; },
     async put(path) { writes.push(path); return {}; },
     async del(path) { writes.push(path); return {}; },
@@ -56,6 +57,28 @@ const tests = [
     eq(r.ok, false);
     ok(r.checks.some((c) => c.name === 'authenticated access' && /198\.51\.100\.7.*not whitelisted/.test(c.detail)));
     ok(!r.checks.some((c) => c.name === 'open orders'), 'later checks are skipped');
+  } },
+  { name: 'preflight compares the server clock with Delta before any signed request (NTP drift fails)', async fn() {
+    const at = (skewMs, uncertaintyMs = 50) => fakeDelta({ clockSkew: async () => ({ skewMs, uncertaintyMs, source: 'request-in-time' }) });
+    const clockCheck = async (d) => (await runPreflight({ delta: d, ip: '198.51.100.7' })).checks.find((c) => c.name === 'server clock');
+    eq((await clockCheck(at(150))).status, 'pass');
+    eq((await clockCheck(at(-1500))).status, 'warn');
+    eq((await clockCheck(fakeDelta({ clockSkew: async () => { throw new Error('offline'); } }))).status, 'warn', 'unmeasurable is a warning, not a pass');
+    const bad = await runPreflight({ delta: at(-6200), ip: '198.51.100.7' });
+    eq(bad.ok, false);
+    ok(/behind Delta.*NTP/.test(bad.checks.find((c) => c.name === 'server clock').detail));
+    // A signature Delta rejects for age is explained as a clock problem.
+    const d = fakeDelta({ get: async () => { throw Object.assign(new Error('Delta GET /v2/wallet/balances: SignatureExpired'), { status: 401, code: 'SignatureExpired' }); } });
+    const r = await runPreflight({ delta: d, ip: '198.51.100.7' });
+    ok(r.checks.some((c) => c.name === 'authenticated access' && /clock is probably wrong/.test(c.detail)), JSON.stringify(r.checks));
+  } },
+  { name: 'preflight reads positions with this environment\'s product id (testnet ids differ from prod)', async fn() {
+    const seen = [];
+    const d = fakeDelta({ get: async (path, q) => { if (path === '/v2/positions') { seen.push(q); return { size: 0 }; } return undefined; } });
+    const base = d.publicGet;
+    d.publicGet = async (path, q) => { const rows = await base(path, q); return Array.isArray(rows) ? rows.map((r) => (r.symbol === 'BTCUSD' ? { ...r, id: 84 } : r)) : rows; };
+    await runPreflight({ delta: d, ip: '198.51.100.7' });
+    eq(seen[0] && seen[0].product_id, 84);
   } },
   { name: 'the preflight client refuses every write before it reaches the exchange', async fn() {
     const d = fakeDelta();

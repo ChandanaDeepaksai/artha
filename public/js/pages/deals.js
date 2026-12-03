@@ -6,11 +6,12 @@ import { Card, Icon, Button, IconButton, Badge, Empty, Modal, Field, Toggle, Seg
 import { useStore, openModal, closeModal, toast, confirmDialog, today } from '../data/store.js';
 import { useRoute, setQuery, navigate } from '../lib/router.js';
 import { moneyExact, plural } from '../lib/format.js';
+import { fmtDayMonth } from '../lib/dates.js';
 import { isAndroidApp, takeShared } from '../lib/android.js';
 import {
   DEAL_CATEGORIES, categoryById, platformById, platformInitials, platformLink, POPULAR_CARDS, BANKS, NETWORKS, MEMBERSHIPS, CARD_REWARDS,
 } from '../core/deal-catalog.js';
-import { rankQuotes, manualQuote, normalizeOffer, matchesQuery, etaMinutes, MAX_ADDON_LIMIT } from '../core/deals.js';
+import { rankQuotes, manualQuote, normalizeOffer, matchesQuery, etaMinutes, describeOffer, priceGap, MAX_ADDON_LIMIT } from '../core/deals.js';
 import { itemKey, priceStats } from '../core/deal-insights.js';
 import {
   getDeals, allCards, addCard, removeCard, setCardOwned, restoreHiddenCards, setMaxAddOn, setMembership, setNewUser, addCustomOffer, removeCustomOffer,
@@ -18,7 +19,7 @@ import {
   readShare, imageToDataUrl, refreshOffers, aiOffers, pricingContext, useDealsData, recordPrices, addPick, addUsual, rememberSearch, couponOffers,
 } from '../data/deals.js';
 import { SavingsCard, CardAdvisorCard, MembershipCard, CouponsCard, AlertsCard, UsualsCard, DealsSummaryStrip } from './deal-panels.js';
-import { BasketView } from './deal-basket.js';
+import { BasketView, loadBasket } from './deal-basket.js';
 import { timeAgo } from './settings.js';
 
 const LIVE_APPS = [
@@ -44,11 +45,42 @@ function shortLabel(o) {
 }
 const appName = (id) => { const p = platformById(id); return p.short || p.name; };
 const liveConnected = (status, id) => !!(status && status.platforms && status.platforms[id] && status.platforms[id].connected);
+/** Can the user connect this official app right now? Not when the site has no live deals, they aren't set up for the
+ * app, or the status check failed (offline, server error). */
+const canConnect = (status, id) => {
+  const st = (status && status.platforms && status.platforms[id]) || {};
+  return !!status && !status.unavailable && !status.error && st.reason !== 'not-configured' && st.enabled !== false;
+};
+/** Why live prices can't be checked right now (signed in), or ''. */
+const liveProblem = (status) => (!status ? '' : status.unavailable ? 'Live prices aren’t available on this site yet.'
+  : status.error ? `Live prices couldn’t be checked: ${String(status.error).replace(/[.\s]+$/, '')}.` : '');
+/** Why a shared screenshot can't be read right now (status.ai is false), for the share panel and dialog. */
+function readProblem(status, cloud) {
+  if (!cloud) return 'Reading screenshots works once you sign in to your own Artha.';
+  if (status && status.unavailable) return 'Reading screenshots isn’t available on this site yet.';
+  if (status && status.error) return `Screenshots can’t be read right now: ${String(status.error).replace(/[.\s]+$/, '')}.`;
+  return 'Screenshot reading needs the site’s AI key.';
+}
 
 /** Saved prices (shares and typed ones) for this search. */
 function savedFor(category, query) {
   if (!query) return [];
   return getDeals().saved.filter((q) => q.category === category && matchesQuery(q, query));
+}
+const optionName = (q) => `${appName(q.platform)}${q.store ? ` (${q.store})` : ''}`;
+/** "₹135.60 less than magicpin (Meghana Foods), mainly a ₹172 lower item price" from a priceGap() result. */
+function gapText(g, other) {
+  if (!(g.gap >= 0.5)) return `the same final price as ${optionName(other)}`;
+  const why = g.main === 'items' ? `, mainly a ${moneyExact(g.items)} lower item price`
+    : g.main === 'fees' ? `, mainly ${moneyExact(g.fees)} lower fees`
+      : g.main === 'offers' ? `, mainly ${moneyExact(g.offers)} more off from offers` : '';
+  return `${moneyExact(g.gap)} less than ${optionName(other)}${why}`;
+}
+/** Opened from the grocery basket: stay there when the new price fills one of its items (same rule as the basket's
+ * table), else show it in a one-item search as usual. */
+function fillsBasket(quotes) {
+  const b = loadBasket();
+  return (quotes || []).some((q) => q && q.category === 'groceries' && b.apps.includes(q.platform) && b.lines.some((l) => matchesQuery(q, l.name)));
 }
 
 // ------------------------------------------------------------------ page
@@ -261,15 +293,24 @@ function CategoryView({ category, query, view = 'item', status, reload }) {
   // Price memory: compare with what you've seen before (not counting today).
   const t = today();
   const history = dd.prices.filter((x) => x.seen_on < t);
-  const memoFor = (r) => {
+  const statsFor = (r) => {
     if (!r.pricing.available || !history.length) return null;
     const st = priceStats(history, itemKey(category, r.quote.title), { today: t });
-    if (!st || !(st.count >= 3) || !(st.usual > 0)) return null;
+    return st && st.count >= 3 && st.usual > 0 ? st : null;
+  };
+  const memoFor = (r) => {
+    const st = statsFor(r);
+    if (!st) return null;
     const delta = Math.round(r.pricing.final - st.usual);
     return Math.abs(delta) >= Math.max(10, st.usual * 0.04) ? { usual: st.usual, delta } : null;
   };
   // Below your usual → on any option; above your usual → only on the cheapest (prices are up today).
   const memoShown = (r) => { const m = memoFor(r); return m && (m.delta < 0 || r === cheapest) ? m : null; };
+  // In Details: what the usual price is based on (the badge's tooltip doesn't show on phones).
+  const usualFor = (r) => { const st = statsFor(r); return st ? { usual: st.usual, count: st.count, since: st.firstSeen } : null; };
+  // Why the cheapest option is cheapest: the gap to the next one, split into item price, fees and offers.
+  const runnerUp = priced[1] || null;
+  const why = cheapest && runnerUp ? priceGap(cheapest.pricing, runnerUp.pricing) : null;
   const brief = (r) => (r ? { platform: r.quote.platform, store: r.quote.store || null, final: r.pricing.final } : null);
   const basketCtx = useMemo(() => ({ capFor: ctx.capFor, today: ctx.today }), [s.dataVersion, ctx.today]);
   useEffect(() => {
@@ -299,6 +340,8 @@ function CategoryView({ category, query, view = 'item', status, reload }) {
   if (res.sample) subParts.push('Sample prices in the demo. Sign in and connect your apps for real ones.');
   if (res.live.length) subParts.push(`Live from ${res.live.map(appName).join(', ')}`);
   if (savedCount) subParts.push(`${plural(savedCount, 'price')} you added`);
+  const problem = s.mode === 'cloud' ? liveProblem(status) : '';
+  const connectHint = s.mode === 'cloud' && LIVE_APPS.some((a) => !liveConnected(status, a.id) && canConnect(status, a.id) && cat.platforms.some((p) => platformById(p).live === a.id));
 
   return html`<div class="grid">
     <section class="card span-12 deals-bar">
@@ -323,15 +366,17 @@ function CategoryView({ category, query, view = 'item', status, reload }) {
           sub=${subParts.join(' · ') || 'Lowest final price first'}
           action=${rows.length > 1 && html`<select class="select select-sm" aria-label="Sort" value=${sort} onChange=${(e) => setSort(e.currentTarget.value)}>
             <option value="price">Lowest final price</option><option value="fast">Fastest</option><option value="rating">Top rated</option></select>`}>
-          ${cheapest && cheapest.pricing.saved > 0 && html`<div class="deal-best-note"><${Icon} name="savings" /><span>Best deal: <b>${moneyExact(cheapest.pricing.final)}</b> on ${appName(cheapest.quote.platform)}${cheapest.quote.store ? ` (${cheapest.quote.store})` : ''} — ${moneyExact(cheapest.pricing.saved)} off the bill.</span></div>`}
+          ${cheapest && (why || cheapest.pricing.saved > 0) && html`<div class="deal-best-note"><${Icon} name="savings" /><span>Best deal: <b>${moneyExact(cheapest.pricing.final)}</b> on ${optionName(cheapest.quote)} — ${why ? gapText(why, runnerUp.quote) : `${moneyExact(cheapest.pricing.saved)} off the bill`}.</span></div>`}
           ${res.loading && !rows.length && html`<div class="deal-skeleton"><div></div><div></div><div></div></div>`}
           ${!res.loading && !rows.length && html`<${Empty} icon="travel_explore" title="No prices yet">
-            ${s.mode === 'cloud' ? 'Connect Swiggy or Zomato for live prices, or open the apps below and share a screenshot of the price.' : 'Try another search.'}<//>`}
+            ${s.mode !== 'cloud' ? 'Try another search.' : problem ? `${problem} Open the apps below and share a screenshot of the price, or type it in.`
+              : connectHint ? 'Connect Swiggy or Zomato for live prices, or open the apps below and share a screenshot of the price.' : 'Open the apps below and share a screenshot of the price, or type it in.'}<//>`}
           <div class="deal-list">${rows.map((row, i) => html`<${DealRow} key=${row.quote.id} row=${row} first=${i === 0 && sort === 'price'} query=${res.query} category=${category} onReplace=${replaceQuote}
-            memo=${memoShown(row)} nextBest=${brief(priced.find((x) => x !== row))} cheapest=${cheapest && cheapest !== row ? brief(cheapest) : null} />`)}</div>
+            memo=${memoShown(row)} usual=${usualFor(row)} nextBest=${brief(priced.find((x) => x !== row))} cheapest=${cheapest && cheapest !== row ? brief(cheapest) : null} />`)}</div>
           ${capNotes.map((c) => html`<div class="callout info mt-12 cap-note"><${Icon} name="credit_card" /><span>Your <b>${c.card.name}</b> cashback${c.cap ? ` (up to ${moneyExact(c.cap)})` : ''} is used up ${c.period ? `for ${c.period}` : 'for this period'}, so it isn’t counted here.</span></div>`)}
           ${errors.length > 0 && html`<div class="callout warn mt-12"><${Icon} name="info" /><span>${errors.map(([p, m]) => `${appName(p)}: ${m}`).join(' · ')}</span></div>`}
-          ${s.mode === 'cloud' && LIVE_APPS.some((a) => !liveConnected(status, a.id) && cat.platforms.some((p) => platformById(p).live === a.id)) && html`<p class="xs muted mt-12">
+          ${problem && rows.length > 0 && html`<div class="callout warn mt-12"><${Icon} name="info" /><span>${problem} Only prices you added are shown.</span></div>`}
+          ${connectHint && html`<p class="xs muted mt-12">
             <${Icon} name="bolt" size=${14} /> Live prices need a one-time connection: <a href="#/deals" onClick=${(e) => { e.preventDefault(); document.getElementById('deal-connect') && document.getElementById('deal-connect').scrollIntoView({ behavior: 'smooth' }); }}>connect your apps</a>.</p>`}
         <//>
         <${OtherApps} platforms=${others} query=${res.query} category=${category} status=${status} />`
@@ -356,12 +401,14 @@ function sourceBadge(q) {
 }
 const BADGE_TEXT = { cheapest: ['Lowest price', 'pos'], fastest: ['Fastest', 'info'], 'top-rated': ['Top rated', 'gold'] };
 
-function DealRow({ row, first, query, category, onReplace, memo = null, nextBest = null, cheapest = null }) {
+function DealRow({ row, first, query, category, onReplace, memo = null, usual = null, nextBest = null, cheapest = null }) {
   const { quote: q, pricing: p, suggestions, badges } = row;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const plat = platformById(q.platform);
   const link = q.link ? { url: q.link, copy: false } : platformLink(q.platform, query);
+  // Rating, delivery time and pack size never break inside (“★ 4.3”, “25–30 min”); names may wrap.
+  const meta = [[plat.name], [q.store], [q.rating ? `★ ${q.rating}` : null, true], [q.eta, true], [q.unit, true]].filter(([t]) => t);
 
   async function onOpen(e) {
     // Remember what you picked; when the payment SMS arrives it's matched to count what Deals saved you.
@@ -396,7 +443,7 @@ function DealRow({ row, first, query, category, onReplace, memo = null, nextBest
       <div class="grow min0">
         <div class="dr-title"><b>${q.title}</b>${badges.map((b) => html`<span class=${cx('badge', BADGE_TEXT[b][1])}>${BADGE_TEXT[b][0]}</span>`)}${sourceBadge(q)}
           ${memo && html`<span class=${cx('badge', memo.delta < 0 ? 'pos' : '', 'memo')} title=${`You usually pay about ${moneyExact(memo.usual)}`}>${moneyExact(Math.abs(memo.delta))} ${memo.delta < 0 ? 'below' : 'above'} your usual</span>`}</div>
-        <div class="xs muted dr-meta">${[plat.name, q.store, q.rating ? `★ ${q.rating}` : null, q.eta, q.unit].filter(Boolean).join(' · ')}</div>
+        <div class="xs muted dr-meta">${meta.map(([t, keep], i) => html`${i ? ' · ' : ''}${keep ? html`<span class="nowrap">${t}</span>` : t}`)}</div>
         ${p.available && p.applied.length > 0 && html`<div class="dr-applied">${p.applied.map((a) => html`<span class="dr-offer" title=${a.offer.title}>
           <${Icon} name=${a.cashback ? 'savings' : a.offer.card ? 'credit_card' : 'local_offer'} size=${14} /><span class="t">${shortLabel(a.offer)}</span>
           <b>${a.instant ? `−${moneyExact(a.instant)}` : `${moneyExact(a.cashback)} back`}</b></span>`)}</div>`}
@@ -411,7 +458,7 @@ function DealRow({ row, first, query, category, onReplace, memo = null, nextBest
     </div>
     ${suggestions.map((sg) => html`<div class="dr-tip"><${Icon} name="lightbulb" size=${16} /><span>
       Add ${sg.item ? html`<b>${sg.item.name}</b> (${moneyExact(sg.add)})` : html`<b>${moneyExact(sg.add)}</b> more`} to unlock <b>${sg.offer.code || sg.offer.title}</b>:
-      pay <b>${moneyExact(sg.finalAfter)}</b> ${sg.free ? `— ${moneyExact(-sg.extra)} less than now, and you get more` : `— only ${moneyExact(sg.extra)} more for ${moneyExact(sg.add)} of extra ${p.category === 'food' ? 'food' : 'items'}`}.</span></div>`)}
+      pay <b>${moneyExact(sg.finalAfter)}</b> ${sg.extra < 0 ? `— ${moneyExact(-sg.extra)} less than now, and you get more` : sg.free ? '— the same as now, and you get more' : `— only ${moneyExact(sg.extra)} more for ${moneyExact(sg.add)} of extra ${p.category === 'food' ? 'food' : 'items'}`}.</span></div>`)}
     ${p.whatIf && html`<div class="dr-tip card"><${Icon} name="credit_card" size=${16} /><span>With <b>${p.whatIf.card.name}</b> you’d pay <b>${moneyExact(p.whatIf.final)}</b> (save ${moneyExact(p.whatIf.saving)} more).</span></div>`}
     <div class="dr-actions">
       ${link.url && html`<a class="btn btn-sm btn-secondary" href=${link.url} target="_blank" rel="noopener" onClick=${onOpen}><${Icon} name="open_in_new" />Open in ${appName(q.platform)}</a>`}
@@ -425,11 +472,11 @@ function DealRow({ row, first, query, category, onReplace, memo = null, nextBest
       ${(q.source === 'shared' || q.source === 'manual') && html`<${IconButton} icon="delete" size="sm" label="Remove this price" onClick=${() => removeSavedQuote(q.id)} />`}
       ${plat.live === 'swiggy' && q.source === 'live' && html`<span class="xs faint dr-powered">Powered by Swiggy</span>`}
     </div>
-    ${open && html`<${Breakdown} q=${q} p=${p} />`}
+    ${open && html`<${Breakdown} q=${q} p=${p} usual=${usual} />`}
   </article>`;
 }
 
-function Breakdown({ q, p }) {
+function Breakdown({ q, p, usual = null }) {
   if (!p.available) return html`<div class="dr-break xs muted">${appName(q.platform)} didn’t share a price for this item. Open the app to see the menu, or share a screenshot of the price.</div>`;
   const lines = [['Item total', p.items], ['Delivery', p.fees.delivery], ['Packaging', p.fees.packaging], ['Platform fee', p.fees.platform], ['Taxes & charges', p.fees.taxes], ['Other fees', p.fees.other]]
     .filter(([, v], i) => i === 0 || v > 0);
@@ -444,6 +491,7 @@ function Breakdown({ q, p }) {
       ${p.cashback > 0 && html`<div class="total"><span>Final cost</span><b class="num">${moneyExact(p.final)}</b></div>`}
     </div>
     ${p.card && html`<p class="xs mt-8">Pay with <b>${p.card.name}</b>${p.card.owned ? '' : ' (a card you’re comparing)'}.</p>`}
+    ${usual && html`<p class="xs mt-8">You usually pay about <b>${moneyExact(usual.usual)}</b> for this (from ${plural(usual.count, 'price')} you’ve seen${usual.since ? ` since ${fmtDayMonth(usual.since)}` : ''}).</p>`}
     ${q.bill && Number(q.bill.total) > 0 && html`<p class="xs mt-8">${appName(q.platform)}’s own cart shows <b>${moneyExact(q.bill.total)}</b>${q.bill.couponApplied ? ` with ${q.bill.couponApplied} applied` : ''}, before card offers.</p>`}
     ${!p.exact && html`<p class="xs muted mt-8">Fees are typical for ${appName(q.platform)} (marked est.). They’re exact when the price comes from your cart or a cart screenshot.</p>`}
     ${p.locked.length > 0 && html`<div class="xs mt-8"><b>Just out of reach</b><ul class="dr-locked">${p.locked.slice(0, 4).map((l) => html`<li>${offerLabel(l.offer)}: add ${moneyExact(l.gap)} more</li>`)}</ul></div>`}
@@ -458,7 +506,7 @@ function OtherApps({ platforms, query, category, status }) {
     ${platforms.length > 0 && html`<div class="other-apps">${platforms.map((id) => {
       const p = platformById(id);
       const link = platformLink(id, query);
-      const needsLive = p.live && !liveConnected(status, p.live === 'swiggy' ? id : 'zomato');
+      const needsLive = p.live && !liveConnected(status, p.live === 'swiggy' ? id : 'zomato') && canConnect(status, p.live);
       return html`<div class="other-app">
         <${AppLogo} id=${id} size=${30} />
         <span class="grow min0"><b class="small">${p.name}</b>${needsLive && html`<small class="xs faint">Live once connected</small>`}</span>
@@ -593,7 +641,7 @@ function SharePanel({ status }) {
       <li>Artha reads the price, fees and offers and adds it to your comparison.</li>
     </ol>
     <${Button} variant="secondary" icon="add_photo_alternate" block onClick=${() => openModal('deal-share', {})}>Upload a screenshot<//>
-    ${status && !status.ai && html`<p class="xs faint mt-8">${status.demo ? 'Reading screenshots works once you sign in.' : 'Screenshot reading needs the site’s AI key. You can still type prices in.'}</p>`}
+    ${status && !status.ai && html`<p class="xs faint mt-8">${status.demo ? 'Reading screenshots works once you sign in.' : `${readProblem(status, true)} You can still type prices in.`}</p>`}
   <//>`;
 }
 
@@ -664,21 +712,17 @@ export function DealOfferModal({ category }) {
   <//>`;
 }
 
-export function describeOffer(o) {
-  const amount = o.type === 'percent' || o.type === 'cashback_percent' ? `${o.value}%${o.max ? ` (up to ₹${o.max})` : ''}` : o.type === 'free_delivery' ? 'free delivery' : `₹${o.value}`;
-  const what = o.type === 'cashback_percent' || o.type === 'cashback_flat' ? `${amount} cashback` : o.type === 'free_delivery' ? amount : `${amount} off`;
-  const who = o.card ? ` with ${[o.card.bank, o.card.cardName].filter(Boolean).join(' ')} ${o.card.type === 'debit' ? 'debit' : 'credit'} cards` : o.payment ? ` with ${o.payment.replace('wallet:', '')}` : '';
-  return `${what}${who}${o.minOrder ? ` on orders above ₹${o.minOrder}` : ''}${o.newUsersOnly ? ' (first order)' : ''}`;
-}
-
-export function DealPriceModal({ category, query, initial }) {
+export function DealPriceModal({ category, query, initial, basket = false }) {
   const cat = categoryById((initial && initial.category) || category) || DEAL_CATEGORIES[0];
   const init = initial || {};
+  // Prefill what was read, keeping ₹0 fees (a free delivery is exact, not unknown); handling / small-cart fees ('other')
+  // have no box of their own, so they go into “Taxes & charges” instead of being dropped.
+  const fee = (k) => (init.fees && init.fees[k] != null && init.fees[k] !== '' && Number.isFinite(Number(init.fees[k])) ? String(Number(init.fees[k])) : '');
+  const charges = init.fees && (fee('taxes') || fee('other')) ? String(Math.round(((Number(init.fees.taxes) || 0) + (Number(init.fees.other) || 0)) * 100) / 100) : '';
   const [f, setF] = useState({
     platform: init.platform && platformById(init.platform).category === cat.id ? init.platform : cat.platforms.find((p) => !platformById(p).live) || cat.platforms[0],
     title: init.title || (query ? query.replace(/\b\w/g, (m) => m.toUpperCase()) : ''), store: init.store || '', price: init.price != null ? String(init.price) : '',
-    delivery: init.fees ? String(init.fees.delivery || '') : '', packaging: init.fees ? String(init.fees.packaging || '') : '', platformFee: init.fees ? String(init.fees.platform || '') : '',
-    taxes: init.fees ? String(init.fees.taxes || '') : '', offersText: (init.offers || []).map((o) => o.title).join('\n'),
+    delivery: fee('delivery'), packaging: fee('packaging'), platformFee: fee('platform'), taxes: charges, offersText: (init.offers || []).map((o) => o.title).join('\n'),
   });
   const [errors, setErrors] = useState({});
   const set = (k) => (e) => { const v = e.currentTarget.value; setF((x) => ({ ...x, [k]: v })); setErrors((x) => ({ ...x, [k]: '' })); };
@@ -695,7 +739,7 @@ export function DealPriceModal({ category, query, initial }) {
     await saveQuote(q);
     toast(`${platformById(q.platform).name} price added to your comparison`, { tone: 'success', icon: 'check' });
     closeModal();
-    navigate(`/deals?c=${cat.id}&q=${encodeURIComponent(query || q.title)}`);
+    if (!(basket && fillsBasket([q]))) navigate(`/deals?c=${cat.id}&q=${encodeURIComponent(query || q.title)}`);
   }
   const money = (k, label) => html`<${Field} label=${label} htmlFor=${`dp-${k}`} error=${errors[k]}><div class="input-group"><span class="prefix">₹</span><input id=${`dp-${k}`} class="input num" inputmode="decimal" aria-invalid=${!!errors[k]} value=${f[k]} onInput=${set(k)} placeholder="0" /></div><//>`;
   return html`<${Modal} title=${init.source === 'shared' ? 'Check what we read' : 'Type a price'} size="wide" onClose=${closeModal} footer=${html`<${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="check" onClick=${save}>Add to comparison<//>`}>
@@ -717,7 +761,7 @@ export function DealPriceModal({ category, query, initial }) {
   <//>`;
 }
 
-export function DealShareModal({ payload: initialPayload, category }) {
+export function DealShareModal({ payload: initialPayload, category, basket = false }) {
   const s = useStore();
   const [payload, setPayload] = useState(initialPayload || null);
   const [state, setState] = useState({ busy: false, err: '', result: null });
@@ -748,17 +792,19 @@ export function DealShareModal({ payload: initialPayload, category }) {
     } catch (e) { setState({ busy: false, err: e.message || 'Couldn’t read that', result: null }); }
   }
   async function addAll() {
-    const { quotes, offers } = state.result;
+    // A price is shown under its category, so one the reader couldn't place goes where you shared it from (or the app's).
+    const quotes = state.result.quotes.map((q) => ({ ...q, category: q.category || category || platformById(q.platform).category || 'food' }));
+    const { offers } = state.result;
     for (const q of quotes) await saveQuote({ ...q, source: 'shared', offers: [...(q.offers || []), ...offers.filter((o) => o.platform === q.platform)] });
     toast(`${plural(quotes.length, 'price')} added to your comparison`, { tone: 'success', icon: 'check' });
     closeModal();
     const first = quotes[0];
-    if (first) navigate(`/deals?c=${first.category || category || 'food'}&q=${encodeURIComponent(first.title)}`);
+    if (first && !(basket && fillsBasket(quotes))) navigate(`/deals?c=${first.category}&q=${encodeURIComponent(first.title)}`);
   }
   const result = state.result;
   return html`<${Modal} title="Read a screenshot" size="wide" onClose=${closeModal}
-    footer=${result ? html`<${Button} variant="ghost" onClick=${() => { closeModal(); openModal('deal-price', { category: result.quotes[0].category || category, initial: { ...result.quotes[0], source: 'shared' } }); }}>Edit first<//><${Button} icon="check" onClick=${addAll}>Add to comparison<//>`
-      : html`<${Button} variant="ghost" onClick=${() => { closeModal(); openModal('deal-price', { category }); }}>Type it instead<//>`}>
+    footer=${result ? html`<${Button} variant="ghost" onClick=${() => { closeModal(); openModal('deal-price', { category: result.quotes[0].category || category, initial: { ...result.quotes[0], source: 'shared' }, basket }); }}>Edit first<//><${Button} icon="check" onClick=${addAll}>Add to comparison<//>`
+      : html`<${Button} variant="ghost" onClick=${() => { closeModal(); openModal('deal-price', { category, basket }); }}>Type it instead<//>`}>
     <div class="col gap-12">
       ${!payload && html`<div class="drop" role="button" tabindex="0" onClick=${() => fileRef.current && fileRef.current.click()}
           onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileRef.current && fileRef.current.click(); } }}
@@ -768,11 +814,12 @@ export function DealShareModal({ payload: initialPayload, category }) {
         <p class="muted small mt-4">A product page, menu or cart from any app. You can also paste it (Ctrl+V).</p>
         <input ref=${fileRef} type="file" class="hidden" accept="image/*" onChange=${(e) => { pick(e.currentTarget.files[0]); e.currentTarget.value = ''; }} />
       </div>`}
+      ${!payload && !canRead && html`<div class="callout info"><${Icon} name="info" /><span>${readProblem(status, s.mode === 'cloud')} Type the price instead — it takes a few seconds.</span></div>`}
       ${payload && html`<div class="share-preview">
         ${payload.kind === 'image' ? html`<img src=${payload.dataUrl} alt="Your screenshot" />` : html`<pre class="xs">${String(payload.text || '').slice(0, 600)}</pre>`}
         <div class="grow col gap-8">
           ${state.busy && html`<div class="row gap-8 small"><span class="spinner"></span>Reading prices and offers…</div>`}
-          ${!canRead && html`<div class="callout info"><${Icon} name="info" /><span>${s.mode !== 'cloud' ? 'Reading screenshots works once you sign in to your own Artha.' : 'Screenshot reading needs the site’s AI key. Type the price instead — it takes a few seconds.'}</span></div>`}
+          ${!canRead && html`<div class="callout info"><${Icon} name="info" /><span>${readProblem(status, s.mode === 'cloud')} Type the price instead — it takes a few seconds.</span></div>`}
           ${state.err && html`<span class="field-error" role="alert">${state.err}</span>`}
           ${result && result.quotes.map((q) => html`<div class="share-result">
             <${AppLogo} id=${q.platform} size=${28} />

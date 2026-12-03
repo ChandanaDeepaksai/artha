@@ -7,6 +7,7 @@ import { Panel, Seg, Icon, Badge, Button, Field, Toggle } from '../kit.js';
 import { mergeRisk } from '../core/risk.js';
 import { ASSETS } from '../core/markets.js';
 import { DEFAULT_HEDGE } from '../core/hedge.js';
+import { protectionAlert } from '../server-status.js';
 
 const NUM = (label, key, o = {}) => ({ label, key, type: 'num', step: 1, min: 0, ...o });
 const GROUPS = [
@@ -141,6 +142,7 @@ export default function Bot() {
   }
 
   const liveReady = statuses.live_enabled;
+  const bare = protectionAlert(s);
   return html`<div class=${dirty ? 'has-save' : ''}>
     <div class="page-head"><div><h1 class="page-title">Autopilot</h1><p class="page-sub">How the bot reads your sources, sizes trades and protects your account.</p></div></div>
     <div class="grid">
@@ -154,8 +156,9 @@ export default function Bot() {
           </div>
           <div class="panel-body" style="padding-top:0">
             ${st.mode === 'live'
-              ? html`<div class=${`callout ${liveReady ? 'bad' : 'warn'}`}><${Icon} name=${liveReady ? 'local_fire_department' : 'lock'} /><span>${liveReady ? `LIVE: the autopilot is connected to Delta (${statuses.delta_env === 'testnet' ? 'demo account' : 'real account'}) and will send real orders.` : 'Live mode is selected, but live trading isn’t enabled on the autopilot server yet (see Setup → Advanced). Nothing real will be placed.'}</span></div>`
+              ? html`<div class=${`callout ${liveReady ? 'bad' : 'warn'}`}><${Icon} name=${liveReady ? 'local_fire_department' : 'lock'} /><span>${liveReady ? `LIVE: the autopilot is connected to Delta (${statuses.delta_env === 'testnet' ? 'demo account' : 'real account'}) and will send real orders.` : 'Live mode is selected, but live trading isn’t enabled on the autopilot server yet (see Setup → “Real-money orders stay off by default”). Nothing real will be placed.'}${liveReady && statuses.live_stage === 'canary' && statuses.caps ? ` Canary stage: at most ${statuses.caps.maxPositions} position, $${statuses.caps.maxNotionalUsd} per trade, ${statuses.caps.maxLeverage}x, ${statuses.caps.maxRiskPct}% risk and ${statuses.caps.maxDailyLossPct}% daily loss — whatever these settings say.` : ''}</span></div>`
               : html`<div class="callout gold"><${Icon} name="verified_user" /><span>Paper mode — every decision is simulated against live Delta prices. Run it for a few weeks and check Performance before going live.</span></div>`}
+            ${bare && html`<div class="callout bad mt-8" data-test="unprotected"><${Icon} name="gpp_maybe" /><span><b>No stop-loss on Delta</b> for ${bare.list}. ${bare.action}</span></div>`}
           </div>
         <//>
         <${Panel} title="How every post is handled" icon="account_tree"><div class="panel-body"><${Flow} /></div><//>

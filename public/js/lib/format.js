@@ -36,18 +36,23 @@ export function currencySymbol() {
 
 const trimZeros = (s) => (s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s);
 
+// [size, suffix, decimals for |n|], largest unit first.
+const INR_UNITS = [[1e7, 'Cr', (a) => (a >= 1e9 ? 0 : 2)], [1e5, 'L', (a) => (a >= 1e6 ? 1 : 2)], [1e3, 'K', (a) => (a >= 1e4 ? 0 : 1)]];
+const UNITS = [[1e9, 'B', () => 1], [1e6, 'M', () => 1], [1e3, 'K', (a) => (a >= 1e4 ? 0 : 1)]];
+
 function compactNumber(n) {
   const a = Math.abs(n);
-  if (CURRENCY === 'INR') {
-    if (a >= 1e7) return trimZeros((a / 1e7).toFixed(a >= 1e9 ? 0 : 2)) + 'Cr';
-    if (a >= 1e5) return trimZeros((a / 1e5).toFixed(a >= 1e6 ? 1 : 2)) + 'L';
-    if (a >= 1e3) return trimZeros((a / 1e3).toFixed(a >= 1e4 ? 0 : 1)) + 'K';
-    return String(Math.round(a));
+  const units = CURRENCY === 'INR' ? INR_UNITS : UNITS;
+  for (let i = 0; i < units.length; i++) {
+    const [size, suffix, places] = units[i];
+    if (a < size) continue;
+    const s = (a / size).toFixed(places(a));
+    // Rounding can reach the next unit up (99,999 → "100K", 99,99,999 → "100L"): name it in that unit ("1L", "1Cr").
+    if (i > 0 && Number(s) * size >= units[i - 1][0]) return compactNumber(units[i - 1][0]);
+    return trimZeros(s) + suffix;
   }
-  if (a >= 1e9) return trimZeros((a / 1e9).toFixed(1)) + 'B';
-  if (a >= 1e6) return trimZeros((a / 1e6).toFixed(1)) + 'M';
-  if (a >= 1e3) return trimZeros((a / 1e3).toFixed(a >= 1e4 ? 0 : 1)) + 'K';
-  return String(Math.round(a));
+  const r = Math.round(a);
+  return r >= 1e3 ? compactNumber(r) : String(r);
 }
 
 const MINUS = '\u2212';

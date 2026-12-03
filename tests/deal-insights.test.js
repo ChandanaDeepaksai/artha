@@ -348,14 +348,14 @@ const tests = [
       { item_key: itemKey('food', 'Paneer Tikka'), platform: 'swiggy', price: 250, final: 250, seen_on: '2026-11-20' },
     ];
     const s = priceStats(obs, K, { today: TODAY });
-    eq([s.usual, s.count, s.min, s.max, s.last, s.lastSeen], [305, 4, 280, 320, 310, '2026-11-25']);
+    eq([s.usual, s.count, s.min, s.max, s.last, s.firstSeen, s.lastSeen], [305, 4, 280, 320, 310, '2026-11-01', '2026-11-25']);
     eq([s.deltaFn(265), s.deltaFn(320)], [-40, 15]);
     eq([s.labelFn(265), s.labelFn(320), s.labelFn(306)], ['₹40 below your usual', '₹15 above your usual', 'Your usual price']);
     eq(priceStats(obs, K, { today: TODAY, days: 10 }).usual, 315, 'last 10 days only');
     const one = priceStats(obs.slice(0, 1), K, { today: TODAY });
-    eq([one.usual, one.count, one.labelFn(250)], [300, 1, ''], 'one sighting is not a usual price');
+    eq([one.usual, one.count, one.firstSeen, one.labelFn(250)], [300, 1, '2026-11-01', ''], 'one sighting is not a usual price');
     const none = priceStats(obs, 'food:nothing', { today: TODAY });
-    eq([none.usual, none.count, none.min, none.last, none.deltaFn(100), none.labelFn(100)], [null, 0, null, null, null, '']);
+    eq([none.usual, none.count, none.min, none.last, none.firstSeen, none.deltaFn(100), none.labelFn(100)], [null, 0, null, null, null, null, '']);
   } },
 ];
 

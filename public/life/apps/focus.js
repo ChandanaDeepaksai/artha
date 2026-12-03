@@ -124,15 +124,15 @@ function TodayFocusPage() {
 
         <div class="divider"></div>
         <div class="row between mb-8"><b>Your custom habits</b><${Button} size="sm" variant="secondary" icon="add" onClick=${() => openModal('add-habit')}>Add habit<//></div>
-        <div class="col gap-8">${habits.map((h) => {
+        ${habits.length ? html`<div class="col gap-8">${habits.map((h) => {
           const st = habitStreak(h.dates, t0);
           const on = (h.dates || []).includes(t0);
           return html`<div class=${cx('l-habit-row', on && 'done')} key=${h.id}>
-            <button type="button" class=${cx('l-habit-chk', on && 'on')} onClick=${() => toggleHabit(h.id)} aria-label=${`Toggle ${h.title}`}>${on && html`<${Icon} name="check" size=${16} />`}</button>
+            <button type="button" class=${cx('l-habit-chk', on && 'on')} onClick=${() => toggleHabit(h.id)} aria-label=${`Toggle ${h.title}`} aria-pressed=${on}>${on && html`<${Icon} name="check" size=${16} />`}</button>
             <div class="grow"><b>${h.title}</b><div class="xs muted">Streak ${st.current}d · best ${st.best}d</div></div>
             <div class="l-dots" title="Last 7 days">${st.last7.map((d) => html`<i class=${d.done ? 'on' : ''} title=${d.date}></i>`)}</div>
           </div>`;
-        })}</div>
+        })}</div>` : html`<p class="xs muted">No custom habits yet — add one to start tracking streaks.</p>`}
       <//>
 
       <div class="span-5 stack">
@@ -154,11 +154,11 @@ function TodayFocusPage() {
             <input class="input grow" placeholder="Add a priority…" value=${newTask} onInput=${(e) => setNewTask(e.currentTarget.value)} />
             <${Button} type="submit" size="sm" icon="add">Add<//>
           </form>
-          <div class="col gap-8">${tasks.map((t) => html`<div class=${cx('l-habit-row', t.done && 'done')} key=${t.id}>
-            <button type="button" class=${cx('l-habit-chk', t.done && 'on')} onClick=${() => toggleTask(t.id)}>${t.done && html`<${Icon} name="check" size=${16} />`}</button>
+          ${tasks.length ? html`<div class="col gap-8">${tasks.map((t) => html`<div class=${cx('l-habit-row', t.done && 'done')} key=${t.id}>
+            <button type="button" class=${cx('l-habit-chk', t.done && 'on')} aria-label=${`${t.done ? 'Uncheck' : 'Complete'} ${t.title}`} aria-pressed=${!!t.done} onClick=${() => toggleTask(t.id)}>${t.done && html`<${Icon} name="check" size=${16} />`}</button>
             <span class="grow" style=${t.done ? 'text-decoration:line-through;color:var(--muted)' : ''}>${t.title}</span>
             <button class="icon-btn sm" aria-label="Delete task" onClick=${() => delTask(t.id)}><${Icon} name="close" /></button>
-          </div>`)}</div>
+          </div>`)}</div>` : html`<p class="xs muted">No tasks for today yet.</p>`}
         <//>
       </div>
     </div>

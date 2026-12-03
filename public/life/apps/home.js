@@ -3,7 +3,7 @@
 import { html, useState, useMemo } from '../../js/lib/ui.js';
 import { Card, Icon, Button, Badge, Field, Modal, Empty } from '../../js/components/common.js';
 import { money, pct } from '../../js/lib/format.js';
-import { todayStr, addDays } from '../../js/lib/dates.js';
+import { todayStr, addDays, diffDays } from '../../js/lib/dates.js';
 import { uuid } from '../../js/lib/util.js';
 import { useL, updateData, openModal, closeModal } from '../store.js';
 import { mountLifeApp, Kpi } from '../shell.js';
@@ -62,6 +62,33 @@ function AddFuelModal({ preset = {} }) {
   <//>`;
 }
 
+function AddApplianceModal() {
+  const t0 = todayStr();
+  const [f, setF] = useState({ name: '', note: '', lastService: t0, nextDue: addDays(t0, 180) });
+  const [err, setErr] = useState('');
+  const set = (p) => setF((x) => ({ ...x, ...p }));
+  async function save(e) {
+    e.preventDefault();
+    if (!f.name.trim()) { setErr('Enter the appliance name'); return; }
+    await updateData((d) => {
+      d.appliances = [{ id: uuid(), name: f.name.trim(), note: f.note.trim(), lastService: f.lastService || t0, nextDue: f.nextDue || addDays(t0, 180) }, ...(d.appliances || [])];
+      return d;
+    }, `Added "${f.name.trim()}"`);
+    closeModal();
+  }
+  return html`<${Modal} title="Add appliance service" size="narrow" onClose=${closeModal}
+    footer=${html`<${Button} variant="ghost" onClick=${closeModal}>Cancel<//><${Button} icon="build" onClick=${save}>Save<//>`}>
+    <form class="col gap-12" onSubmit=${save} noValidate>
+      <${Field} label="Appliance" error=${err}><input class="input" placeholder="e.g. Living room Split AC, Kent RO" value=${f.name} onInput=${(e) => { set({ name: e.currentTarget.value }); setErr(''); }} /><//>
+      <${Field} label="Service note"><input class="input" placeholder="e.g. Jet wash & filter check" value=${f.note} onInput=${(e) => set({ note: e.currentTarget.value })} /><//>
+      <div class="form-grid">
+        <${Field} label="Last serviced"><input class="input" type="date" value=${f.lastService} onInput=${(e) => set({ lastService: e.currentTarget.value })} /><//>
+        <${Field} label="Next due"><input class="input" type="date" value=${f.nextDue} onInput=${(e) => set({ nextDue: e.currentTarget.value })} /><//>
+      </div>
+    </form>
+  <//>`;
+}
+
 function VehiclePage() {
   const s = useL();
   const [customFuel, setCustomFuel] = useState('');
@@ -94,8 +121,10 @@ function VehiclePage() {
       ${fuelSpots.length > 0 && html`<div class="list mb-12">${fuelSpots.map((sp) => html`<div class="list-row" key=${sp.txId}>
         <${Icon} name="local_gas_station" />
         <div class="grow"><b>${sp.station}</b><div class="xs muted">${sp.date} · ~${sp.estLitres} L est.</div></div>
-        <b class="num">${money(sp.amount)}</b>
-        <${Button} size="sm" variant="secondary" icon="add" onClick=${() => openModal('add-fuel', { preset: sp })}>Log fill<//>
+        <div class="l-row-end">
+          <b class="num">${money(sp.amount)}</b>
+          <${Button} size="sm" variant="secondary" icon="add" onClick=${() => openModal('add-fuel', { preset: sp })}>Log fill<//>
+        </div>
       </div>`)}</div>`}
       <form class="row gap-8 wrap" onSubmit=${teachFuel}>
         <input class="input grow" placeholder="Local petrol station not showing up? Type its name (e.g. Sri Sai Fuels)…" value=${customFuel} onInput=${(e) => setCustomFuel(e.currentTarget.value)} />
@@ -106,9 +135,11 @@ function VehiclePage() {
     <${Card} title="Fuel & mileage log" sub="Tank-to-tank efficiency for every fill"
       action=${html`<${Button} size="sm" icon="add" onClick=${() => openModal('add-fuel')}>Log fill<//>`}>
       ${(s.data.fuelLogs || []).length ? html`<div class="l-tbl-wrap"><table class="l-tbl">
-        <thead><tr><th>Date</th><th>Station</th><th class="r">Odometer</th><th class="r">Litres</th><th class="r">Amount</th></tr></thead>
+        <thead><tr><th class="hide-sm">Date</th><th>Station</th><th class="r hide-sm">Odometer</th><th class="r hide-sm">Litres</th><th class="r">Amount</th></tr></thead>
         <tbody>${[...(s.data.fuelLogs || [])].reverse().map((l) => html`<tr key=${l.id}>
-          <td class="xs muted">${l.date}</td><td><b>${l.station}</b></td><td class="r">${Number(l.odometer).toLocaleString('en-IN')} km</td><td class="r">${l.litres} L</td><td class="r"><b>${money(l.amount)}</b></td>
+          <td class="xs muted hide-sm">${l.date}</td>
+          <td><b>${l.station}</b><div class="xs muted show-sm">${l.date} · ${Number(l.odometer).toLocaleString('en-IN')} km · ${l.litres} L</div></td>
+          <td class="r hide-sm">${Number(l.odometer).toLocaleString('en-IN')} km</td><td class="r hide-sm">${l.litres} L</td><td class="r"><b>${money(l.amount)}</b></td>
         </tr>`)}</tbody>
       </table></div>` : html`<${Empty} icon="local_gas_station" title="No fuel fills logged yet">Log two fills with odometer readings to calculate your real km/L.<//>`}
     <//>
@@ -138,13 +169,13 @@ function UtilitiesPage() {
 
   return html`<div class="stack">
     <${Card} title="Utility bill trends & spike alerts" sub="Electricity, broadband, gas and society bills — flags jumps ≥ 25% above your 3-month average">
-      <div class="grid mb-12">${trends.map((tr) => html`<div class="card flat span-4" key=${tr.kind}>
+      ${trends.length ? html`<div class="grid mb-12">${trends.map((tr) => html`<div class="card flat span-4" key=${tr.kind}>
         <div class="row between"><b style="text-transform:capitalize">${tr.kind}</b>
           <${Badge} tone=${tr.spike ? 'warn' : 'pos'}>${tr.spike ? `+${pct(tr.deltaPct, 0)} spike` : 'Normal'}<//>
         </div>
         <div class="mt-8" style="font-family:var(--font-num);font-size:24px;font-weight:660">${money(tr.latestAmount)}</div>
         <div class="xs muted mt-4">${tr.latestMonth} · 3-mo avg ${money(tr.avgPrev)}</div>
-      </div>`)}</div>
+      </div>`)}</div>` : html`<p class="small muted mb-12">No utility bills detected yet — once electricity, broadband or gas bills appear in Artha Money (or you add a provider below), 3-month averages and spike alerts show up here.</p>`}
       <form class="row gap-8 wrap" onSubmit=${teachUtility}>
         <input class="input grow" placeholder="Local utility or ISP not detected? Add merchant name (e.g. YouBroadband, CESC)…" value=${kw} onInput=${(e) => setKw(e.currentTarget.value)} />
         <select class="select" style="width:auto" value=${kind} onChange=${(e) => setKind(e.currentTarget.value)}>
@@ -154,16 +185,20 @@ function UtilitiesPage() {
       </form>
     <//>
 
-    <${Card} title="Appliance maintenance schedule" sub="AC servicing, RO filters, geyser & chimney">
-      <div class="list">${(s.data.appliances || []).map((a) => {
-        const overdue = a.nextDue && a.nextDue < t0;
+    <${Card} title="Appliance maintenance schedule" sub="AC servicing, RO filters, geyser & chimney"
+      action=${html`<${Button} size="sm" variant="secondary" icon="add" onClick=${() => openModal('add-appliance')}>Add appliance<//>`}>
+      ${(s.data.appliances || []).length ? html`<div class="list">${(s.data.appliances || []).map((a) => {
+        const left = a.nextDue ? diffDays(t0, a.nextDue) : null;
+        const status = left == null ? ['Scheduled', ''] : left < 0 ? ['Overdue', 'neg'] : left <= 30 ? ['Due soon', 'warn'] : ['Scheduled', 'pos'];
         return html`<div class="list-row" key=${a.id}>
           <${Icon} name="build" />
-          <div class="grow"><b>${a.name}</b><div class="xs muted">${a.note} · last ${a.lastService} · due ${a.nextDue}</div></div>
-          <${Badge} tone=${overdue ? 'neg' : 'warn'}>${overdue ? 'Overdue' : 'Due soon'}<//>
-          <${Button} size="sm" variant="secondary" icon="check" onClick=${() => markServiced(a.id)}>Done<//>
+          <div class="grow"><b>${a.name}</b><div class="xs muted">${[a.note, a.lastService ? `last ${a.lastService}` : '', a.nextDue ? `due ${a.nextDue}` : ''].filter(Boolean).join(' · ')}</div></div>
+          <div class="l-row-end">
+            <${Badge} tone=${status[1]}>${status[0]}<//>
+            <${Button} size="sm" variant="secondary" icon="check" onClick=${() => markServiced(a.id)}>Done<//>
+          </div>
         </div>`;
-      })}</div>
+      })}</div>` : html`<${Empty} icon="build" title="No appliances tracked yet" action=${html`<${Button} size="sm" icon="add" onClick=${() => openModal('add-appliance')}>Add appliance<//>`}>Track AC jet-wash, RO filter changes or geyser service reminders.<//>`}
     <//>
   </div>`;
 }
@@ -177,7 +212,7 @@ mountLifeApp({
     { path: '/', label: 'Vehicle & fuel', short: 'Vehicle', icon: 'directions_car', title: 'Vehicle mileage & fuel', sub: 'Real km/L efficiency, ₹/km cost and petrol-pump spends from Artha Money', page: VehiclePage },
     { path: '/utilities', label: 'Utilities & service', short: 'Utilities', icon: 'bolt', title: 'Bills & appliance care', sub: 'Spot utility spikes and track AC / RO servicing', page: UtilitiesPage },
   ],
-  modals: { 'add-fuel': AddFuelModal },
+  modals: { 'add-fuel': AddFuelModal, 'add-appliance': AddApplianceModal },
   ai: {
     prompts: ['What is my car’s real mileage?', 'Any utility bill spikes?', 'What appliance service is due?'],
     intro: 'Ask about your vehicle mileage, utility bill spikes, or appliance service schedules.',

@@ -103,14 +103,17 @@ export function Toasts() {
 export function ConfirmHost() {
   const s = useT();
   const d = s.dialog;
-  const [typed, setTyped] = useState('');
+  // The typed confirmation belongs to one dialog: text typed into a cancelled "Type LIVE" box must never
+  // pre-fill (and pre-approve) the next one, so it is stored with the dialog it was typed for.
+  const [typedFor, setTyped] = useState({ d: null, v: '' });
   if (!d) return null;
+  const typed = typedFor.d === d ? typedFor.v : '';
   const ok = !d.requireText || typed.trim().toUpperCase() === d.requireText;
   return html`<${Modal} title=${d.title} onClose=${() => d.resolve(false)} footer=${html`
     <${Button} variant="ghost" onClick=${() => d.resolve(false)}>Cancel<//>
-    <${Button} variant=${d.danger ? 'danger' : 'primary'} disabled=${!ok} onClick=${() => { setTyped(''); d.resolve(true); }}>${d.confirmLabel || 'Confirm'}<//>`}>
-    <p class="text2" style="font-size:13.5px">${d.body}</p>
-    ${d.requireText && html`<div class="field mt-12"><label>Type <code>${d.requireText}</code> to confirm</label><input class="input mono" value=${typed} onInput=${(e) => setTyped(e.currentTarget.value)} /></div>`}
+    <${Button} variant=${d.danger ? 'danger' : 'primary'} disabled=${!ok} onClick=${() => d.resolve(true)}>${d.confirmLabel || 'Confirm'}<//>`}>
+    <p class="text2" style="font-size:13.5px;white-space:pre-line">${d.body}</p>
+    ${d.requireText && html`<div class="field mt-12"><label for="confirm-typed">Type <code>${d.requireText}</code> to confirm</label><input id="confirm-typed" class="input mono" autocomplete="off" spellcheck="false" value=${typed} onInput=${(e) => setTyped({ d, v: e.currentTarget.value })} /></div>`}
   <//>`;
 }
 

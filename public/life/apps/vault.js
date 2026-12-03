@@ -9,6 +9,7 @@ import { ACCOUNT_TYPES } from '../../js/core/defaults.js';
 import { useL, updateData, openModal, closeModal, confirmL } from '../store.js';
 import { mountLifeApp, Kpi } from '../shell.js';
 import { classifyVault, spotWarrantyCandidates, spotOtherBigPurchases, coverageCheck, emergencyBinder } from '../core/vault.js';
+import { detectFromTransactions } from '../core/tax.js';
 
 const CATS = [
   { id: 'insurance', label: 'Insurance', icon: 'health_and_safety' },
@@ -89,8 +90,8 @@ function VaultListPage() {
   const [cat, setCat] = useState('all');
   const [showOther, setShowOther] = useState(false);
   const vc = useMemo(() => classifyVault(s.data.items, todayStr()), [s.data.items]);
-  const spots = useMemo(() => spotWarrantyCandidates(s.bridge.money.transactions, s.data.items, s.data.dismissedTxIds), [s.bridge.money.transactions, s.data.items, s.data.dismissedTxIds]);
-  const otherBig = useMemo(() => spotOtherBigPurchases(s.bridge.money.transactions, s.data.items, s.data.dismissedTxIds), [s.bridge.money.transactions, s.data.items, s.data.dismissedTxIds]);
+  const spots = useMemo(() => spotWarrantyCandidates(s.bridge.money.transactions, s.data.items, s.data.dismissedTxIds, s.bridge.money.categories), [s.bridge.money, s.data.items, s.data.dismissedTxIds]);
+  const otherBig = useMemo(() => spotOtherBigPurchases(s.bridge.money.transactions, s.data.items, s.data.dismissedTxIds, s.bridge.money.categories), [s.bridge.money, s.data.items, s.data.dismissedTxIds]);
   const rows = cat === 'all' ? vc.items : vc.items.filter((x) => x.category === cat);
   const dismissSpot = (txId) => updateData((d) => { d.dismissedTxIds = [...new Set([...(d.dismissedTxIds || []), txId])]; return d; }, 'Dismissed purchase suggestion');
 
@@ -108,12 +109,14 @@ function VaultListPage() {
     </div>
 
     ${(spots.length > 0 || otherBig.length > 0) && html`<${Card} title="Spotted in your Money purchases" sub="Track warranties for electronics or other big purchases (≥ ₹8,000) from any store"
-      action=${otherBig.length > 0 && html`<${Button} size="sm" variant="ghost" onClick=${() => setShowOther(!showOther)}>${showOther ? 'Hide other stores' : `Other big buys (${otherBig.length})`}<//>`}>
+      action=${spots.length > 0 && otherBig.length > 0 && html`<${Button} size="sm" variant="ghost" onClick=${() => setShowOther(!showOther)}>${showOther ? 'Hide other stores' : `Other big buys (${otherBig.length})`}<//>`}>
       <div class="list">${[...spots, ...(showOther || !spots.length ? otherBig : [])].map((sp) => html`<div class="list-row" key=${sp.txId}>
         <${Icon} name="devices" />
         <div class="grow"><b>${sp.title}</b><div class="xs muted">Bought ${sp.purchaseDate} · ${money(sp.amount)} · 1-yr warranty till ${sp.suggestedExpiry}</div></div>
-        <${Button} size="sm" variant="secondary" icon="add" onClick=${() => openModal('add-item', { preset: { category: 'warranty', ...sp } })}>Save warranty<//>
-        <button class="icon-btn sm" aria-label="Dismiss" title="Not a warranty item" onClick=${() => dismissSpot(sp.txId)}><${Icon} name="close" /></button>
+        <div class="l-row-end">
+          <${Button} size="sm" variant="secondary" icon="add" onClick=${() => openModal('add-item', { preset: { category: 'warranty', ...sp } })}>Save warranty<//>
+          <button class="icon-btn sm" aria-label="Dismiss" title="Not a warranty item" onClick=${() => dismissSpot(sp.txId)}><${Icon} name="close" /></button>
+        </div>
       </div>`)}</div>
     <//>`}
 
@@ -139,17 +142,33 @@ function VaultListPage() {
   </div>`;
 }
 
+function annualIncomeFor(s) {
+  const custom = Number(s.data.annualIncome);
+  if (custom > 0) return { amount: custom, source: 'custom' };
+  const det = detectFromTransactions(s.bridge.money.transactions, s.bridge.money.categories).salaryAnnual;
+  if (det > 0) return { amount: det, source: 'money' };
+  return { amount: 0, source: 'none' };
+}
+
 function CoveragePage() {
   const s = useL();
   const loans = (s.bridge.money.accounts || []).filter((a) => a.type === 'loan').reduce((acc, a) => acc + Math.abs(Number(a.balance) || 0), 0);
-  const annualIncome = 1800000;
-  const cov = useMemo(() => coverageCheck({ items: s.data.items, annualIncome, totalLoans: loans, familySize: s.data.familySize || 1 }), [s.data.items, s.data.familySize, loans]);
+  const inc = useMemo(() => annualIncomeFor(s), [s.data.annualIncome, s.bridge.money]);
+  const cov = useMemo(() => coverageCheck({ items: s.data.items, annualIncome: inc.amount, totalLoans: loans, familySize: s.data.familySize || 1 }), [s.data.items, s.data.familySize, loans, inc.amount]);
   return html`<div class="stack">
     <div class="grid">
       <${Card} class="span-6" title="Term life cover" sub="Thumb-rule: 12× annual income + outstanding loans">
-        <div class="row between mb-8"><b>${money(cov.termCover, { compact: true })} covered</b><span class="muted">Target ${money(cov.recommendedTerm, { compact: true })}</span></div>
-        <${Bar} value=${cov.recommendedTerm ? cov.termCover / cov.recommendedTerm : 1} state=${cov.termGap === 0 ? 'ok' : 'pace'} />
-        <p class="small muted mt-12">${cov.termGap > 0 ? `Gap of ${money(cov.termGap, { compact: true })} (includes ${money(loans, { compact: true })} in loans from Artha Accounts).` : 'Term cover meets the 12× income + loans thumb-rule.'}</p>
+        ${inc.amount > 0 ? html`
+          <div class="row between mb-8"><b>${money(cov.termCover, { compact: true })} covered</b><span class="muted">Target ${money(cov.recommendedTerm, { compact: true })}</span></div>
+          <${Bar} value=${cov.recommendedTerm ? cov.termCover / cov.recommendedTerm : 1} state=${cov.termGap === 0 ? 'ok' : 'pace'} />
+          <p class="small muted mt-12">${cov.termGap > 0 ? `Gap of ${money(cov.termGap, { compact: true })} (based on ${money(inc.amount, { compact: true })}/yr${inc.source === 'money' ? ' from Artha Money' : ''}${loans > 0 ? ` + ${money(loans, { compact: true })} loans` : ''}).` : 'Term cover meets the 12× income + loans thumb-rule.'}</p>
+        ` : html`<p class="small muted">Enter your annual income below (or record salary in Artha Money) to calculate your 12× term cover target.</p>`}
+        <div class="row gap-8 mt-12">
+          <label class="xs muted" for="vl-inc">Annual income (₹)</label>
+          <input id="vl-inc" class="input" style="width:140px;height:34px" type="number" min="0" step="50000" inputmode="numeric"
+            placeholder=${inc.source === 'money' ? String(inc.amount) : 'e.g. 1200000'}
+            value=${s.data.annualIncome || ''} onInput=${(e) => updateData((d) => ({ ...d, annualIncome: Number(e.currentTarget.value) || 0 }))} />
+        </div>
       <//>
       <${Card} class="span-6" title="Health insurance cover" sub="General guideline: ₹10L individual · ₹15L+ family floater in metros">
         <div class="row between mb-8"><b>${money(cov.healthCover, { compact: true })} covered</b><span class="muted">Target ${money(cov.recommendedHealth, { compact: true })}</span></div>
@@ -187,10 +206,10 @@ function BinderPage() {
         </div>
         <div class="span-12">
           <div class="label mb-8">Bank accounts, cards & investments (from Artha Accounts)</div>
-          <div class="l-tbl-wrap"><table class="l-tbl">
+          ${b.accounts.length ? html`<div class="l-tbl-wrap"><table class="l-tbl">
             <thead><tr><th>Account</th><th>Type</th><th>Institution</th><th>Last 4</th></tr></thead>
             <tbody>${b.accounts.map((a) => html`<tr><td><b>${a.name}</b></td><td>${(ACCOUNT_TYPES[a.type] || {}).label || a.type}</td><td>${a.institution || '—'}</td><td>${a.last4 ? `••${a.last4}` : '—'}</td></tr>`)}</tbody>
-          </table></div>
+          </table></div>` : html`<p class="small muted">No accounts linked in Artha Money yet.</p>`}
         </div>
       </div>
     <//>
@@ -211,7 +230,10 @@ mountLifeApp({
   ai: {
     prompts: ['What expires soon?', 'Is my insurance coverage enough?', 'Are any policies missing a nominee?'],
     intro: 'Ask about upcoming renewals, warranty coverage, or insurance gaps.',
-    context: (s) => ({ today: todayStr(), vault: classifyVault(s.data.items, todayStr()), coverage: coverageCheck({ items: s.data.items, annualIncome: 1800000, familySize: s.data.familySize || 1 }) }),
+    context: (s) => {
+      const loans = (s.bridge.money.accounts || []).filter((a) => a.type === 'loan').reduce((acc, a) => acc + Math.abs(Number(a.balance) || 0), 0);
+      return { today: todayStr(), vault: classifyVault(s.data.items, todayStr()), coverage: coverageCheck({ items: s.data.items, annualIncome: annualIncomeFor(s).amount, totalLoans: loans, familySize: s.data.familySize || 1 }) };
+    },
     suggestions: (s) => {
       const vc = classifyVault(s.data.items, todayStr());
       return vc.urgent.length ? [{ title: `${vc.urgent.length} renewal(s) due within 30 days`, body: vc.urgent.map((x) => x.title).join(', '), prompt: 'What expires soon?' }] : [];

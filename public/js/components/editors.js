@@ -10,6 +10,7 @@ import { CATEGORY_ICONS, COLOR_SWATCHES, ACCOUNT_TYPES, ACCOUNT_SUBTYPES, GOAL_I
 import { testPattern, splitPattern, suggestTransaction, learnPolicy, paymentAppOf } from '../core/categorize.js';
 import { parseMoneyInput, currencySymbol, money } from '../lib/format.js';
 import { nextMonthlyDate } from '../lib/dates.js';
+import { navigate } from '../lib/router.js';
 
 const numOrNull = (v) => {
   const n = parseMoneyInput(v);
@@ -246,6 +247,8 @@ export function AccountEditor({ account, preset = {} }) {
         <div class="full"><${Toggle} id="acc-nw" checked=${f.include_in_networth} onChange=${(v) => set({ include_in_networth: v })} label="Include in net worth" /></div>
       </div>
       ${meta && meta.liability && html`<div class="callout info"><${Icon} name="info" /><span>For ${meta.plural.toLowerCase()}, enter the amount you owe as a positive number. Card spends increase it; bill payments reduce it.</span></div>`}
+      ${editing && html`<div><button type="button" class="link-btn small" onClick=${() => { closeModal(); navigate(`/transactions?account=${encodeURIComponent(account.id)}&range=all`); }}>
+        <span class="row gap-4" style="display:inline-flex"><${Icon} name="receipt_long" size=${16} />See this account’s transactions</span></button></div>`}
     </form>
   <//>`;
 }

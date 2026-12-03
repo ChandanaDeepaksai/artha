@@ -6,6 +6,7 @@ import { isAndroidApp, phoneReminderInfo } from '../../../js/lib/android.js';
 import { Card, CardLink, Icon, Button, IconButton, Badge, Empty, Modal, Field, Segmented, Toggle, fmtDate, fmtNum } from '../kit.js';
 import { useH, today, nowHm, addDays, saveMed, removeMed, logDose, toast, confirmH, openModal, closeModal, FOOD_WORDS } from '../store.js';
 import { doseStatus, adherence, refillInfo, nextDose, foodTimingWarnings } from '../core/meds.js';
+import { whenNext } from './connect.js';
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -139,7 +140,7 @@ function ReminderStatus() {
   if (inApp && !phone) text = 'Update the Artha app to version 1.3 to get medicine alarms on this phone.';
   else if (inApp) {
     text = s.mode !== 'cloud' ? 'The demo’s sample medicines don’t ring on your phone — sign in to get alarms for your own.'
-      : `Your phone rings at the exact time · ${fmtNum(phone.count || 0)} reminders set${phone.next ? ` · next ${phone.next}` : ''}`;
+      : `Your phone rings at the exact time · ${fmtNum(phone.count || 0)} reminders set${phone.next ? ` · next ${whenNext(phone.next)}` : ''}`;
     if (phone.notifications === false) warn = 'Notifications are off for Artha — turn them on in Android Settings → Apps → Artha → Notifications.';
     else if (phone.exact === false) warn = 'Allow “Alarms & reminders” for Artha (Android Settings → Apps → Artha) so reminders ring exactly on time.';
   } else {
@@ -210,7 +211,7 @@ function AdherenceCard({ meds, logs, now }) {
       <div class="md-adh-big">
         <div><b class=${cx('num', pctTone(a7 && a7.pct))}>${a7 && a7.pct != null ? `${a7.pct}%` : '—'}</b><span>last 7 days</span></div>
         <div><b class=${cx('num', pctTone(a30.pct))}>${a30.pct != null ? `${a30.pct}%` : '—'}</b><span>last 30 days</span></div>
-        <div><b class="num">${fmtNum(a30.missed || 0)}</b><span>missed or not marked</span></div>
+        <div><b class="num">${fmtNum(a30.missed || 0)}</b><span>missed or not marked · 30 days</span></div>
       </div>
       <div class="md-strip mt-16" aria-label="Last 14 days">
         ${cells.map((c) => html`<span class=${cx('md-cell', c.cls, c.x === d && 'today')} title=${`${fmtDate(c.x, { weekday: true })}: ${c.total ? `${c.taken} of ${c.total} taken` : 'no doses'}`}>

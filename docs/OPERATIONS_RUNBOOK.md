@@ -6,10 +6,13 @@ real money through it. It assumes the code in this repository at or after the "s
 changes. Nothing here is legal or financial advice.
 
 > [!IMPORTANT]
-> Real-money orders require every switch: `LIVE_TRADING=true` on the worker, the user's id in
+> Real-money orders require every switch: `LIVE_TRADING=true` **and**
+> `LIVE_TRADING_CONFIRM=I-ACCEPT-REAL-MONEY-RISK` on the worker (prod only), the user's id in
 > `LIVE_USER_ALLOWLIST`, a Delta key the worker verified from its static IP, the key's environment
-> equal to `DELTA_ENV`, and the user choosing Live mode in the app. Keep `LIVE_TRADING=false` until
-> the go-live checklist at the end of this document is complete and signed off.
+> equal to `DELTA_ENV`, the worker holding the single-worker lease, and the user choosing Live mode in
+> the app. On prod the worker starts in the **canary stage** (1 position, $100 per trade, 3x, 0.5% risk,
+> 3% daily loss) until you set `LIVE_STAGE=full`. Keep `LIVE_TRADING=false` until the go-live
+> checklist at the end of this document is complete and signed off.
 
 ## 1. Architecture in one paragraph
 
@@ -24,17 +27,21 @@ session per user (`worker/supervisor.js`).
 
 ## 2. Host
 
-Any always-on Linux server with a **static public IPv4** works (Delta whitelists API keys by IP).
+Any always-on Linux server with a **static public IPv4 located in India** works. Delta whitelists API
+keys by IP and its docs state that only IP addresses located in India can be whitelisted (trading and
+read-only keys alike), so pick an Indian region.
 Oracle Cloud's Always Free tier (Mumbai or Hyderabad region) has worked for this kind of workload;
 **check the current free-tier terms, capacity and idle-reclamation policy before relying on it**, and
 reserve the public IP (an ephemeral IP changes on stop/start and breaks every user's whitelist).
-Paid alternatives: Lightsail, DigitalOcean, Hetzner, Linode with a reserved/floating IP.
+Paid alternatives in Indian regions: AWS Lightsail/EC2 (Mumbai, Hyderabad), DigitalOcean (Bangalore),
+Linode/Akamai (Mumbai), Google Cloud or Azure India regions — with a reserved/static IP.
 
 > [!WARNING]
-> Run **exactly one** worker process per Supabase project. There is no leader election: two workers
-> would both run every user's session and could act on the same signal twice. Commands are claimed
-> atomically, but tweet handling, target placement and reconciliation are not designed for replicas.
-> For a host move, stop the old worker before starting the new one.
+> Run **one** worker process per Supabase project. The worker enforces this with a lease in the
+> database (`supabase/migrations/20261205_trade_worker_lease.sql`): a second copy logs "Trading loop
+> paused … another worker is running" and sends nothing until the first one has been gone for 30 s.
+> It is a safety net, not a cluster: there is no hot standby. For a host move, stop the old worker
+> (it releases the lease on SIGTERM) before starting the new one.
 
 Minimum: 1 vCPU, 1 GB RAM, Ubuntu 22.04/24.04, NTP enabled (Delta rejects badly skewed request
 signatures; `timedatectl` should show "System clock synchronized: yes").
@@ -68,8 +75,9 @@ database copy exposes users' keys — rotate immediately (section 8).
 ## 4. Deploy (first time and every update)
 
 1. **Database** (Supabase SQL editor), in order: `supabase/trade-schema.sql`, then every file in
-   `supabase/migrations/` oldest first, then `supabase/tests/verify_trade_rls.sql`. The verification
-   rolls itself back and must end with only `ok:` notices. All files are safe to re-run.
+   `supabase/migrations/` oldest first (including `20261205_trade_worker_lease.sql` — without it the
+   worker never starts its trading loop), then `supabase/tests/verify_trade_rls.sql`. The
+   verification rolls itself back and must end with only `ok:` notices. All files are safe to re-run.
 2. **Website**: push to GitHub; Vercel redeploys. Required env: `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
    `SUPABASE_SERVICE_ROLE_KEY`, `TRADE_KEYS_PUBLIC_KEY`.
 3. **Worker**: `cd ~/artha && git pull`, review `worker/.env.example` for new settings, update
@@ -96,8 +104,16 @@ and the server's public IP (whitelist this IP on every Delta key used here).
   and set `HEALTHCHECK_PING_URL`. The worker pings at most once a minute while its loop is healthy;
   you are alerted when the server is down, crash-looping or frozen.
 - **Per-user alerts**: users who set a Telegram chat id get reconciliation-loss alerts (after 60 s of
-  failed reconciliation with live exposure), kill-switch results that list anything not closed, and
-  recovery notices.
+  failed reconciliation with live exposure), **"no stop-loss on Delta"** alerts (every 10 minutes while
+  a live position has no resting stop), software-stop closes, kill-switch results that list anything
+  not closed, and recovery notices.
+- **Protection**: the Autopilot page shows a red "No stop-loss on Delta" banner while any live
+  position is unprotected; `trade_state.statuses.protection` has the per-position status.
+- **Clock**: the worker compares its clock with Delta's every 10 minutes (`trade_state.statuses.clock`).
+  Beyond 2 s it pauses new live entries and alerts hourly — Delta rejects signed requests older than
+  5 s, so a drifting clock would eventually lock the worker out of its own positions.
+- **Market data**: Delta's CDN caches the public tickers for up to 10 s. Quote age is taken from the
+  ticker's own timestamp, and live entries read the (uncached) order book, which must be ≤ 5 s old.
 - **Logs**: `journalctl -u artha-trade`; set `SystemMaxUse=` in `/etc/systemd/journald.conf` so logs
   cannot fill the disk. Logs never contain API secrets; user ids are shortened to 8 characters.
 - **Daily**: glance at Supabase `trade_events` with `kind in ('risk','error')` and at
@@ -114,6 +130,9 @@ and the server's public IP (whitelist this IP on every Delta key used here).
 | Vault private key may be exposed | Rotate (section 8) **and** ask every user to delete and recreate their Delta key. |
 | Supabase service-role key exposed | Rotate it in Supabase, update Vercel and the worker, review `trade_*` tables for tampering. |
 | Worker host lost | Rebuild from this runbook on a host with the **same reserved IP**; restore `/etc/artha-trade` from your offline backup. |
+| "No stop-loss on Delta" alert | ARTHA re-places a reduce-only stop for its own contracts every 30 s and closes the position itself if the price reaches the plan's stop. Open Delta: if the stop is there, ARTHA's detection disagrees with Delta's order format — report it and keep `LIVE_STAGE=canary`; if it isn't, place it by hand or close the position. New entries stay paused until every position is protected. |
+| "Server clock is … off Delta's" | Fix time sync: `timedatectl` must show "System clock synchronized: yes" (`sudo timedatectl set-ntp true`, or `chronyc tracking` with chrony). Entries resume within a minute of the clock being right. |
+| Worker log "Trading loop paused … lease" | Another worker holds the lease (stop it), or the lease migration was not run, or Supabase is unreachable. Exchange stops keep protecting open positions meanwhile. |
 
 Kill-switch behaviour: it cancels pending plans, cancels resting ARTHA entries, closes ARTHA's own
 contracts (two passes, so a partly filled entry is closed too), and reports any plan it could not
@@ -125,6 +144,13 @@ Use Delta's demo exchange (`DELTA_ENV=testnet`), a testnet API key with Read + T
 (no withdrawals) whitelisted to the worker IP, `MULTI_USER=true`, `LIVE_TRADING=true`, and
 `LIVE_USER_ALLOWLIST` containing only your own test account. Record the outcome of every step.
 
+0. **API conformance (2 minutes):** with a clean demo account (no BTCUSD position or orders),
+   `cd worker && DELTA_ENV=testnet node scripts/testnet-conformance.js` → no FAIL lines. It places and
+   cancels 1-contract demo orders to prove, with your key, what the code assumes about Delta: market +
+   bracket entries report their fill, the real-time position updates at once, the bracket's stop leg
+   is recognised by the protection monitor, moving an open position's stop by editing that leg works,
+   finished orders can be found again (directly or in the order history), and "not found" / repeated
+   cancels are recognised. Keep its output with the canary record. Any FAIL → stop and fix first.
 1. `cd worker && node preflight.js` with your testnet key → no FAIL lines. Note how an unknown client
    order id is reported.
 2. Connect the key on the Setup page → status turns **Verified** within ~15 s. Connect a wrong
@@ -153,7 +179,43 @@ Use Delta's demo exchange (`DELTA_ENV=testnet`), a testnet API key with Read + T
 14. Daily loss limit: set a tiny limit, take a small loss → kill switch trips once, at the user's
     local (IST) day boundary logic.
 
+15. Protection monitor: with an open plan, cancel its stop-loss order by hand on Delta → within ~30 s
+    the Autopilot page shows "No stop-loss on Delta", Telegram alerts, and ARTHA places a reduce-only stop for its contracts
+    again (the banner clears). **This step also proves ARTHA reads Delta's stop orders correctly** — if
+    the banner appears while Delta shows a stop, stop the canary and report it.
+16. Software stop: move a plan's stop close to the market, cancel the exchange stop on Delta, and let
+    the mark price cross it → ARTHA closes the position itself ("software stop" event).
+17. Entry guards: on a thin product (or with `max_spread_bps` set very low) a market entry is blocked
+    with the spread/liquidity reason; nothing reaches Delta.
+18. Single worker: start a second worker with the same settings → it logs "Trading loop paused" and
+    sends nothing; stop the first → the second takes over within ~30 s.
+19. Clock and data freshness: preflight shows a `server clock` PASS line. Optional, on a disposable
+    canary host only: `sudo timedatectl set-ntp false && sudo date -s '+3 seconds'` → within a minute
+    the Setup statuses show the clock problem and live entries are blocked with the clock reason;
+    `sudo timedatectl set-ntp true` → entries allowed again.
+
 Keep the canary running for at least a week of normal market activity with no unexplained events.
+
+## 7b. Real-money canary (after the testnet canary)
+
+Only after section 7 is complete and documented:
+
+1. Prod key for **your own account only** (Read + Trading, no withdrawals, IP-whitelisted), a small
+   balance you can afford to lose entirely, `DELTA_ENV=prod`, `LIVE_TRADING=true`,
+   `LIVE_TRADING_CONFIRM=I-ACCEPT-REAL-MONEY-RISK`, `LIVE_STAGE=canary` (default),
+   `LIVE_USER_ALLOWLIST=<your user id>`. Optionally make the canary even smaller with
+   `CANARY_MAX_NOTIONAL_USD` / `CANARY_MAX_LEVERAGE`.
+2. `node preflight.js` on the worker host → no FAIL lines. The startup log must say
+   `stage canary` and show the canary caps.
+3. Trade manually first (Place order with a stop), then allow one trusted source to auto-trade.
+4. Run for **at least two weeks and 20 round-trip trades**. For every trade check on Delta: the stop was
+   resting the whole time, sizes and fills match ARTHA's ledger, there were no duplicate orders, and the
+   entry slippage stayed within the guard. Reconcile the realized P&L with Delta's statement (ARTHA does
+   not yet include funding payments).
+5. Review every `risk`/`error` event. Any unexplained event, any false "no stop-loss" alert, or any
+   mismatch between ARTHA and Delta → stay in the canary and fix it first.
+6. Only then: decide (and record — date, commit, results) to set `LIVE_STAGE=full`, with `HARD_MAX_*`
+   set deliberately for your size.
 
 ## 8. Vault key rotation
 
@@ -176,8 +238,13 @@ is part of the drill: a restored database is useless without it.
 
 Engineering
 - [ ] CI green on the exact commit deployed; `verify_trade_rls.sql` passes on production.
-- [ ] Preflight passes on **prod** with a read-only key from the worker host.
-- [ ] Testnet canary (section 7) completed and documented, including the failure-injection steps.
+- [ ] All migrations applied on production, including `20261205_trade_worker_lease.sql`.
+- [ ] `scripts/testnet-conformance.js` passes on testnet from the worker host (output kept).
+- [ ] Preflight passes on **prod** from the worker host (Delta requires Read + Trading permission for
+      the account checks; preflight never sends a write).
+- [ ] Testnet canary (section 7) completed and documented, including the failure-injection,
+      protection-monitor and single-worker steps.
+- [ ] Real-money canary (section 7b) completed and reviewed before `LIVE_STAGE=full`.
 - [ ] Monitoring live: dead-man switch alerting to you, Telegram alerts tested.
 - [ ] Backups configured and one restore drill done; vault key backed up offline.
 - [ ] `HARD_MAX_*` caps set deliberately for the first cohort (lower than the defaults is fine).
@@ -197,5 +264,6 @@ Legal and compliance (get qualified Indian legal advice — this list is not adv
       purpose limitation, breach handling) and a privacy policy.
 - [ ] Tax reporting obligations for users (30% tax on VDA gains, 1% TDS) are explained to them.
 
-Sign-off: the operator explicitly decides to set `LIVE_TRADING=true`, recorded with the date, the
-commit hash and the allow-list at that time.
+Sign-off: the operator explicitly decides to set `LIVE_TRADING=true` +
+`LIVE_TRADING_CONFIRM` (canary), and later `LIVE_STAGE=full`, each recorded with the date, the commit
+hash, the caps and the allow-list at that time.

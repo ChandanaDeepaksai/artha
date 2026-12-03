@@ -354,6 +354,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .badge .ms { font-size: 13px; }
 .badge.up { background: var(--up-tint); color: var(--up-text); } .badge.down { background: var(--down-tint); color: var(--down-text); }
 .badge.gold { background: var(--gold-tint); color: var(--gold-text); } .badge.blue { background: var(--info-tint); color: var(--info-text); }
+.badge.tf { text-transform: none; } /* "15m" read as fifteen months ("15M") in capitals */
 .badge.amber { background: var(--warn-tint); color: var(--warn-text); } .badge.violet { background: var(--violet-tint); color: var(--violet); }
 .chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--line-2); font-size: 12px; color: var(--text-2); background: var(--fill-1); cursor: pointer; white-space: nowrap; font-weight: 600; transition: background 0.15s, border-color 0.15s; }
 .chip:hover { border-color: var(--line-3); }
@@ -365,6 +366,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .callout.good { background: var(--up-tint); color: color-mix(in srgb, var(--up-text) 82%, var(--text)); border-color: color-mix(in srgb, var(--up) 18%, transparent); }
 .callout.info { background: var(--info-tint); color: color-mix(in srgb, var(--info-text) 82%, var(--text)); border-color: color-mix(in srgb, var(--info) 16%, transparent); }
 .callout.gold { background: var(--gold-tint); color: color-mix(in srgb, var(--gold-text) 82%, var(--text)); border-color: color-mix(in srgb, var(--gold) 22%, transparent); }
+/* Server warnings at the top of every page (unprotected position, trading server offline). */
+.sys-strip { align-items: center; margin-bottom: 14px; }
+.sys-strip > span { flex: 1; min-width: 0; }
+.sys-strip > .btn { flex-shrink: 0; }
 
 /* ------------------------------------------------------------------ tables */
 .tbl-wrap { overflow-x: auto; }
@@ -432,6 +437,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .preview div { display: flex; justify-content: space-between; gap: 8px; }
 .preview span { color: var(--muted); }
 .preview b { font-weight: 650; font-variant-numeric: tabular-nums; }
+.preview .pv-costs { grid-column: 1 / -1; margin: 0; padding-top: 7px; border-top: 1px dashed var(--line-2); font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+.preview .pv-costs b { color: var(--text-2); }
 .conf-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 0; font-size: 12.5px; }
 .conf-row .ms { font-size: 16px; }
 .meter { height: 6px; border-radius: 6px; background: var(--fill-3); overflow: hidden; }
@@ -529,6 +536,13 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .flow-arrow { position: absolute; right: -13px; top: 18px; font-size: 18px; z-index: 1; }
 .src-edit { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--fill-1); }
 .src-edit .ig { min-width: 160px; }
+/* The handle column had flex-basis 0, so the row never wrapped and the Read toggle sat on top of the handle on
+   phones; give it a real basis (and the whole first line on phones) so the toggles wrap below it instead. */
+.src-edit > .grow { flex: 1 1 200px; }
+@media (max-width: 760px) {
+  .src-edit > .grow { flex-basis: 100%; }
+  .src-edit > .icon-btn { margin-left: auto; }
+}
 .risk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
 .rf-bool { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
 .rf-bool .hint { font-size: 11.5px; color: var(--muted); padding-left: 47px; }

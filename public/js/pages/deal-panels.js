@@ -9,11 +9,12 @@ import { fmtDayMonth, diffDays } from '../lib/dates.js';
 import { isAndroidApp, useAndroid } from '../lib/android.js';
 import { DEAL_CATEGORIES, DEAL_PLATFORMS, categoryById, platformById, CARD_REWARDS, BANKS } from '../core/deal-catalog.js';
 import { cardAdvice, membershipValue, MEMBERSHIP_PLANS } from '../core/deal-insights.js';
+import { describeOffer } from '../core/deals.js';
 import {
   getDeals, allCards, addCard, useDealsData, addWatch, removeWatch, toggleWatch, checkWatchesNow, markAlertsRead, removeAlert, addCoupon, removeCoupon,
   parseCouponText, setOfferSms, removePick, removeUsual, importUsualsFromSwiggy, usualsLast, checkUsual, setMembershipPrice, cachedDealsStatus, dealSavings,
 } from '../data/deals.js';
-import { AppLogo, describeOffer } from './deals.js';
+import { AppLogo } from './deals.js';
 import { timeAgo } from './settings.js';
 
 const appName = (id) => { const p = platformById(id); return p.short || p.name; };
@@ -219,10 +220,14 @@ export function DealCouponModal() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const parsed = text.trim() ? parseCouponText(text, platform || null) : null;
+  // An already-expired coupon is never used in comparisons (or listed), so say so instead of “saved”.
+  const until = parsed && parsed.validUntil ? String(parsed.validUntil).slice(0, 10) : '';
+  const expired = !!until && until < today();
   async function save(e) {
     if (e) e.preventDefault();
     if (!text.trim()) { setErr('Paste the promo message'); return; }
     if (!parsed) { setErr('Couldn’t find an offer in that. It needs an amount, like “₹100 off” or “20% off”.'); return; }
+    if (expired) { setErr(`This coupon ended on ${fmtDayMonth(until)}, so it can’t be used any more.`); return; }
     setBusy(true);
     try {
       await addCoupon({ text, platform: platform || null });
@@ -242,7 +247,7 @@ export function DealCouponModal() {
           <option value="">Detect from the message</option>${platforms.map(([id, p]) => html`<option value=${id}>${p.name}</option>`)}
         </select>
       <//>
-      ${parsed && html`<div class="callout info"><${Icon} name="check_circle" /><span>Understood: <b>${describeOffer(parsed.offer)}</b>${parsed.code ? html` · code <b>${parsed.code}</b>` : ''}${parsed.validUntil ? ` · valid till ${fmtDayMonth(String(parsed.validUntil).slice(0, 10))}` : ''}</span></div>`}
+      ${parsed && html`<div class=${cx('callout', expired ? 'warn' : 'info')}><${Icon} name=${expired ? 'warning' : 'check_circle'} /><span>Understood: <b>${describeOffer(parsed.offer)}</b>${parsed.code ? html` · code <b>${parsed.code}</b>` : ''}${until ? (expired ? html` · <b>ended ${fmtDayMonth(until)}</b>` : ` · valid till ${fmtDayMonth(until)}`) : ''}</span></div>`}
     </form>
   <//>`;
 }

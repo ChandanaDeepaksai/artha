@@ -20,7 +20,13 @@ const lastOf = (arr, back = 0) => {
   return null;
 };
 const tail = (arr, n = 60) => (arr || []).filter(fin).slice(-n);
-const pts = (vals, candles) => vals.map((v, i) => (fin(v) && candles[i] ? { time: candles[i].time, value: v } : null)).filter(Boolean);
+/**
+ * One point per candle — whitespace ({ time } only) where the indicator has no value yet (warm-up bars). Every
+ * indicator chart then has exactly the price chart's bars, so the logical-range sync lines them up in time; dropping
+ * the warm-up bars shifted RSI by 14 bars and MACD by 25, and dragged the price chart off its newest candles.
+ */
+export const seriesPoints = (vals, candles, extra) => candles.map((k, i) => (fin(vals[i]) ? { time: k.time, value: vals[i], ...(extra ? extra(vals[i], i) : null) } : { time: k.time }));
+const pts = (vals, candles) => seriesPoints(vals, candles);
 const pf = (m, extra = 0) => ({ type: 'price', precision: Math.min(8, m.dp + extra), minMove: Math.pow(10, -Math.min(8, m.dp + extra)) });
 const OSC = { type: 'price', precision: 1, minMove: 0.1 };
 const LINE = { lineWidth: 2, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: true };
@@ -120,7 +126,7 @@ export const DEFS = [
     build(chart, L, c, m) {
       const k = addCandles(chart, L, c, m);
       const s = addLine(chart, L, c.up, { lineWidth: 2, priceFormat: pf(m) });
-      return { primary: k, update(x) { k.setData(x.candles); s.setData(x.comp.st.value.map((v, i) => (fin(v) ? { time: x.candles[i].time, value: v, color: x.comp.st.dir[i] === 1 ? c.up : c.down } : null)).filter(Boolean)); }, value: (x) => x.comp.closes };
+      return { primary: k, update(x) { k.setData(x.candles); s.setData(seriesPoints(x.comp.st.value, x.candles, (v, i) => ({ color: x.comp.st.dir[i] === 1 ? c.up : c.down }))); }, value: (x) => x.comp.closes };
     },
   },
   {
@@ -160,7 +166,7 @@ export const DEFS = [
       return {
         primary: a,
         update(x) {
-          h.setData(x.comp.macd.hist.map((v, i) => (fin(v) ? { time: x.candles[i].time, value: v, color: alpha(v >= 0 ? c.up : c.down, 0.6) } : null)).filter(Boolean));
+          h.setData(seriesPoints(x.comp.macd.hist, x.candles, (v) => ({ color: alpha(v >= 0 ? c.up : c.down, 0.6) })));
           a.setData(pts(x.comp.macd.macd, x.candles));
           s.setData(pts(x.comp.macd.signal, x.candles));
         },

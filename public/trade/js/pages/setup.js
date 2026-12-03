@@ -120,6 +120,7 @@ const SERVICES = [
   ['telegram', 'Telegram alerts', 'send'],
   ['artha', 'Artha net-worth sync', 'account_balance_wallet'],
   ['news', 'News alerts (worker)', 'newspaper'],
+  ['clock', 'Server clock vs Delta', 'schedule'],
 ];
 
 function copy(text, label = 'Copied') {
@@ -171,6 +172,9 @@ DELTA_ENV=testnet            # testnet = Delta demo account · prod = real money
 DELTA_API_KEY=
 DELTA_API_SECRET=
 LIVE_TRADING=false           # keep false until the go-live checklist in docs/OPERATIONS_RUNBOOK.md is done
+# Real money (DELTA_ENV=prod) also needs this exact phrase; prod starts in the small-cap "canary" stage.
+# LIVE_TRADING_CONFIRM=I-ACCEPT-REAL-MONEY-RISK
+# LIVE_STAGE=canary          # switch to full only after the canary review (runbook §7b)
 
 X_BEARER_TOKEN=              # developer.x.com · pay-per-use
 POLL_SECONDS=10
@@ -207,8 +211,8 @@ journalctl -u artha-trade -f`;
         <${Panel} title="Connect your worker" icon="rocket_launch">
           <div class="panel-body">
             <ol class="steps">
-              <li><b>Database.</b> In the same Supabase project as Artha, open SQL Editor and run, in order: <code>supabase/trade-schema.sql</code>, then every file in <code>supabase/migrations/</code> oldest first (<code>20261202_trade_tenant_integrity.sql</code>, <code>20261203_trade_least_privilege.sql</code>, <code>20261203b_trade_credentials.sql</code>). Finally run <code>supabase/tests/verify_trade_rls.sql</code>: it must finish with only “ok:” notices and no error. Review the migration comments before validating historical constraints.</li>
-              <li><b>A server with a static IP.</b> Delta only accepts trading API keys from whitelisted IPs, so the worker can’t run on Vercel. An Oracle Cloud “Always Free” VM (Mumbai/Hyderabad) works; so does any small VPS (Lightsail, DigitalOcean, Hetzner) with a reserved IP.</li>
+              <li><b>Database.</b> In the same Supabase project as Artha, open SQL Editor and run, in order: <code>supabase/trade-schema.sql</code>, then every file in <code>supabase/migrations/</code> oldest first (<code>20261202_trade_tenant_integrity.sql</code>, <code>20261203_trade_least_privilege.sql</code>, <code>20261203b_trade_credentials.sql</code>, <code>20261204_email_capture.sql</code>, <code>20261205_trade_worker_lease.sql</code> — without the last one the worker pauses its trading loop). Finally run <code>supabase/tests/verify_trade_rls.sql</code>: it must finish with only “ok:” notices and no error. Review the migration comments before validating historical constraints.</li>
+              <li><b>A server with a static IP.</b> Delta only accepts trading API keys from whitelisted IPs, so the worker can’t run on Vercel. Delta only whitelists IP addresses located in India: an Oracle Cloud “Always Free” VM (Mumbai/Hyderabad) works; so does any small VPS in an Indian region (Lightsail Mumbai, DigitalOcean Bangalore, Linode Mumbai) with a reserved IP.</li>
               <li><b>Install & run</b> (Node 20+, no npm packages):<${Code}>${install}<//></li>
               <li><b>Fill <code>.env</code></b> — your user id is pre-filled:<${Code}>${envText}<//></li>
               <li><b>Delta API key.</b> Start with the Delta <a href="https://demo.delta.exchange" target="_blank" rel="noopener noreferrer">demo account</a> (DELTA_ENV=testnet). Under API Management create a key with <i>Read</i> + <i>Trading</i>, and whitelist the IP the worker printed.</li>
@@ -229,7 +233,7 @@ journalctl -u artha-trade -f`;
         <//>
         <${Panel} title="Safety model" icon="verified_user">
           <div class="panel-body col gap-8 small text2">
-            <div class="row start gap-8"><${Icon} name="lock" class="gold" /><span>Real orders need <b>every</b> switch: Live mode here, <code>LIVE_TRADING=true</code> on the worker, your account on its live allow-list (multi-user mode), and a verified Delta key with a whitelisted IP.</span></div>
+            <div class="row start gap-8"><${Icon} name="lock" class="gold" /><span>Real orders need <b>every</b> switch: Live mode here, <code>LIVE_TRADING=true</code> on the worker (plus <code>LIVE_TRADING_CONFIRM</code> for real money, which starts in a small-cap canary stage), your account on its live allow-list (multi-user mode), and a verified Delta key with a whitelisted IP.</span></div>
             <div class="row start gap-8"><${Icon} name="shield" class="gold" /><span>Every order passes the risk engine: stop required, risk-based size, max leverage/notional/positions, no chasing, and a daily loss limit that trips the kill switch.</span></div>
             <div class="row start gap-8"><${Icon} name="history" class="gold" /><span>Posts older than your max age (e.g. after downtime) are analysed but never traded. Deleted or edited posts are not un-traded automatically — watch alerts.</span></div>
             <div class="row start gap-8"><${Icon} name="key" class="gold" /><span>Your Delta key is encrypted in your browser and can only be decrypted by the trading worker; the website stores the sealed box and never sees the key. Browsers can only read their own trading data — the worker alone writes it.</span></div>

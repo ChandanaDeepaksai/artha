@@ -13,7 +13,7 @@ import { trend, dailyWeights, weightStats, adaptiveTdee } from '../public/health
 import {
   dosesForDate, doseStatus, adherence, refillInfo, nextDose, reminderSchedule, foodTimingWarnings,
 } from '../public/health/js/core/meds.js';
-import { healthScore, weeklyReport } from '../public/health/js/core/insights.js';
+import { healthScore, weeklyReport, weekendGap, restingHrChange, mostMissedDose } from '../public/health/js/core/insights.js';
 
 const TODAY = '2026-11-30'; // a Monday
 const set = (reps, kg = null, seconds = null) => ({ reps, kg, seconds });
@@ -472,6 +472,71 @@ const tests = [
     for (const h of expected) ok(r.highlights.includes(h), `missing highlight "${h}" in ${JSON.stringify(r.highlights)}`);
     ok(r.highlights.some((h) => /Weight trend down/.test(h)) && r.highlights.some((h) => /Averaged 9,000 steps/.test(h)), JSON.stringify(r.highlights));
     ok(r.watch.some((w) => /Sleep averaged 6 h/.test(w)), JSON.stringify(r.watch));
+  } },
+  { name: 'analyzeTraining: the weekly bars are calendar weeks, so “This” matches “This week” (the average stays the last 28 days)', fn() {
+    // Friday: Fri–Sun of last week and Mon–Tue of this week. A rolling 7 days would say 4 for "This".
+    const ws = ['2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01'].map((d) => wo(d, [ex('bench_press', sets(3, 8, 60))]));
+    const a = analyzeTraining(ws, { today: '2026-12-04', daysPerWeek: 4 });
+    eq([a.sessionsThisWeek, a.consistency.weeks, a.consistency.activeDays, a.consistency.perWeek], [2, [0, 0, 3, 2], 5, 1.3]);
+    eq(a.consistency.weeks[3], a.sessionsThisWeek, 'last bar = this week so far');
+  } },
+  { name: 'healthScore with `to` (weekly report): every part covers the same 7 days as the report tiles', fn() {
+    const daily = [{ date: TODAY, sleep_min: 300 }, ...Array.from({ length: 7 }, (_, i) => ({ date: addDays(TODAY, -1 - i), sleep_min: 480 }))];
+    const workouts = [wo('2026-11-02', [ex('squat', sets(3, 5, 100))]), wo(TODAY, [ex('bench_press', sets(3, 8, 60))])];
+    const data = { profile: { trainingDays: 3 }, daily, workouts, today: TODAY };
+    const parts = (s) => Object.fromEntries(s.parts.map((p) => [p.key, p.note]));
+    const live = parts(healthScore(data));
+    eq([live.training, live.sleep.slice(0, 18)], ['1 of 3 planned sessions in the last 7 days.', 'Avg 7 h 34 min a n'], 'Today card: today counts');
+    const rep = healthScore({ ...data, to: addDays(TODAY, -1) });
+    eq([rep.from, rep.to], ['2026-11-23', '2026-11-29']);
+    eq([parts(rep).training, parts(rep).sleep.slice(0, 14)], ['0 of 3 planned sessions in the last 7 days.', 'Avg 8 h a nigh']);
+  } },
+  { name: 'weeklyReport copy: sleep “in the 7–9 h range” only when it is, no “0 of 7 days”, honest walking maths', fn() {
+    const week = (min) => Array.from({ length: 14 }, (_, i) => ({ date: addDays(TODAY, -1 - i), sleep_min: i < 7 ? min : 540, steps: 3000 }));
+    const long = weeklyReport({ profile: { stepsGoal: 8000 }, daily: week(600), today: TODAY });
+    ok(!long.highlights.some((h) => /7–9 h range|Sleep up/.test(h)), JSON.stringify(long.highlights));
+    ok(weeklyReport({ daily: week(480), today: TODAY }).highlights.includes('Slept 8 h on average — right in the healthy 7–9 h range.'));
+    ok(long.watch.includes('No food logged this week — log a few days to see your calories and protein here.'), JSON.stringify(long.watch));
+    ok(!long.watch.some((w) => /only 0 of 7/.test(w)) && long.watch.some((w) => w.endsWith('a 15-minute walk after a meal adds about 1,500–2,000.')));
+  } },
+  { name: 'weekendGap + weeklyReport: weekends well above weekdays and the target are flagged (not when gaining)', fn() {
+    const to = '2026-11-29'; // a Sunday: 14 days = two full weeks
+    const intake = {};
+    for (let i = 0; i < 14; i++) { const d = addDays(to, -i); intake[d] = { kcal: [0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay()) ? 2600 : 2000, protein: 120 }; }
+    eq(weekendGap(intake, to), { weekend: 2600, weekday: 2000, gap: 600, weekendDays: 4, weekdayDays: 10 });
+    eq(weekendGap({ [to]: { kcal: 2600 }, '2026-11-27': { kcal: 2000 } }, to), null, 'too few days logged');
+    const line = 'Weekends ran about 600 kcal a day above weekdays (2,600 vs 2,000 kcal, last 2 weeks) — planning Saturday’s and Sunday’s meals keeps that in check.';
+    const rep = (goal, kcal) => weeklyReport({ profile: { goal }, targets: { kcal, protein: { target: 100 } }, intakeByDate: intake, today: addDays(to, 1) }).watch;
+    ok(rep('lose', 2100).includes(line), JSON.stringify(rep('lose', 2100)));
+    ok(!rep('gain', 2100).includes(line) && !rep('lose', 2500).some((w) => /Weekends ran/.test(w)), 'gaining, or weekends within 10% of the target');
+  } },
+  { name: 'restingHrChange + weeklyReport: resting heart rate vs your own usual (watch when up 5+, highlight when down 3+)', fn() {
+    const to = '2026-11-29';
+    const daily = (week, usual = 60) => Array.from({ length: 28 }, (_, i) => ({ date: addDays(to, -i), resting_hr: i < 7 ? week : usual }));
+    eq(restingHrChange(daily(66), to), { avg: 66, usual: 60, change: 6 });
+    eq(restingHrChange(daily(66).filter((r, i) => i === 0 || i === 1 || i > 6), to), null, 'needs 3 readings this week');
+    const up = weeklyReport({ daily: daily(66), today: addDays(to, 1) });
+    ok(up.watch.some((w) => w.startsWith('Resting heart rate averaged 66 bpm, 6 above your usual 60 — short sleep, stress, a cold or hard training')
+      && /talk to a doctor/.test(w)), JSON.stringify(up.watch));
+    const down = weeklyReport({ daily: daily(56), today: addDays(to, 1) });
+    ok(down.highlights.includes('Resting heart rate 56 bpm, 4 below your usual 60 — often a sign of improving fitness.'), JSON.stringify(down.highlights));
+    ok(!weeklyReport({ daily: daily(62), today: addDays(to, 1) }).watch.some((w) => /Resting heart rate/.test(w)), 'small changes are noise');
+  } },
+  { name: 'mostMissedDose + weeklyReport: names the dose that is missed most (skipped ≠ missed)', fn() {
+    const to = '2026-11-29';
+    const meds = [{ id: 't', name: 'Thyroxine', times: ['07:00'] }, { id: 'm', name: 'Multivitamin', times: ['13:30'] }];
+    const days = Array.from({ length: 7 }, (_, i) => addDays(to, -i));
+    const thy = days.map((d) => ({ med_id: 't', date: d, time: '07:00', status: 'taken' }));
+    const multi = (n) => days.slice(0, n).map((d, i) => ({ med_id: 'm', date: d, time: '13:30', status: i === 0 ? 'skipped' : 'taken' }));
+    eq(mostMissedDose(meds, [...thy, ...multi(4)], addDays(to, -6), to), { medId: 'm', name: 'Multivitamin', time: '13:30', missed: 3, scheduled: 7 });
+    eq(mostMissedDose(meds, [...thy, ...multi(6)], addDays(to, -6), to), null, 'one miss is not a pattern');
+    const low = weeklyReport({ meds, medLogs: [...thy, ...multi(4)], today: addDays(to, 1) });
+    ok(low.watch.includes('4 medicine doses missed or skipped (71% taken) — most often Multivitamin at 1:30 pm.'), JSON.stringify(low.watch));
+    const vit = { id: 'v', name: 'Vitamin D3', times: ['09:00'] };
+    const ok80 = weeklyReport({ meds: [...meds, vit], medLogs: [...thy, ...multi(4).slice(1), ...days.map((d) => ({ med_id: 'v', date: d, time: '09:00', status: 'taken' }))],
+      today: addDays(to, 1) });
+    eq(ok80.adherencePct, 81, '17 of 21 doses taken');
+    ok(ok80.watch.includes('Multivitamin at 1:30 pm wasn’t marked taken on 4 of 7 days — a phone reminder or keeping it where you’ll see it helps.'), JSON.stringify(ok80.watch));
   } },
 ];
 

@@ -32,10 +32,13 @@ export const marketFor = (assetOrSymbol) => {
 };
 
 export function roundToTick(price, tick) {
-  if (!Number.isFinite(price)) return price;
-  const t = tick || 0.01;
-  const decimals = Math.max(0, (String(t).split('.')[1] || '').length);
-  return Number((Math.round(price / t) * t).toFixed(decimals));
+  const p = typeof price === 'string' && price.trim() !== '' ? Number(price) : price;
+  if (!Number.isFinite(p)) return price;
+  const t = Number(tick) > 0 ? Number(tick) : 0.01;
+  // Decimals of the tick, also for ticks that print in exponent form (String(1e-7) === '1e-7').
+  let decimals = 0;
+  while (decimals < 12 && Math.abs(Math.round(t * 10 ** decimals) - t * 10 ** decimals) > 1e-9) decimals++;
+  return Number((Math.round(p / t) * t).toFixed(decimals));
 }
 
 export function fmtPrice(asset, p) {

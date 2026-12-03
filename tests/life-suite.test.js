@@ -1,8 +1,8 @@
 // Unit tests for all 6 Artha Life Suite pure engines (Split, Tax, Vault, Focus, Travel, Home)
 // plus /api/chat registration and unknown-input classification across Artha. Pure JS — no network.
 import { eq, ok, near } from './assert.js';
-import { computeShares, netBalances, simplifyDebts, rawPairwiseDebts, upiPayLink, findSettlementMatches, unmatchedIncomingCredits, personalShareSummary } from '../public/life/core/split.js';
-import { hraExemption, vdaTax, capitalGainsTax, compareRegimes, harvestingIdeas, advanceTaxSchedule, detectFromTransactions } from '../public/life/core/tax.js';
+import { computeShares, shareGap, netBalances, simplifyDebts, rawPairwiseDebts, upiPayLink, findSettlementMatches, unmatchedIncomingCredits, suggestPayer, personalShareSummary, debtAging } from '../public/life/core/split.js';
+import { hraExemption, vdaTax, capitalGainsTax, compareRegimes, harvestingIdeas, advanceTaxSchedule, detectFromTransactions, deductionHeadroom } from '../public/life/core/tax.js';
 import { daysUntil, classifyVault, spotWarrantyCandidates, spotOtherBigPurchases, coverageCheck, emergencyBinder } from '../public/life/core/vault.js';
 import { evaluateAutoHabits, habitStreak, crossAppCorrelations, focusScore } from '../public/life/core/focus.js';
 import { optimiseTravelCards, tripSpendSummary, convertFx } from '../public/life/core/travel.js';
@@ -521,6 +521,219 @@ const tests = [
       const big = spotOtherBigPurchases([{ id: 'b1', type: 'expense', amount: 18000, date: '2026-11-01', merchant: 'Decathlon Bicycle' }], [], []);
       eq(big.length, 1);
       eq(spotOtherBigPurchases([{ id: 'b1', type: 'expense', amount: 18000, date: '2026-11-01', merchant: 'Decathlon Bicycle' }], [], ['b1']).length, 0);
+    },
+  },
+
+  // ------------------------------------------------------------------ QA fixes (life module)
+  {
+    name: 'split: a group view only counts settlements recorded in that group (no double-counting across groups)',
+    fn() {
+      const ab = [{ id: 'a', share: 500 }, { id: 'b', share: 500 }];
+      const expenses = [
+        { amount: 1000, paidBy: 'a', groupId: 'trip', shares: ab },
+        { amount: 1000, paidBy: 'a', groupId: 'flat', shares: ab },
+      ];
+      const settlements = [{ from: 'b', to: 'a', amount: 1000 }]; // recorded under "All groups"
+      eq(netBalances(expenses, settlements).b, 0); // overall: settled
+      eq(netBalances(expenses, settlements, { groupId: 'trip' }).b, -500); // not applied twice (was +500)
+      eq(netBalances(expenses, settlements, { groupId: 'flat' }).b, -500);
+      const tagged = [{ from: 'b', to: 'a', amount: 500, groupId: 'trip' }];
+      eq(netBalances(expenses, tagged, { groupId: 'trip' }).b, 0);
+      eq(netBalances(expenses, tagged, { groupId: 'flat' }).b, -500);
+      eq(rawPairwiseDebts(expenses, settlements, { groupId: 'trip' })[0].amount, 500);
+    },
+  },
+  {
+    name: 'split: unmatched credits skip salary/bonus/freelance by Money category and keep only plausible paybacks',
+    fn() {
+      const categories = [{ id: 'c-sal', key: 'salary' }, { id: 'c-biz', key: 'business' }, { id: 'c-oth', key: 'other_income' }];
+      const txs = [
+        { id: 's1', type: 'income', amount: 145000, merchant: 'Acme Technologies', category_id: 'c-sal', date: '2026-12-01' },
+        { id: 's2', type: 'income', amount: 1500, merchant: 'Acme Technologies', category_id: 'c-sal', date: '2026-12-01' },
+        { id: 'f1', type: 'income', amount: 1800, merchant: 'Freelance – design project', category_id: 'c-biz', date: '2026-12-01' },
+        { id: 'b1', type: 'income', amount: 2000, merchant: 'Acme – annual bonus', date: '2026-12-01' },
+        { id: 'r1', type: 'income', amount: 1299, merchant: 'Myntra refund', date: '2026-12-01' },
+        { id: 'p1', type: 'income', amount: 2930, merchant: 'UPI/rahul.k@okicici', category_id: 'c-oth', date: '2026-12-02' },
+        { id: 'p0', type: 'income', amount: 900, merchant: 'UPI/old friend', date: '2026-10-01' },
+        { id: 'big', type: 'income', amount: 9000, merchant: 'UPI/someone', date: '2026-12-02' },
+      ];
+      const got = unmatchedIncomingCredits(txs, [], { categories, maxAmount: 7320 * 1.02, since: '2026-11-24' });
+      eq(got.map((t) => t.id), ['p1']);
+      // Without options (old callers) the text filter still drops bonus and refund credits.
+      ok(!unmatchedIncomingCredits(txs, []).some((t) => t.id === 'b1' || t.id === 'r1'));
+      // Auto-matching also ignores a salary credit that happens to equal a friend's balance.
+      const people = [{ id: 'me', name: 'Aarav' }, { id: 'kabir', name: 'Kabir' }];
+      const sal = [{ id: 'x', type: 'income', amount: 1500, merchant: 'Acme Technologies', category_id: 'c-sal' }];
+      eq(findSettlementMatches(sal, { me: 1500, kabir: -1500 }, people, 'me', [], { categories }).length, 0);
+      eq(findSettlementMatches(sal, { me: 1500, kabir: -1500 }, people, 'me', []).length, 1); // old behaviour without categories
+    },
+  },
+  {
+    name: 'split: suggestPayer picks the friend named in the credit, else whoever owes the most',
+    fn() {
+      const friends = [{ id: 'rahul', name: 'Rahul' }, { id: 'priya', name: 'Priya S' }, { id: 'kabir', name: 'Kabir' }];
+      const bal = { me: 16640, rahul: -2930, priya: -6390, kabir: -7320 };
+      eq(suggestPayer({ merchant: 'UPI/CR/PRIYA SHARMA' }, friends, bal), 'priya');
+      eq(suggestPayer({ merchant: 'UPI/9876543210@ybl' }, friends, bal), 'kabir');
+      eq(suggestPayer({ merchant: 'x' }, friends, {}), 'rahul');
+      eq(suggestPayer({ merchant: 'x' }, [], bal), null);
+    },
+  },
+  {
+    name: 'split: shareGap flags exact splits that miss the bill by even a few paise',
+    fn() {
+      eq(shareGap(1000, computeShares(1000, 'exact', [{ id: 'a', value: 600 }, { id: 'b', value: 399.5 }])), -0.5);
+      eq(shareGap(100, computeShares(100, 'equal', [{ id: 'a' }, { id: 'b' }, { id: 'c' }])), 0);
+      eq(shareGap(1500, computeShares(1500, 'percent', [{ id: 'a', value: 33.33 }, { id: 'b', value: 33.33 }, { id: 'c', value: 33.34 }])), 0);
+    },
+  },
+  {
+    name: 'split: debtAging finds since when each friend has owed (and resets once they are square)',
+    fn() {
+      const ab = (a, b) => [{ id: 'me', share: a }, { id: 'kabir', share: b }];
+      const expenses = [
+        { date: '2026-11-01', amount: 1000, paidBy: 'me', shares: ab(500, 500) },
+        { date: '2026-11-20', amount: 600, paidBy: 'me', shares: ab(300, 300) },
+        { date: '2026-11-24', amount: 600, paidBy: 'priya', shares: [{ id: 'priya', share: 200 }, { id: 'me', share: 400 }] },
+      ];
+      const settlements = [{ date: '2026-11-10', from: 'kabir', to: 'me', amount: 500 }];
+      const aging = debtAging(expenses, settlements, '2026-12-03');
+      const kabir = aging.find((a) => a.id === 'kabir');
+      eq(kabir.owes, 300);
+      eq(kabir.since, '2026-11-20'); // squared up on 10 Nov, owing again from the 20 Nov bill
+      eq(kabir.days, 13);
+      eq(aging.find((a) => a.id === 'me').since, '2026-11-24');
+      ok(!aging.some((a) => a.id === 'priya'));
+      eq(aging[0].id, 'kabir'); // longest-owing first
+      eq(debtAging([], [], '2026-12-03').length, 0);
+    },
+  },
+  {
+    name: 'tax: 87A eligibility counts capital gains in total income; rebate never offsets special-rate tax',
+    fn() {
+      // ₹11L taxable salary + ₹2L STCG = ₹13L total income → no rebate at all (was: slab tax wiped out).
+      const over = compareRegimes({ salary: 1175000, stcg: 200000 });
+      eq(over.newRegime.totalIncome, 1300000);
+      eq(over.newRegime.rebate, 0);
+      eq(over.newRegime.slabTax, 50000);
+      eq(over.newRegime.totalTax, 93600);
+      // ₹9L taxable + ₹2L STCG = ₹11L → rebate wipes slab tax, the 20% STCG tax stays.
+      const under = compareRegimes({ salary: 975000, stcg: 200000 });
+      eq(under.newRegime.slabTax, 0);
+      eq(under.newRegime.totalTax, 41600);
+      // Marginal relief on total income just above ₹12L: tax capped at the ₹10,000 excess.
+      const edge = compareRegimes({ salary: 1265000, stcg: 20000 });
+      eq(edge.newRegime.totalIncome, 1210000);
+      eq(edge.newRegime.slabTax + edge.newRegime.specialTax, 10000);
+      eq(edge.newRegime.totalTax, 10400);
+      // Old regime ₹5L test also uses total income.
+      const old = compareRegimes({ salary: 450000, stcg: 200000 });
+      eq(old.oldRegime.totalIncome, 600000);
+      eq(old.oldRegime.rebate, 0);
+    },
+  },
+  {
+    name: 'tax: unused basic exemption absorbs STCG first, then LTCG (resident, low normal income)',
+    fn() {
+      const r = compareRegimes({ otherIncome: 100000, stcg: 300000, ltcg: 200000 });
+      eq(r.newRegime.specialTax, 9375); // ₹3L shortfall covers all STCG; LTCG taxed on ₹2L − ₹1.25L
+      eq(r.newRegime.totalTax, 9750);
+      eq(r.oldRegime.specialTax, 30000 + 9375); // ₹1.5L shortfall (₹2.5L limit) covers half the STCG
+      eq(r.oldRegime.totalTax, 40950);
+    },
+  },
+  {
+    name: 'tax: surcharge uses post-deduction total income and caps the rate on equity gains at 15%',
+    fn() {
+      const r = compareRegimes({ salary: 5250000, basic: 2100000, sec80c: 150000, sec80ccd1b: 50000, homeLoanInterest: 200000 });
+      eq(r.oldRegime.totalIncome, 4800000);
+      eq(r.oldRegime.surcharge, 0); // was 10% because the ₹52.5L gross crossed ₹50L
+      ok(r.newRegime.surcharge > 0);
+      const rich = compareRegimes({ salary: 30000000, stcg: 1000000 });
+      eq(rich.newRegime.surcharge, 2169375); // 25% on slab tax, 15% on the ₹2L STCG tax
+    },
+  },
+  {
+    name: 'tax: VDA TDS estimate uses Delta contract sizes; harvest saving uses 20% STCG then 12.5% LTCG',
+    fn() {
+      const v = vdaTax([{ status: 'closed', asset: 'BTC', size_contracts: 10, entry_fill: 60000, realized_pnl: 50 }], 88);
+      eq(v.tdsEstimate, 528); // 10 × 0.001 BTC × $60,000 × ₹88 × 1% (was ₹5,28,000)
+      eq(v.taxableGains, 4400);
+      const h = harvestingIdeas([{ symbol: 'X', qty: 10, avg: 1000, ltp: 500 }], 2000, 200000);
+      eq(h.potentialTaxSaved, 775); // ₹2,000 × 20% + ₹3,000 × 12.5%
+    },
+  },
+  {
+    name: 'tax: detectFromTransactions reads the Salary category, whole-word 80C hints and averages long windows',
+    fn() {
+      const categories = [{ id: 'c-sal', key: 'salary' }];
+      const months = ['2025-11', '2025-12', '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'];
+      const txs = months.map((m) => ({ date: `${m}-01`, type: 'income', amount: 130000, merchant: 'Acme Technologies', category_id: 'c-sal' }));
+      txs.push({ date: '2026-11-05', type: 'expense', amount: 900, merchant: 'Licious' });
+      txs.push({ date: '2026-11-06', type: 'transfer', amount: 12500, merchant: 'PPF deposit' });
+      const d = detectFromTransactions(txs, categories);
+      eq(d.monthsSeen, 13);
+      eq(d.salaryAnnual, 1560000); // 13 credits averaged to 12 months (was 16.9L summed)
+      eq(d.sec80c, Math.round(12500 * 12 / 13));
+      eq(detectFromTransactions(txs).salaryAnnual, 0); // without categories the employer name isn't recognised
+    },
+  },
+  {
+    name: 'tax: deductionHeadroom shows what filling 80C/80CCD(1B)/80D saves and whether Old would then win',
+    fn() {
+      const h = deductionHeadroom({ salary: 1500000, sec80c: 50000 });
+      const c = h.items.find((x) => x.key === 'sec80c');
+      eq(c.room, 100000);
+      eq(c.oldTaxSaved, 31200); // 30% slab + 4% cess on ₹1L more 80C
+      eq(h.newTotal, 97500);
+      eq(h.wouldSwitch, false);
+      eq(h.gainVsBest, 0);
+      const hra = deductionHeadroom({ salary: 2000000, basic: 800000, hraReceived: 400000, rentPaid: 600000, homeLoanInterest: 200000 });
+      eq(hra.newTotal, 192400);
+      eq(hra.oldNow, 226200);
+      eq(hra.oldIfFilled, 148200);
+      eq(hra.wouldSwitch, true);
+      eq(hra.gainVsBest, 44200);
+      // 80D above the ₹50k typical cap (senior parents) is kept, not trimmed, when filling the rest.
+      const sr = deductionHeadroom({ salary: 1500000, sec80d: 75000 });
+      eq(sr.items.find((x) => x.key === 'sec80d').room, 0);
+      ok(sr.oldIfFilled <= compareRegimes({ salary: 1500000, sec80d: 75000, sec80c: 150000, sec80ccd1b: 50000 }).oldRegime.totalTax);
+    },
+  },
+  {
+    name: 'vault: counts vehicle insurance premiums and skips non-asset categories (stays, travel, bills)',
+    fn() {
+      const c = classifyVault([
+        { id: '1', category: 'insurance', title: 'Health', premium: 18500, expiryDate: '2027-01-15' },
+        { id: '2', category: 'vehicle', title: 'Car Insurance', premium: 14800, expiryDate: '2027-03-01' },
+      ], '2026-11-30');
+      eq(c.annualPremiums, 33300);
+      const cats = [{ id: 'cat-travel', key: 'travel' }, { id: 'cat-shop', key: 'shopping' }];
+      const txs = [
+        { id: 'a1', type: 'expense', amount: 11200, merchant: 'Airbnb', date: '2026-11-10', category_id: 'cat-travel' },
+        { id: 'a2', type: 'expense', amount: 18000, merchant: 'Amazon', date: '2026-11-12', category_id: 'cat-travel' },
+        { id: 'a3', type: 'expense', amount: 24000, merchant: 'Local Furniture Mart', date: '2026-11-15', category_id: 'cat-shop' },
+      ];
+      eq(spotWarrantyCandidates(txs, [], [], cats), []);
+      eq(spotOtherBigPurchases(txs, [], [], cats).map((x) => x.txId), ['a3']);
+    },
+  },
+  {
+    name: 'home: utilityTrends prefers Money transactions over seeded/manual rows for the same month without double-counting',
+    fn() {
+      const seeded = [
+        { kind: 'electricity', month: '2026-09', amount: 2500 },
+        { kind: 'electricity', month: '2026-10', amount: 2600 },
+        { kind: 'electricity', month: '2026-11', amount: 3490 },
+      ];
+      const txs = [
+        { type: 'expense', date: '2026-11-05', merchant: 'BESCOM', amount: 1680 },
+        { type: 'expense', date: '2026-11-20', merchant: 'BESCOM', amount: 520 },
+      ];
+      const trends = utilityTrends(seeded, txs);
+      eq(trends.length, 1);
+      eq(trends[0].latestMonth, '2026-11');
+      eq(trends[0].latestAmount, 2200, 'Money transactions for 2026-11 sum together (1680+520) and replace seeded 3490');
     },
   },
 ];

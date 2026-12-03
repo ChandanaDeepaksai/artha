@@ -1,8 +1,8 @@
 // Deals: offer engine, coupon parsing, add-on suggestions and the platform catalogue.
 import { eq, ok } from './assert.js';
 import {
-  parseOfferText, normalizeOffer, priceQuote, addOnSuggestions, rankQuotes, cardMatches, cardsFromAccounts, mergeCards,
-  stacksWithCoupon, manualQuote, matchesQuery, etaMinutes, parseValidUntil, DEFAULT_MAX_ADDON,
+  parseOfferText, normalizeOffer, priceQuote, addOnSuggestions, rankQuotes, priceGap, cardMatches, cardsFromAccounts, mergeCards,
+  stacksWithCoupon, manualQuote, matchesQuery, etaMinutes, parseValidUntil, describeOffer, DEFAULT_MAX_ADDON,
 } from '../public/js/core/deals.js';
 import { DEAL_CATEGORIES, DEAL_PLATFORMS, CARD_REWARDS, catalogOffers, platformLink, estimatedFees, normalizeBank } from '../public/js/core/deal-catalog.js';
 
@@ -157,6 +157,20 @@ const tests = [
     eq([used.cashback, used.final, used.capped.length, used.capped[0].card.name], [0, 275, 1, 'Swiggy HDFC Bank']);
     eq(priceQuote(swiggyQuote(), ctx(10)).cashback, 10, '₹10 left this cycle');
   } },
+  { name: 'A card earns one reward rate per order: Amazon Pay ICICI pays 5% with Prime instead of 3%, never 8%', fn() {
+    const icici = [{ id: 'acct:7', bank: 'ICICI Bank', name: 'Amazon Pay ICICI', type: 'credit', owned: true, accountId: 7 }];
+    const mixer = { id: 'amz', platform: 'amazon', category: 'shopping', title: 'Mixer grinder', price: 2000, fees: { delivery: 0, packaging: 0, platform: 0, taxes: 0, other: 0 }, offers: [] };
+    const base = { today: TODAY, offers: catalogOffers(), cards: icici };
+    const plain = priceQuote(mixer, base);
+    eq([plain.cashback, plain.final, plain.applied.map((a) => a.offer.id)], [60, 1940, ['card:amazon-icici:amazon']]);
+    const prime = priceQuote(mixer, { ...base, memberships: { amazon_prime: true } });
+    eq([prime.cashback, prime.final, prime.applied.map((a) => a.offer.id)], [100, 1900, ['card:amazon-icici-prime:amazon']]);
+    const now = priceQuote({ ...mixer, id: 'now', platform: 'amazon_now', category: 'groceries', price: 500, fees: null }, { ...base, memberships: { amazon_prime: true } });
+    eq(now.applied.filter((a) => a.cashback > 0).length, 1, 'Amazon Now: one card reward');
+    // A bank's own promo still adds to the card's reward (it isn't one of the card's reward rates).
+    const promo = priceQuote({ ...mixer, offers: [{ title: '₹150 cashback on ICICI Bank credit cards', platform: 'amazon' }] }, { ...base, memberships: { amazon_prime: true } });
+    eq([promo.cashback, promo.applied.length], [250, 2]);
+  } },
   { name: 'Coupon validity dates are read from the text', fn() {
     eq(parseValidUntil('Use ZOMATO60, valid till 30 Nov', TODAY), '2026-11-30');
     eq(parseValidUntil('Offer valid till 05/12', TODAY), '2026-12-05');
@@ -217,6 +231,29 @@ const tests = [
     ok(matchesQuery({ title: 'Mushroom Biryani', store: 'Behrouz' }, 'mushroom biryani'), 'match');
     ok(matchesQuery({ title: 'Mushroom Biryani (Serves 1)', store: 'Behrouz' }, 'mushrooms'), 'plural');
     ok(!matchesQuery({ title: 'Chicken Biryani', store: 'Paradise' }, 'mushroom biryani'), 'no match');
+  } },
+  { name: 'describeOffer: plain words for every offer type (movie offers too), ₹ with digit grouping', fn() {
+    const d = (title, platform = 'swiggy') => describeOffer(normalizeOffer({ title, platform }));
+    eq(d('Flat ₹1,500 off on orders above ₹4,999', 'amazon'), '₹1,500 off on orders above ₹4,999');
+    eq(d('10% off up to ₹100 on HDFC Bank credit cards'), '10% (up to ₹100) off with HDFC Bank credit cards');
+    eq(d('Buy 1 Get 1 free (up to ₹200 off)', 'bookmyshow'), 'Buy 1 Get 1 (up to ₹200 off)', 'not “₹null off”');
+    eq(d('50% off on the 2nd ticket (up to ₹150)', 'district'), '50% off the 2nd ticket (up to ₹150)', 'not “₹50 off”');
+    eq(d('₹75 cashback with Amazon Pay', 'amazon'), '₹75 cashback with Amazon Pay');
+    eq(d('₹50 cashback with Paytm'), '₹50 cashback with Paytm');
+    eq(d('Free delivery on orders above ₹199'), 'free delivery on orders above ₹199');
+    eq(d('60% off up to ₹120 on your first order'), '60% (up to ₹120) off (first order)');
+  } },
+  { name: 'priceGap: splits the gap into items, fees and offers; null when an option has no price', fn() {
+    const a = priceQuote(swiggyQuote(), { cards: [swiggyCard()], offers: catalogOffers(), today: TODAY });
+    const b = priceQuote(swiggyQuote({ id: 'z1', platform: 'zomato', offers: [] }), { cards: [], today: TODAY });
+    const g = priceGap(a, b);
+    eq([g.gap, g.items, g.fees, g.offers, g.main], [127.5, 0, 0, 127.5, 'offers'], 'identical items & fees → offers carry the gap');
+    const cheaperItem = priceQuote(swiggyQuote({ price: 200, offers: [] }), { cards: [], today: TODAY });
+    const g2 = priceGap(cheaperItem, b);
+    eq([g2.gap, g2.items, g2.main], [100, 100, 'items']);
+    eq(priceGap(a, a), { gap: 0, items: 0, fees: 0, offers: 0, main: null }, 'tie has main: null');
+    eq(priceGap(a, { available: false }), null, 'unavailable option → null');
+    eq(priceGap(null, b), null, 'missing option → null');
   } },
 ];
 

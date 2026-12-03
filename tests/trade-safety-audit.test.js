@@ -20,7 +20,7 @@ function exchange() {
   const ordersById = {};
   let oid = 500;
   const ex = {
-    calls, pos, clientOrders, ordersById, env: 'testnet', authed: true,
+    calls, pos, clientOrders, ordersById, fills: [], env: 'testnet', authed: true,
     postError: null, postResult: undefined, delError: null, extraPositionRows: [],
     async post(path, body) {
       calls.push(['POST', path, body]);
@@ -52,7 +52,7 @@ function exchange() {
       }
       if (path === '/v2/orders') return [];
       if (path === '/v2/wallet/balances') return [{ asset_symbol: 'USD', balance: '1000', available_balance: '800' }];
-      if (path === '/v2/fills') return [];
+      if (path === '/v2/fills') return ex.fills.slice();
       return null;
     },
   };
@@ -74,6 +74,7 @@ const tests = [
   { name: 'flat position with already-gone reduce-only targets finalizes instead of locking live trading forever', async fn() {
     const ex = exchange();
     ex.delError = httpError(400, 'Delta DELETE /v2/orders: open_order_not_found', 'open_order_not_found');
+    ex.fills.push({ product_id: BTC, side: 'sell', size: '100', price: '59000', commission: '2.95', order_id: 700 }); // the exchange stop's fill
     const live = createLive(ex, { log: quiet, now });
     const res = await live.sync([plan()], DEFAULT_RISK); // must not throw
     eq(res.plans.length, 1);
@@ -179,6 +180,7 @@ const tests = [
   { name: 'cancelling a resting entry that already partly filled keeps the filled contracts tracked as an open position', async fn() {
     const ex = exchange();
     ex.pos[BTC] = { size: 30, entry: 59500 };
+    ex.ordersById['9'] = { id: 9, size: 100, unfilled_size: 70, average_fill_price: '59500', state: 'cancelled' }; // 30 filled before the cancel
     const live = createLive(ex, { log: quiet, now });
     const res = await live.apply(plan({ status: 'placed', entry_type: 'zone', entry_low: 59400, entry_high: 59600, entry_fill: null, opened_at: null, orders: { entry: 9, tps: [] } }), { type: 'cancel', reason: 'manual' }, 60000, DEFAULT_RISK);
     eq(res.plan.status, 'open', 'never mark a plan cancelled while it still owns contracts on Delta');
@@ -219,7 +221,8 @@ const tests = [
     ok(!isNotFoundError(Object.assign(new Error('Delta GET /v2/orders/client_order_id/x timed out'), { code: 'ETIMEDOUT' })));
     ok(!isNotFoundError(httpError(503, 'Delta GET /v2/orders/client_order_id/x: 503 not found upstream')));
     ok(!isNotFoundError(Object.assign(new Error('Delta GET /v2/orders/client_order_id/x: getaddrinfo: host not found'), { status: 0 })), 'status 0 means Delta never answered');
-    ok(isNotFoundError(httpError(404, 'Delta GET /v2/orders/client_order_id/x: 404 Not Found')));
+    ok(!isNotFoundError(httpError(404, 'Delta GET /v2/orders/client_order_id/x: 404 <html>Not Found</html>')), 'a bare 404 (CDN, proxy, wrong path) proves nothing about an order');
+    ok(isNotFoundError(httpError(404, 'Delta GET /v2/orders/client_order_id/x: order_not_found', 'order_not_found')));
     ok(isNotFoundError(httpError(400, 'Delta DELETE /v2/orders: open_order_not_found', 'open_order_not_found')));
   } },
   { name: 'Delta client: gateway errors and empty write bodies are ambiguous, rejections are definite, pagination keeps the cursor', async fn() {
@@ -256,7 +259,13 @@ const tests = [
     const ex2 = exchange();
     ex2.pos[BTC] = { size: 100, entry: 60000 };
     const res2 = await createLive(ex2, { log: quiet, now }).sync([p], DEFAULT_RISK);
-    eq(res2.plans[0].status, 'open', 'a position on the market is adopted, never discarded');
+    eq(res2.plans.length, 0, 'a position on the market is never discarded — nor adopted before ARTHA\'s entry is identified');
+    ok(res2.events.some((e) => /not identified yet/.test(e.message)), JSON.stringify(res2.events));
+    // Once Delta's record of the entry is found, exactly what it filled is adopted.
+    ex2.clientOrders.arentrygone = { id: 77, size: 100, unfilled_size: 0, state: 'closed', average_fill_price: '60000' };
+    ex2.ordersById['77'] = ex2.clientOrders.arentrygone;
+    const res2b = await createLive(ex2, { log: quiet, now }).sync([p], DEFAULT_RISK);
+    eq([res2b.plans[0].status, res2b.plans[0].remaining], ['open', 100]);
     const young = plan({ ...p, orders: { ...p.orders, entry_submitted_at: '2026-11-28T09:59:30Z' } });
     const res3 = await createLive(exchange(), { log: quiet, now }).sync([young], DEFAULT_RISK);
     eq(res3.plans.length, 0, 'inside the grace period nothing changes');
@@ -273,19 +282,28 @@ const tests = [
   { name: 'an entry that keeps filling after the plan opened is tracked; growth beyond the plan locks', async fn() {
     const ex = exchange();
     ex.pos[BTC] = { size: 60, entry: 60000 };
+    ex.ordersById['9'] = { id: 9, size: 100, unfilled_size: 40, state: 'open', average_fill_price: '60000' }; // the entry has filled 60
     const live = createLive(ex, { log: quiet, now });
-    const res = await live.sync([plan({ remaining: 30, fills: [{ type: 'entry', price: 60000, contracts: 30, at: '2026-11-28T09:00:00Z' }] })], DEFAULT_RISK);
+    const growing = plan({ entry_type: 'limit', remaining: 30, fills: [{ type: 'entry', price: 60000, contracts: 30, at: '2026-11-28T09:00:00Z' }] });
+    const res = await live.sync([growing], DEFAULT_RISK);
     eq([res.plans[0].remaining, res.plans[0].tp_index], [60, 0], 'growth is not a target fill');
     ex.pos[BTC] = { size: 130, entry: 60000 };
     let locked = '';
     try { await live.sync([res.plans[0]], DEFAULT_RISK); } catch (e) { locked = e.message; }
     ok(/larger than/.test(locked), locked || 'no lock');
+    // Within the plan's size but beyond what the entry order filled: someone else's contracts → lock.
+    ex.pos[BTC] = { size: 80, entry: 60000 };
+    locked = '';
+    try { await live.sync([res.plans[0]], DEFAULT_RISK); } catch (e) { locked = e.message; }
+    ok(/larger than ARTHA's entry has filled net of exits \(60\)/.test(locked), locked || 'no lock');
   } },
 
   // ---------------------------------------------------------------- targets, cancels, closes
   { name: 'a target fill books a dated, estimated take-profit fill so daily P&L sees it the same day', async fn() {
     const ex = exchange();
     ex.pos[BTC] = { size: 50, entry: 60000 };
+    ex.ordersById['11'] = { id: 11, size: 50, unfilled_size: 0, average_fill_price: '61000', state: 'closed' }; // TP1 filled
+    ex.ordersById['12'] = { id: 12, size: 30, unfilled_size: 30, average_fill_price: null, state: 'open' };
     const res = await createLive(ex, { log: quiet, now }).sync([plan()], { ...DEFAULT_RISK, breakeven_after_tp1: false });
     const f = res.plans[0].fills.find((x) => x.type === 'take_profit');
     eq([f.contracts, f.price, f.at], [50, 61000, new Date(NOW).toISOString()]);
@@ -295,6 +313,7 @@ const tests = [
   { name: 'unconfirmed target cancellations are retried on the next sync, then the plan finalizes', async fn() {
     const ex = exchange();
     ex.delError = httpError(0, 'Delta DELETE /v2/orders timed out', 'ETIMEDOUT');
+    ex.fills.push({ product_id: BTC, side: 'sell', size: '100', price: '59000', commission: '2.95', order_id: 700 });
     const live = createLive(ex, { log: quiet, now });
     const first = await live.sync([plan()], DEFAULT_RISK);
     eq(first.plans[0].status, 'open');

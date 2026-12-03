@@ -10,13 +10,16 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { hostname } from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { createDb } from './lib/db.js';
 import { createDelta } from './lib/delta.js';
 import { createX } from './lib/x.js';
 import { createLlm } from './lib/llm.js';
 import { createNotifier } from './lib/notify.js';
 import { createBot, WORKER_VERSION } from './bot.js';
-import { hardLimitsFromEnv } from './limits.js';
+import { liveConfigFromEnv } from './limits.js';
+import { createLease } from './lib/lease.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const envFile = join(here, '.env');
@@ -58,9 +61,16 @@ const db = createDb({ url: env.SUPABASE_URL, key: serviceKey });
 const x = createX({ bearer: env.X_BEARER_TOKEN });
 const llm = createLlm({ baseUrl: env.LLM_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai', apiKey: env.LLM_API_KEY, model: env.LLM_MODEL });
 const notify = createNotifier({ token: env.TELEGRAM_BOT_TOKEN });
-const liveTrading = String(env.LIVE_TRADING || '').toLowerCase() === 'true';
-const limits = hardLimitsFromEnv(env);
+// Live orders: testnet needs LIVE_TRADING=true; real money (prod) also needs LIVE_TRADING_CONFIRM and
+// starts in the canary stage (tiny caps) until the operator sets LIVE_STAGE=full. See limits.js.
+const deltaEnvName = multiUser ? env.DELTA_ENV : (env.DELTA_ENV === 'testnet' ? 'testnet' : 'prod');
+const liveConfig = liveConfigFromEnv(env, deltaEnvName);
+const liveTrading = liveConfig.liveTrading;
+const limits = liveConfig.limits;
+const stage = liveConfig.stage;
 const pollSeconds = Math.max(2, Number(env.POLL_SECONDS) || 10);
+// Only one worker process may trade (see lib/lease.js and supabase/migrations/20261205_trade_worker_lease.sql).
+const lease = createLease({ db, holder: `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`, host: hostname(), log });
 
 // Dead-man switch: ping an external monitor (e.g. healthchecks.io) after healthy loops, at most once a
 // minute. If pings stop, the monitor alerts you — even when this server is completely down.
@@ -85,27 +95,44 @@ async function main() {
     if (env.DELTA_API_KEY || env.DELTA_API_SECRET) log.warn('MULTI_USER=true ignores DELTA_API_KEY/DELTA_API_SECRET: every user connects their own key.');
     const allowlist = String(env.LIVE_USER_ALLOWLIST || '').split(',').map((s) => s.trim()).filter(Boolean);
     const supervisor = createSupervisor({
-      db, opener, deltaEnv: env.DELTA_ENV, liveTrading, liveAllowlist: allowlist,
+      db, opener, deltaEnv: env.DELTA_ENV, liveTrading, liveAllowlist: allowlist, stage,
       makeDelta: (o) => createDelta(o), publicDelta: createDelta({ env: env.DELTA_ENV }),
       x, llm, notify, log, pollSeconds, appUrl: env.APP_URL || '', limits,
       maxSessions: Math.max(1, Number(env.MAX_SESSIONS) || 25), publicIp: ip,
     });
-    log.info(`Artha Trade worker ${WORKER_VERSION} · MULTI-USER · Delta ${env.DELTA_ENV} · vault key ${opener.currentKid} · live orders ${liveTrading ? `ENABLED for ${allowlist.length} allow-listed user(s)` : 'disabled'} · caps ${JSON.stringify(limits)}`);
+    log.info(`Artha Trade worker ${WORKER_VERSION} · MULTI-USER · Delta ${env.DELTA_ENV} · vault key ${opener.currentKid} · live orders ${liveTrading ? `ENABLED for ${allowlist.length} allow-listed user(s)` : 'disabled'} · stage ${stage} · caps ${JSON.stringify(limits)}`);
     loop = () => supervisor.tick();
   } else {
-    const delta = createDelta({ env: env.DELTA_ENV === 'testnet' ? 'testnet' : 'prod', apiKey: env.DELTA_API_KEY, apiSecret: env.DELTA_API_SECRET });
-    const bot = createBot({ db, delta, x, llm, notify, userId: env.TRADE_USER_ID, liveTrading, pollSeconds, log, appUrl: env.APP_URL || '', limits });
-    log.info(`Artha Trade worker ${WORKER_VERSION} · single account (private use only) · Delta ${delta.env} · live orders ${liveTrading ? 'ENABLED' : 'disabled'} · X ${x.configured ? 'on' : 'off'} · AI ${llm.configured ? llm.model : 'off'}`);
-    await bot.start();
-    loop = () => bot.tick();
+    const delta = createDelta({ env: deltaEnvName, apiKey: env.DELTA_API_KEY, apiSecret: env.DELTA_API_SECRET });
+    const bot = createBot({ db, delta, x, llm, notify, userId: env.TRADE_USER_ID, liveTrading, pollSeconds, log, appUrl: env.APP_URL || '', limits, stage });
+    log.info(`Artha Trade worker ${WORKER_VERSION} · single account (private use only) · Delta ${delta.env} · live orders ${liveTrading ? 'ENABLED' : 'disabled'} · stage ${stage} · caps ${JSON.stringify(limits)} · X ${x.configured ? 'on' : 'off'} · AI ${llm.configured ? llm.model : 'off'}`);
+    let started = false;
+    loop = async () => {
+      if (!started) { await bot.start(); started = true; }
+      await bot.tick();
+    };
   }
+  if (String(env.LIVE_TRADING || '').toLowerCase() === 'true' && liveConfig.problems.length) {
+    log.warn(`Live orders stay DISABLED: ${liveConfig.problems.join('; ')}`);
+  }
+  if (liveTrading && stage === 'canary') log.warn(`REAL MONEY · CANARY stage: one position, max $${limits.maxNotionalUsd} notional, ${limits.maxLeverage}x, ${limits.maxRiskPct}% risk, ${limits.maxDailyLossPct}% daily loss. Set LIVE_STAGE=full only after the canary review (docs/OPERATIONS_RUNBOOK.md).`);
   if (ip) log.info(`Public IP of this server: ${ip}  ← whitelist it for every Delta API key used here`);
   let busy = false;
+  let pausedSince = 0;
   const every = Math.max(1, Number(env.TICK_SECONDS) || 3) * 1000;
   setInterval(async () => {
     if (busy) return;
     busy = true;
     try {
+      // No lease, no trading loop: another worker holds it, or the database can't be reached.
+      if (!(await lease.renew())) {
+        if (!pausedSince || Date.now() - pausedSince > 60000) {
+          pausedSince = Date.now();
+          log.warn(`Trading loop paused: this worker does not hold the trading lease${lease.lastError ? ` (${lease.lastError}${/claim_trade_worker_lease/.test(lease.lastError) ? ' — run supabase/migrations/20261205_trade_worker_lease.sql' : ''})` : ' (another worker is running)'}`);
+        }
+        return;
+      }
+      pausedSince = 0;
       await loop();
       await healthPing();
     } catch (e) {
@@ -116,7 +143,12 @@ async function main() {
   }, every);
 }
 
-process.on('SIGINT', () => { log.info('stopping'); process.exit(0); });
-process.on('SIGTERM', () => { log.info('stopping'); process.exit(0); });
+const stop = async (signal) => {
+  log.info(`stopping (${signal})`);
+  await lease.release().catch(() => {});
+  process.exit(0);
+};
+process.on('SIGINT', () => { stop('SIGINT'); });
+process.on('SIGTERM', () => { stop('SIGTERM'); });
 process.on('unhandledRejection', (e) => log.error('unhandled', e && e.message ? e.message : e));
 main().catch((e) => { log.error(e && e.message ? e.message : e); process.exit(1); });

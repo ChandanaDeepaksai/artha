@@ -12,6 +12,9 @@
   .h-disclaimer { padding: 0 16px; }
 }
 .h-sheet-row { border: 0; background: none; width: 100%; text-align: left; color: var(--ink); font: inherit; }
+/* `.truncate` (app.css) only clips block boxes: an inline <b class="truncate"> title ran past its text column, under
+   the row's badge and value (workout history, personal records, today's medicines). */
+b.truncate { display: block; }
 
 /* sign-in / onboarding */
 .h-auth { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); padding: 32px 18px; }

@@ -118,7 +118,12 @@ export function coachSuggestions() {
     out.push({ icon: 'fitness_center', title: `Today: ${c.training.suggestion.title}`, body: 'Exercises, sets and weights to aim for', prompt: 'What should I train today?' });
   }
   if (c.weight.plateau) out.push({ icon: 'trending_flat', title: 'Your weight has stalled', body: 'What usually helps in your situation', prompt: 'Why isn’t my weight going down?', tone: 'warn' });
-  else if (c.weight.ratePerWeek != null) out.push({ icon: 'monitor_weight', title: `Weight trend: ${c.weight.ratePerWeek > 0 ? '+' : ''}${c.weight.ratePerWeek} kg a week`, body: 'Is that a healthy pace for you?', prompt: 'Am I losing weight at a healthy pace?' });
+  else if (c.weight.ratePerWeek != null) {
+    const r = c.weight.ratePerWeek;
+    const goal = c.profile.goal;
+    out.push({ icon: 'monitor_weight', title: `Weight trend: ${r > 0 ? '+' : r < 0 ? '\u2212' : ''}${Math.abs(r)} kg a week`, body: 'Is that a healthy pace for you?',
+      prompt: goal === 'gain' ? 'Am I gaining weight at a healthy pace?' : goal === 'lose' ? 'Am I losing weight at a healthy pace?' : 'Is my weight steady enough?' });
+  }
   const due = (c.medsToday || []).filter((m) => m.status === 'due' || m.status === 'missed');
   if (due.length) out.push({ icon: 'medication', title: `${due.length} medicine${due.length === 1 ? '' : 's'} not marked yet`, body: due.map((m) => `${m.time} ${m.name}`).join(' · '), prompt: 'Which medicines are left today?', tone: 'warn' });
   if (c.timingWarnings.length) out.push({ icon: 'schedule', title: 'Medicine timing vs your meals', body: c.timingWarnings[0], prompt: 'Do my medicine times fit my eating pattern?', tone: 'warn' });

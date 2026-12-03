@@ -124,11 +124,11 @@ export function Transactions() {
           <option value="none">Uncategorised</option>
           ${activeCats.map((c) => html`<option value=${c.id}>${c.name}</option>`)}
         </select>
-        <select class="select hide-sm" value=${account} onChange=${(e) => setQuery({ account: e.currentTarget.value })} aria-label="Account">
+        <select class="select" value=${account} onChange=${(e) => setQuery({ account: e.currentTarget.value })} aria-label="Account">
           <option value="">All accounts</option>
           ${s.accounts.filter((a) => !a.archived).map((a) => html`<option value=${a.id}>${a.name}</option>`)}
         </select>
-        <select class="select hide-sm" value=${method} onChange=${(e) => setQuery({ method: e.currentTarget.value })} aria-label="Payment method">
+        <select class="select" value=${method} onChange=${(e) => setQuery({ method: e.currentTarget.value })} aria-label="Payment method">
           <option value="">Any method</option>
           <option value="sms">Auto-captured (SMS)</option>
           <option value="upi">UPI</option><option value="card">Card</option><option value="cash">Cash</option><option value="netbanking">Net banking</option><option value="auto_debit">Auto-debit</option>

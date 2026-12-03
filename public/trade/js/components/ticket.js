@@ -1,13 +1,17 @@
 // Order ticket with risk-based sizing, live checks and an options-hedge suggestion.
-import { html, useState, useMemo, useEffect } from '../../../js/lib/ui.js';
+import { html, useState, useEffect } from '../../../js/lib/ui.js';
 import { Button, Field, Icon, Seg, Toggle, Badge } from '../kit.js';
-import { useT, runCommand, confirmT, prices, equityNow } from '../store.js';
+import { useT, getT, runCommand, confirmT, toast, prices, equityNow } from '../store.js';
 import { MARKETS, fmtPrice, fmtUsd, roundToTick } from '../core/markets.js';
-import { mergeRisk, sizePosition, checkPlan, liquidationPrice, rewardRisk, entryRef } from '../core/risk.js';
+import { sizePosition, checkPlan, liquidationPrice, rewardRisk, entryRef, takerCostRate } from '../core/risk.js';
+import { riskBreakdown, liveRisk, orderOutcome } from '../ticket-math.js';
+
+const STAGE_NAME = { canary: 'Canary', testnet: 'Demo-account', full: 'Live' };
 
 export function Ticket({ asset, atr, preset }) {
   const s = useT();
-  const risk = mergeRisk(s.settings && s.settings.risk);
+  // In live mode the worker clamps every order to its platform caps (e.g. the canary's $100 / 3x / 0.5%) — size with them.
+  const { risk, caps, stage, capped } = liveRisk(s.settings, s.wstate);
   const m = MARKETS[asset];
   const px = prices()[asset];
   const [f, setF] = useState({ side: 'long', type: 'market', entry: '', entry2: '', sl: '', tp1: '', tp2: '', tp3: '', riskPct: risk.risk_pct, leverage: risk.default_leverage });
@@ -16,6 +20,10 @@ export function Ticket({ asset, atr, preset }) {
   const set = (p) => setF((x) => ({ ...x, ...p }));
   useEffect(() => { set({ entry: '', entry2: '', sl: '', tp1: '', tp2: '', tp3: '' }); setTried(false); }, [asset]);
   useEffect(() => { if (preset) set(preset); }, [preset]);
+  // The worker never risks more than its cap on a live order (it lowers the per-order risk to it), so neither does the preview.
+  const riskMax = caps ? Math.min(5, caps.maxRiskPct) : 5;
+  const riskPct = caps ? Math.min(Number(f.riskPct) || 0, caps.maxRiskPct) : Number(f.riskPct);
+  const levMax = Math.min(risk.max_leverage, m.maxLeverage);
 
   const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(/,/g, '')));
   const plan = {
@@ -26,10 +34,12 @@ export function Ticket({ asset, atr, preset }) {
   if (plan.entry_type === 'zone' && plan.entry_low && plan.entry_high && plan.entry_low > plan.entry_high) [plan.entry_low, plan.entry_high] = [plan.entry_high, plan.entry_low];
   const equity = equityNow();
   const ref = entryRef(plan, px, risk.zone_entry);
-  const sizing = useMemo(() => sizePosition({ equity, riskPct: Number(f.riskPct), entry: ref, stop: plan.stop_loss, contractValue: m.contractValue, leverage: plan.leverage, maxLeverage: Math.min(risk.max_leverage, m.maxLeverage), maxNotional: risk.max_notional_usd }), [equity, f, ref, asset]);
-  const check = checkPlan({ ...plan, id: 'ticket' }, { settings: s.settings || {}, price: px, openPlans: s.plans, equity, sizing });
+  const feeRate = takerCostRate(risk);
+  const sizing = sizePosition({ equity, riskPct, entry: ref, stop: plan.stop_loss, contractValue: m.contractValue, leverage: plan.leverage, maxLeverage: levMax, maxNotional: risk.max_notional_usd, feeRate, slippageBps: risk.slippage_bps });
+  const check = checkPlan({ ...plan, id: 'ticket' }, { settings: { ...(s.settings || {}), risk }, price: px, openPlans: s.plans, equity, sizing });
   const rr = rewardRisk(plan, ref);
   const liq = liquidationPrice(plan.side, ref, sizing.leverage || plan.leverage);
+  const costs = riskBreakdown({ entry: ref, stop: plan.stop_loss, contracts: sizing.contracts, contractValue: m.contractValue, feeRate, slippageBps: risk.slippage_bps });
 
   function autoLevels() {
     if (!px) return;
@@ -63,7 +73,7 @@ export function Ticket({ asset, atr, preset }) {
     const live = s.settings && s.settings.mode === 'live';
     const ok = await confirmT({
       title: `${live ? 'LIVE' : 'Paper'} ${f.side.toUpperCase()} ${m.symbol}`,
-      body: `${sizing.contracts} contracts (${sizing.qty.toFixed(4)} ${asset}) · notional ${fmtUsd(sizing.notional)} · margin ${fmtUsd(sizing.margin)} at ${sizing.leverage}x · risk ${sizing.riskUsd != null ? fmtUsd(sizing.riskUsd) : '—'}${check.warnings.length ? `\n\nNote: ${check.warnings.join('; ')}` : ''}`,
+      body: `${sizing.contracts} contracts (${sizing.qty.toFixed(4)} ${asset}) · notional ${fmtUsd(sizing.notional)} · margin ${fmtUsd(sizing.margin)} at ${sizing.leverage}x · risk ${sizing.riskUsd != null ? fmtUsd(sizing.riskUsd) : '—'}${costs ? ` (incl. ${fmtUsd(costs.costs)} fees & slippage)` : ''}${check.warnings.length ? `\n\nNote: ${check.warnings.join('; ')}` : ''}`,
       confirmLabel: live ? 'Send live order' : 'Place paper order',
       danger: live,
       requireText: live ? 'LIVE' : null,
@@ -71,7 +81,10 @@ export function Ticket({ asset, atr, preset }) {
     if (!ok) return;
     setBusy(true);
     try {
-      await runCommand('place_order', { asset, side: f.side, entry_type: f.type, entry_low: plan.entry_low, entry_high: plan.entry_high, stop_loss: plan.stop_loss, take_profits: plan.take_profits, leverage: plan.leverage, risk_pct: Number(f.riskPct) }, { success: `${f.side === 'long' ? 'Long' : 'Short'} ${asset} sent` });
+      const res = await runCommand('place_order', { asset, side: f.side, entry_type: f.type, entry_low: plan.entry_low, entry_high: plan.entry_high, stop_loss: plan.stop_loss, take_profits: plan.take_profits, leverage: plan.leverage, risk_pct: riskPct });
+      // The worker re-checks the order when it executes it; a refused order must not read as "sent".
+      const out = orderOutcome(res, { side: f.side, asset, plan: res && getT().plans.find((p) => p.id === res.planId) });
+      toast(out.message, { tone: out.tone, duration: out.ok ? 4500 : 9000 });
     } catch { /* toast shown */ } finally { setBusy(false); }
   }
 
@@ -96,8 +109,8 @@ export function Ticket({ asset, atr, preset }) {
       </div>
       <button class="btn btn-ghost btn-sm" onClick=${autoLevels}><${Icon} name="auto_awesome" />Smart levels (1.5× ATR stop, 1.5R / 3R targets)</button>
       <div class="form2">
-        <${Field} label=${`Risk ${f.riskPct}% of equity`}><input type="range" min="0.25" max="5" step="0.25" value=${f.riskPct} onInput=${(e) => set({ riskPct: e.currentTarget.value })} /><//>
-        <${Field} label=${`Leverage ${f.leverage}x`}><input type="range" min="1" max=${Math.min(risk.max_leverage, m.maxLeverage)} step="1" value=${f.leverage} onInput=${(e) => set({ leverage: e.currentTarget.value })} /><//>
+        <${Field} label=${`Risk ${riskPct}% of equity`}><input type="range" min=${Math.min(0.25, riskMax)} max=${riskMax} step="0.25" value=${riskPct} onInput=${(e) => set({ riskPct: e.currentTarget.value })} aria-label="Risk per trade, % of equity" /><//>
+        <${Field} label=${`Leverage ${f.leverage}x`}><input type="range" min="1" max=${levMax} step="1" value=${f.leverage} onInput=${(e) => set({ leverage: e.currentTarget.value })} aria-label="Leverage" /><//>
       </div>
       <div class="preview">
         <div><span>Size</span><b>${sizing.contracts} ct</b></div>
@@ -108,7 +121,9 @@ export function Ticket({ asset, atr, preset }) {
         <div><span>R:R</span><b class=${rr.length && rr[rr.length - 1] >= 2 ? 'up' : ''}>${rr.length ? rr.map((x) => x.toFixed(1)).join(' / ') : '—'}</b></div>
         <div><span>Entry ≈</span><b>${P(ref)}</b></div>
         <div><span>Liq. ≈</span><b class="text2">${P(liq)}</b></div>
+        ${costs && html`<p class="pv-costs" title="Sizing counts taker fees (GST included) on the entry and on the stop's exit, plus slippage when the stop fills at market">Risk = <b>${fmtUsd(costs.move)}</b> move to the stop + <b>${fmtUsd(costs.costs)}</b> fees & slippage${equity > 0 ? html` · <b>${((costs.total / equity) * 100).toFixed(2)}%</b> of equity` : ''}</p>`}
       </div>
+      ${caps && html`<div class="callout"><${Icon} name="verified_user" /><span><b>${STAGE_NAME[stage] || 'Live'} limits:</b> at most ${fmtUsd(caps.maxNotionalUsd, { dp: 0 })} per trade, ${caps.maxLeverage}x and ${caps.maxRiskPct}% risk — the trading server applies them to every live order${capped.length ? ', and this preview already does' : ''}.</span></div>`}
       ${!plan.stop_loss && risk.require_sl ? (!tried && html`<p class="xs muted">Every order needs a stop loss — type one or tap Smart levels.</p>`)
         : check.blockers.length > 0 && html`<div class="callout bad"><${Icon} name="block" /><span>${check.blockers[0]}</span></div>`}
       ${check.blockers.length === 0 && check.warnings.length > 0 && html`<div class="callout warn"><${Icon} name="warning" /><span>${check.warnings[0]}</span></div>`}
