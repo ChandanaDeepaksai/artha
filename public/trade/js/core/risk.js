@@ -27,6 +27,11 @@ export const DEFAULT_RISK = {
 
 export const mergeRisk = (r) => ({ ...DEFAULT_RISK, ...(r || {}) });
 
+/** GST charged on Delta Exchange India trading fees. */
+export const FEE_GST = 0.18;
+/** Cost of one taker fill per unit of notional, GST included (market entries and stop exits are taker fills). */
+export const takerCostRate = (risk) => Math.max(0, Number(risk && risk.taker_fee) || 0) * (1 + FEE_GST);
+
 const ACTIVE = new Set(['approved', 'placed', 'open']);
 
 /** Price we expect to enter at (for sizing and checks). */
@@ -41,7 +46,7 @@ export function entryRef(plan, price, zoneEntry = 'mid') {
   return lo != null ? lo : hi;
 }
 
-export function sizePosition({ equity, riskPct, entry, stop, contractValue, leverage, maxLeverage, maxNotional }) {
+export function sizePosition({ equity, riskPct, entry, stop, contractValue, leverage, maxLeverage, maxNotional, feeRate = 0, slippageBps = 0 }) {
   const issues = [];
   const eq = Number(equity) || 0;
   const px = Number(entry) || 0;
@@ -53,8 +58,13 @@ export function sizePosition({ equity, riskPct, entry, stop, contractValue, leve
   let contracts;
   let capped = null;
   const sl = Number(stop) || 0;
+  // Loss per contract if the stop is hit: the price distance plus taker fees on the entry and on the stop's
+  // exit, plus slippage on that market exit — so "1% risk" means at most 1% lost with costs included.
+  const fee = Math.max(0, Number(feeRate) || 0);
+  const slip = Math.max(0, Number(slippageBps) || 0) / 10000;
+  const lossPer = sl > 0 && sl !== px ? (Math.abs(px - sl) + (px + sl) * fee + sl * slip) * cv : 0;
   if (sl > 0 && sl !== px) {
-    contracts = Math.floor(budget / (Math.abs(px - sl) * cv));
+    contracts = Math.floor(budget / lossPer);
   } else {
     contracts = Math.floor((budget * lev) / (px * cv));
     issues.push('No stop loss — sized by margin instead of risk');
@@ -70,7 +80,7 @@ export function sizePosition({ equity, riskPct, entry, stop, contractValue, leve
   const notional = qty * px;
   return {
     contracts, qty, notional, margin: notional / lev, leverage: lev,
-    riskUsd: sl > 0 ? Math.abs(px - sl) * qty : null, riskBudget: budget, capped, issues,
+    riskUsd: sl > 0 ? lossPer * contracts : null, riskBudget: budget, capped, issues,
   };
 }
 

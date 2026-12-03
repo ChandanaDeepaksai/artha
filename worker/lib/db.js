@@ -30,5 +30,7 @@ export function createDb({ url, key, fetchImpl = (...a) => fetch(...a), timeoutM
     },
     update: async (table, filters, patch) => req('PATCH', table, { query: filters, body: patch, prefer: 'return=representation' }),
     remove: (table, filters) => req('DELETE', table, { query: filters }),
+    /** Call a Postgres function exposed by PostgREST (POST /rest/v1/rpc/<fn>). */
+    rpc: (fn, args = {}) => req('POST', `rpc/${fn}`, { body: args }),
   };
 }

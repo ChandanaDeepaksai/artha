@@ -945,6 +945,8 @@ export function suggestWorkout(workouts, { split, daysPerWeek, equipment, today 
  * Training overview. → { sessionsThisWeek, streakWeeks, consistency: { weeks: [4 counts, oldest→newest], perWeek, target, pct, activeDays },
  *   balance: { pushPull: { push, pull, ratio, status }, upperLower: { upper, lower, ratio, status } }, stalls, prs, regressions,
  *   weeklySets, notes, lastWorkout }
+ * consistency.weeks are calendar weeks (Mon–Sun) like the streak and "This week" — the last one is this week so far —
+ * while perWeek averages the last 28 days (a part-done week doesn't drag it down).
  * status: 'balanced' | 'more_push' | 'more_pull' | 'more_upper' | 'more_lower' | 'no_data'. Sessions = distinct training days.
  */
 export function analyzeTraining(workouts, { today, daysPerWeek } = {}) {
@@ -961,10 +963,11 @@ export function analyzeTraining(workouts, { today, daysPerWeek } = {}) {
     streakWeeks++;
     ws = addDays(ws, -7);
   }
-  const weeks = [3, 2, 1, 0].map((k) => days(addDays(to, -7 * k - 6), addDays(to, -7 * k)));
-  const perWeek = r1(weeks.reduce((a, b) => a + b, 0) / 4);
+  const weeks = [3, 2, 1, 0].map((k) => days(addDays(weekStart, -7 * k), k ? addDays(weekStart, 6 - 7 * k) : to));
+  const activeDays = days(addDays(to, -27));
+  const perWeek = r1(activeDays / 4);
   const target = Number(daysPerWeek) || null;
-  const consistency = { weeks, perWeek, target, pct: target ? Math.round(Math.min(1, perWeek / target) * 100) : null, activeDays: days(addDays(to, -27)) };
+  const consistency = { weeks, perWeek, target, pct: target ? Math.round(Math.min(1, perWeek / target) * 100) : null, activeDays };
   const from4 = addDays(to, -27);
   const sides = { push: 0, pull: 0, legs: 0, core: 0 };
   for (const w of train.filter((w) => w.date >= from4)) {

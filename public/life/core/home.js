@@ -64,7 +64,13 @@ export function detectFuelTransactions(transactions = [], existingLogs = [], cus
  * customUtilities: { [merchantKeywordLower]: 'electricity'|'broadband'|'gas'|'society' }
  */
 export function utilityTrends(bills = [], transactions = [], customUtilities = {}) {
-  const combined = [...(bills || [])];
+  const manualByKind = {};
+  for (const b of bills || []) {
+    if (!b || !b.kind || !b.month) continue;
+    const m = (manualByKind[b.kind] = manualByKind[b.kind] || {});
+    m[b.month] = r0((m[b.month] || 0) + (Number(b.amount) || 0));
+  }
+  const moneyByKind = {};
   const customEntries = Object.entries(customUtilities || {}).filter(([k, v]) => k && v);
   for (const t of transactions || []) {
     if (!t || t.type !== 'expense' || !t.date) continue;
@@ -78,13 +84,17 @@ export function utilityTrends(bills = [], transactions = [], customUtilities = {
       const hit = customEntries.find(([kw]) => low.includes(kw.toLowerCase()));
       if (hit) matchedKind = hit[1];
     }
-    if (matchedKind) combined.push({ kind: matchedKind, month: t.date.slice(0, 7), amount: Number(t.amount) || 0, source: 'money' });
+    if (matchedKind) {
+      const m = (moneyByKind[matchedKind] = moneyByKind[matchedKind] || {});
+      const mo = t.date.slice(0, 7);
+      m[mo] = r0((m[mo] || 0) + (Number(t.amount) || 0));
+    }
   }
+  // Prefer Money transactions for any (kind, month) they cover, so seeded/saved rows never double-count the same bill.
+  const kinds = new Set([...Object.keys(manualByKind), ...Object.keys(moneyByKind)]);
   const byKind = {};
-  for (const b of combined) {
-    if (!b || !b.kind || !b.month) continue;
-    const m = (byKind[b.kind] = byKind[b.kind] || {});
-    m[b.month] = r0((m[b.month] || 0) + (Number(b.amount) || 0));
+  for (const kind of kinds) {
+    byKind[kind] = { ...(manualByKind[kind] || {}), ...(moneyByKind[kind] || {}) };
   }
   const out = [];
   for (const [kind, monthsMap] of Object.entries(byKind)) {

@@ -469,7 +469,8 @@ export async function checkWatchesNow() {
     const hit = !!(best && w.target && value <= w.target);
     try { await patchWatch(w.id, { last_value: value, last_checked: now, ...(hit ? { last_alerted: now } : {}) }); } catch { /* keep going */ }
     if (hit && !isCloud()) {
-      pushLocalAlert({ watch_id: w.id, kind: 'price', title: `${best.quote.title} is ₹${Math.round(value)} now`, body: `On ${platformById(best.quote.platform).name}${best.quote.store ? ` (${best.quote.store})` : ''} — your target was ₹${w.target}.`, link: `#/deals?c=${w.category}&q=${encodeURIComponent(w.query)}` });
+      const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
+      pushLocalAlert({ watch_id: w.id, kind: 'price', title: `${best.quote.title} is ${inr(value)} now`, body: `On ${platformById(best.quote.platform).name}${best.quote.store ? ` (${best.quote.store})` : ''} — your target was ${inr(w.target)}.`, link: `#/deals?c=${w.category}&q=${encodeURIComponent(w.query)}` });
     }
     out.push({ watch: w, best, hit });
   }

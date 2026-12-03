@@ -499,7 +499,7 @@ export function membershipValue({ transactions = [], today = defaultToday(), mon
     return (transactions || []).some((t) => isSpend(t) && dateOf(t) >= from && dateOf(t) <= today
       && re.test(String(t.merchant || '')) && Math.abs(amountOf(t) - price) <= price * 0.15);
   };
-  const per = (x) => `₹${Math.round(x)} a month`;
+  const per = (x) => `₹${Math.round(x).toLocaleString('en-IN')} a month`;
   return (plans || []).map((plan) => {
     const price = num(prices && prices[plan.id]) > 0 ? num(prices[plan.id]) : plan.price;
     const perMonth = r2(price / plan.months);
@@ -674,7 +674,7 @@ function median(values) {
  * @param {string} key itemKey()
  * @param {{ today?: string, days?: number }} [opts]
  * @returns {{ key, usual: number|null, count: number, min: number|null, max: number|null, last: number|null,
- *   lastSeen: string|null, deltaFn: (final: number) => number|null, labelFn: (final: number) => string }}
+ *   lastSeen: string|null, firstSeen: string|null, deltaFn: (final: number) => number|null, labelFn: (final: number) => string }}
  */
 export function priceStats(observations, key, { today = defaultToday(), days = 90 } = {}) {
   const since = addDays(today, -days);
@@ -694,7 +694,7 @@ export function priceStats(observations, key, { today = defaultToday(), days = 9
   return {
     key, usual, count: values.length,
     min: values.length ? Math.min(...values) : null, max: values.length ? Math.max(...values) : null,
-    last: values.length ? values[values.length - 1] : null, lastSeen: rows.length ? rows[rows.length - 1].day : null,
+    last: values.length ? values[values.length - 1] : null, lastSeen: rows.length ? rows[rows.length - 1].day : null, firstSeen: rows.length ? rows[0].day : null,
     deltaFn, labelFn,
   };
 }

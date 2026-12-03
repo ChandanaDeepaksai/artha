@@ -327,7 +327,7 @@ Updates are matched to **that author’s** open plan: a reply thread wins, then 
 2. **Website.** Already deployed with Artha. Open `/trade/` and sign in with your Artha account. Charts, the analyser and paper tools work right away; the header shows *Autopilot offline* until step 4.
 3. **A server with a static public IP.** Delta only accepts trading API keys from **whitelisted IPs**, so the bot can’t run on Vercel.
    - **Oracle Cloud Always Free** (₹0): create an *Always Free* VM (Ubuntu 24.04) in Mumbai or Hyderabad. Under *Networking → IP Management*, reserve a public IP and attach it to the VM. No inbound ports are needed except SSH; the worker only makes outbound calls.
-   - Or any small VPS with a fixed IP: AWS Lightsail, DigitalOcean, Hetzner.
+   - Or any small VPS with a fixed IP **in India** (Delta only whitelists Indian IP addresses): AWS Lightsail (Mumbai), DigitalOcean (Bangalore), Linode (Mumbai).
 4. **Install and run the worker** (Node 20+, no npm packages):
    ```bash
    curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y nodejs git
@@ -346,13 +346,18 @@ Updates are matched to **that author’s** open plan: a reply thread wins, then 
    | `DELTA_ENV` | `testnet` (Delta demo account) first, `prod` for real money |
    | `DELTA_API_KEY`, `DELTA_API_SECRET` | Delta → API Management → key with *Read* + *Trading*, IP-whitelisted |
    | `LIVE_TRADING` | `false` until you are ready; must be `true` **and** Live mode on for real orders |
+   | `LIVE_TRADING_CONFIRM` | prod only: real-money orders also need exactly `I-ACCEPT-REAL-MONEY-RISK` (testnet doesn't) |
+   | `LIVE_STAGE` | prod only: `canary` (default — 1 position, ≤ \$100 notional, ≤ 3x, 0.5% risk, 3% daily loss) until the canary review is done, then `full` |
    | `X_BEARER_TOKEN` | developer.x.com → your app → *Keys and tokens* → Bearer token |
    | `LLM_API_KEY` (+ `LLM_BASE_URL`, `LLM_MODEL`) | optional AI analyser — Gemini (aistudio.google.com) or any OpenAI-compatible API |
    | `TELEGRAM_BOT_TOKEN` | optional — alerts for every decision, sudden moves, big candles and news; chat id goes in Autopilot |
    | `APP_URL` | optional — your deployed site, e.g. `https://artha-you.vercel.app`, so the worker can send 24/7 news alerts |
 5. **X API cost.** X is pay-per-use: you are billed per post returned (about $0.005 at the time of writing; check X’s pricing page), and the worker only asks for new posts (`since_id`). Two accounts posting ~30 times a day comes to roughly $9/month.
 6. **Tune Autopilot.** Add the X accounts you want to follow (none are pre-set), then review the risk rules (defaults: 1% risk per trade, max 10x, 3 open trades, 3% daily loss limit, stop required, no chasing more than 0.6% past the entry, posts older than 10 minutes never traded) and options protection.
-7. **Go live last.** Paper-trade until Performance convinces you. Then run the worker against Delta’s demo (`DELTA_ENV=testnet`, testnet keys), and finally set `DELTA_ENV=prod` and `LIVE_TRADING=true`, restart the worker, and switch **Autopilot → Trading mode → Live** (you have to type LIVE).
+7. **Go live last, in stages.** Paper-trade until Performance convinces you. Then:
+   1. **Demo account:** `DELTA_ENV=testnet` with testnet keys and `LIVE_TRADING=true`; run `node worker/scripts/testnet-conformance.js` (places and cancels 1-contract demo orders to prove Delta behaves the way the safety logic assumes), `node worker/preflight.js`, then the testnet canary in [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md) §7.
+   2. **Real-money canary:** `DELTA_ENV=prod`, `LIVE_TRADING=true`, `LIVE_TRADING_CONFIRM=I-ACCEPT-REAL-MONEY-RISK` (stage `canary` is the default), your own account and a small balance you can afford to lose; restart the worker, check the log says `stage canary`, and switch **Autopilot → Trading mode → Live** (you have to type LIVE). Run it for at least two weeks / 20 round trips (runbook §7b).
+   3. **Full:** only after reviewing the canary, set `LIVE_STAGE=full` (and `HARD_MAX_*` deliberately for your size).
 
 **Running it for other people (multi-user mode).** The steps above run one private account. For a
 service other people use, run the worker with `MULTI_USER=true`: every user connects their own Delta
@@ -369,14 +374,17 @@ checklist — before allowing anyone real money. Current release status:
 
 ### Safety model
 
-- Real orders need **three switches**: Live mode in the UI, `LIVE_TRADING=true` on the worker, and Delta keys from a whitelisted IP. Paper mode is the default.
+- Real orders need **three switches**: Live mode in the UI, `LIVE_TRADING=true` on the worker, and Delta keys from a whitelisted IP — plus, on Delta prod, `LIVE_TRADING_CONFIRM`; prod starts in the small-cap **canary** stage. Paper mode is the default.
+- Live positions are watched every 5 s: each must have a stop-loss resting on Delta (a missing one is put back, the user is alerted and new entries pause); if the price goes through the stop and the position is still open, ARTHA closes it itself (software stop).
+- Live entries only go out into an orderly market: fresh quotes (dated by Delta's own timestamps), product trading normally (not reduce-only), tight spread and enough order-book depth for the size (slippage guard), and the server clock within 2 s of Delta's.
+- Only one worker can trade at a time (a database lease), so a second copy of the worker can't send duplicate orders.
 - Every order, from a post or the ticket, passes the **risk engine**:
   - a stop loss on the correct side;
   - risk-based size, capped by max notional, max leverage and available margin;
   - max open trades, no chasing, entry within 15% of the market;
   - analyser confidence and, optionally, technical confluence;
   - a **daily loss limit that trips the kill switch**.
-- **Kill switch** (header or Autopilot): closes every position, cancels every order and blocks new trades until released.
+- **Kill switch** (header or Autopilot): closes every ARTHA position, cancels ARTHA's orders and blocks new trades until released. Positions and orders you opened yourself on Delta are never touched; anything it couldn't close is listed.
 - Posts older than your max age (after downtime) are analysed but never traded. Delta nets positions per market, so live mode allows one live plan per asset.
 
 > [!CAUTION]

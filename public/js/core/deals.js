@@ -397,12 +397,16 @@ export function priceQuote(quote, ctx = {}) {
   const base = { items, fees, bill, qty, unit };
   const exclusive = usable.filter((u) => !stacksWithCoupon(u.offer, q.platform));
   const stacking = usable.filter((u) => stacksWithCoupon(u.offer, q.platform));
+  // A card earns one reward rate per purchase (e.g. Amazon Pay ICICI: 5% with Prime *instead of* 3%), so two of the
+  // catalogue's card rewards never add up in one order.
+  const cardRewards = (sel) => sel.filter((s) => s.offer.source === 'catalog' && s.offer.card && (s.offer.type === 'cashback_percent' || s.offer.type === 'cashback_flat')).length;
   let best = { ...evaluate([], base, undefined, capFor), card: undefined };
   const better = (r, b) => r.final < b.final - 0.004 || (Math.abs(r.final - b.final) <= 0.004 && (r.cashback < b.cashback - 0.004 || (Math.abs(r.cashback - b.cashback) <= 0.004 && r.applied.length < b.applied.length)));
   for (const a of [null, ...exclusive]) {
     for (let i = -1; i < stacking.length; i++) {
       for (let j = i; j < stacking.length; j++) {
         const sel = [a, i >= 0 ? stacking[i] : null, j > i ? stacking[j] : null].filter(Boolean);
+        if (cardRewards(sel) > 1) continue;
         const card = commonCard(sel);
         if (card === null) continue;
         const r = evaluate(sel, base, card, capFor);
@@ -481,6 +485,22 @@ export function rankQuotes(quotes, ctx = {}) {
   return rows;
 }
 
+/**
+ * Why one priced option is cheaper than another (priceQuote results): the gap in final price split into item price,
+ * fees and offers. The three parts add up to the gap (final = items + fees − saved); positive parts favour `best`.
+ *   priceGap(cheapest, runnerUp) → { gap: 135.6, items: 172, fees: 22, offers: -58.4, main: 'items' }
+ * main = the biggest part in `best`'s favour ('items' | 'fees' | 'offers'), or null when none is at least ₹1.
+ * Null unless both options have a price.
+ */
+export function priceGap(best, other) {
+  if (!best || !other || !best.available || !other.available) return null;
+  const items = r2(other.items - best.items);
+  const fees = r2(other.feesTotal - best.feesTotal);
+  const offers = r2((best.saved || 0) - (other.saved || 0));
+  const main = [['items', items], ['fees', fees], ['offers', offers]].filter(([, v]) => v >= 1).sort((a, b) => b[1] - a[1])[0];
+  return { gap: r2(other.final - best.final), items, fees, offers, main: main ? main[0] : null };
+}
+
 /** "25–30 min" → 25; "Tomorrow 7–9 am" or "In 2 days" → Infinity (not comparable in minutes). */
 export function etaMinutes(eta) {
   const m = /(\d+)\s*(?:(?:–|-|to)\s*\d+\s*)?(?:min|mins|minutes)\b/i.exec(String(eta || ''));
@@ -493,6 +513,26 @@ export function etaMinutes(eta) {
 export function appliedSummary(pricing) {
   if (!pricing || !pricing.applied || !pricing.applied.length) return '';
   return pricing.applied.map((a) => `${a.offer.code || a.offer.title}${a.instant ? ` −₹${Math.round(a.instant)}` : ''}${a.cashback ? ` · ₹${Math.round(a.cashback)} back` : ''}`).join(' · ');
+}
+
+const inr = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+/**
+ * One offer in plain words, for "Understood: …" previews and coupon lists: "₹1,500 off on orders above ₹4,999",
+ * "10% (up to ₹100) off with HDFC Bank credit cards", "Buy 1 Get 1 (up to ₹200 off)", "50% off the 2nd ticket",
+ * "₹75 cashback with Amazon Pay".
+ */
+export function describeOffer(o) {
+  const upTo = o.max ? ` (up to ${inr(o.max)})` : '';
+  const what = o.type === 'bogo' ? `Buy 1 Get 1${o.max ? ` (up to ${inr(o.max)} off)` : ''}`
+    : o.type === 'percent_nth' ? `${o.value}% off the ${o.nth === 3 ? '3rd' : '2nd'} ticket${upTo}`
+      : o.type === 'free_delivery' ? 'free delivery'
+        : o.type === 'cashback_percent' ? `${o.value}%${upTo} cashback`
+          : o.type === 'cashback_flat' ? `${inr(o.value)} cashback`
+            : o.type === 'percent' ? `${o.value}%${upTo} off` : `${inr(o.value)} off`;
+  const wallet = o.payment ? (WALLETS.find((w) => w[1] === o.payment) || [])[2] || String(o.payment).replace('wallet:', '') : '';
+  const cardName = o.card ? [o.card.bank, o.card.cardName].filter(Boolean).join(' ') || o.card.network || 'bank' : '';
+  const who = o.card ? ` with ${cardName} ${o.card.type === 'debit' ? 'debit' : 'credit'} cards` : wallet ? ` with ${wallet}` : '';
+  return `${what}${who}${o.minOrder ? ` on orders above ${inr(o.minOrder)}` : ''}${o.newUsersOnly ? ' (first order)' : ''}`;
 }
 
 /** Does a quote match a free-text query? Used for demo data and saved shares. */

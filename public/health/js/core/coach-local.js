@@ -69,6 +69,8 @@ function intentOf(q) {
   if (askedMeals(s) || /fasting|meals? a day|how many (times|meals)|eating window|meal frequency|eating pattern/.test(s)) return 'pattern';
   if (/medicin|medication|tablet|pill|\bdoses?\b|capsule|syrup|thyrox|metformin|vitamin|\bb12\b|insulin/.test(s)) return 'meds';
   if (/pros and cons|pros & cons|advantages|disadvantages/.test(s)) return 'pattern';
+  // "What can I make with eggs, onion and bread?" is about a meal from what's at home, not about protein numbers.
+  if (/what (can|could|should) i (make|cook)|(make|cook) with\b|in my (kitchen|fridge)/.test(s)) return 'meal';
   if (/protein|whey|paneer|egg/.test(s)) return 'protein';
   if (/calori|kcal|how much (should|can) i eat|deficit|surplus|tdee|maintenance/.test(s)) return 'calories';
   if (/breakfast|lunch|dinner|snack|what (should|can|to) (i )?eat|meal|diet|recipe|cook|hungry/.test(s)) return 'meal';
@@ -201,12 +203,19 @@ function weightAnswer(ctx) {
   ];
   if (w.ratePerWeek != null) lines.push(`- **Pace:** ${signedKg(w.ratePerWeek)} per week${p.ratePerWeek ? ` (your goal: ${p.goal === 'gain' ? '+' : '−'}${p.ratePerWeek} kg/week)` : ''}`);
   if (w.projection && w.projection.date && p.goalKg) lines.push(`- At this pace you’d reach **${fmtKg(p.goalKg)}** around **${fmtDay(w.projection.date)}**${w.projection.weeks ? ` (~${Math.round(w.projection.weeks)} weeks)` : ''}.`);
+  // Pace is negative when losing: compare its size with ~1% of your weight a week (the guide the Weight page uses too).
+  const rate = w.ratePerWeek == null ? null : Number(w.ratePerWeek);
+  const kg = Number(w.trend) || Number(w.latest) || 0;
   if (w.plateau) {
     lines.push('', '**Looks like a plateau.** Things that usually help:', '- Weigh and log everything for a week (oil and snacks add up fast)', '- Add 2,000 steps a day', '- Sleep 7–8 hours', '- If it lasts 3+ weeks, eat about 100–150 kcal less');
-  } else if (p.goal === 'lose' && Number(w.ratePerWeek) > 1.2) {
+  } else if (p.goal === 'lose' && rate != null && rate < 0 && kg > 0 && -rate > kg * 0.01) {
     lines.push('', 'You’re losing faster than about 1% of your weight a week — eat a little more so you keep muscle and energy.');
-  } else if (p.goal === 'lose' && Number(w.ratePerWeek) < 0) {
+  } else if (p.goal === 'lose' && rate != null && rate <= -0.1) {
     lines.push('', 'You’re on track — keep protein high and training steady.');
+  } else if (p.goal === 'lose' && rate != null && rate >= 0.1) {
+    lines.push('', 'Your trend is going up while your goal is to lose — log everything for a week (oil, snacks and drinks add up) and add a daily walk.');
+  } else if (p.goal === 'gain' && rate != null && rate > 0.5) {
+    lines.push('', 'You’re gaining faster than about 0.5 kg a week — a smaller surplus adds more muscle and less fat.');
   }
   if (ctx.adaptiveTdee && ctx.adaptiveTdee.tdee) lines.push('', `Based on your weigh-ins and food log you burn about **${fmtN(ctx.adaptiveTdee.tdee, ' kcal')}** a day.`);
   return lines.join('\n');
@@ -266,7 +275,7 @@ function activityAnswer(ctx) {
   if (ctx.targets && ctx.targets.waterMl) lines.push(`- **Water:** ${fmtN(d.waterMl || 0, ' ml')} of ${fmtN(ctx.targets.waterMl, ' ml')} today`);
   if (d.restingHr) lines.push(`- **Resting heart rate:** ${d.restingHr} bpm`);
   if (sleep && sleep < 420) lines.push('', 'Short sleep makes hunger and cravings stronger — a regular bedtime is one of the easiest wins for fat loss.');
-  if (steps && steps < (p.stepsGoal || 8000)) lines.push('A 15-minute walk after dinner adds about 2,000 steps and helps blood sugar after the meal.');
+  if (steps && steps < (p.stepsGoal || 8000)) lines.push('A 15-minute walk after dinner adds about 1,500–2,000 steps and helps blood sugar after the meal.');
   return lines.join('\n');
 }
 

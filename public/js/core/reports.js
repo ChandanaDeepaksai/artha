@@ -192,7 +192,10 @@ export function monthReport(state, period, today = null) {
       wins.push(partial ? `On track with ${rows.length === 1 ? 'your budget' : `all ${rows.length} budgets`} so far.` : rows.length === 1 ? 'Stayed within your budget.' : `Stayed within all ${rows.length} budgets.`);
     }
   }
-  if (unusual.length) watch.push(`${unusual.length === 1 ? 'One unusual payment' : `${unusual.length} unusual payments`} — the biggest was ${money(unusual[0].tx.amount)} at ${unusual[0].tx.merchant || 'an unknown merchant'}.`);
+  if (unusual.length) {
+    const where = `${money(unusual[0].tx.amount)} at ${unusual[0].tx.merchant || 'an unknown merchant'}`;
+    watch.push(unusual.length === 1 ? `One unusual payment: ${where}.` : `${unusual.length} unusual payments — the biggest was ${where}.`);
+  }
   if (deltas.incomeVsAvg != null && deltas.incomeVsAvg <= -0.15) watch.push(`Income was ${pct(-deltas.incomeVsAvg)} lower than usual.`);
   if (deltas.incomeVsAvg != null && deltas.incomeVsAvg >= 0.1) wins.push(`Income was ${pct(deltas.incomeVsAvg)} higher than usual.`);
 

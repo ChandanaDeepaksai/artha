@@ -150,6 +150,14 @@ const tests = [
     has(a, '**Latest:** 80.9 kg', '**trend:** 80.6 kg', '−0.4 kg', '**Pace:** −0.4 kg per week', '10 May 2027', '2,610 kcal');
     has(localCoach('why is my weight stuck', { ...CTX, weight: { ...CTX.weight, plateau: true } }), 'Looks like a plateau', 'Add 2,000 steps');
     has(localCoach('my weight', { profile: {} }), 'Add a few weigh-ins');
+    // Losing >1% of body weight/week (negative ratePerWeek) flags fast loss; gaining while goal=lose flags upward trend; gaining >0.5/wk flags fast gain.
+    has(localCoach('Am I losing weight at a healthy pace?', { ...CTX, weight: { ...CTX.weight, ratePerWeek: -1.1 } }), 'faster than about 1%');
+    has(localCoach('Am I losing weight at a healthy pace?', { ...CTX, weight: { ...CTX.weight, ratePerWeek: 0.3 } }), 'trend is going up while your goal is to lose');
+    has(localCoach('Am I gaining weight at a healthy pace?', { ...CTX, profile: { ...CTX.profile, goal: 'gain' }, weight: { ...CTX.weight, ratePerWeek: 0.7 } }), 'faster than about 0.5 kg a week');
+    // "What can I make with eggs..." routes to meal ideas, not protein numbers.
+    const cook = localCoach('What can I make with eggs, onion and bread?', CTX);
+    has(cook, 'Diet plan → I don’t have these');
+    hasNot(cook, '### Protein');
   } },
   { name: 'coach: training — today’s suggestion, analysis with PRs and stalls', fn: () => {
     const a = localCoach('What should I train today?', CTX);

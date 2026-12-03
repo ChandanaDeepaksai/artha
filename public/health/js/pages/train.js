@@ -7,7 +7,7 @@ import {
   Card, CardLink, Icon, Button, IconButton, Badge, Empty, Modal, Field, Segmented, AreaChart, fmtDate, fmtNum,
 } from '../kit.js';
 import {
-  useH, getH, today, addDays, isTrainingDay, saveWorkout, removeWorkout, toast, confirmH, openModal, closeModal, healthApi,
+  useH, getH, today, addDays, isTrainingDay, startedOn, saveWorkout, removeWorkout, toast, confirmH, openModal, closeModal, healthApi,
 } from '../store.js';
 import {
   parseWorkoutText, workoutVolume, weeklyMuscleSets, personalRecords, prEvents, progressionAdvice, suggestWorkout, analyzeTraining, e1rm,
@@ -710,6 +710,7 @@ function WeekCard({ d, an }) {
   const doneDays = new Set(list.map((w) => w.date)).size;
   const target = Number(p.trainingDays) || 0;
   const v = volumeOf(list);
+  const since = startedOn(); // planned days before you set up Artha Health aren't "missed"
   return html`<${Card} title="This week" sub=${target ? `${doneDays} of ${target} planned sessions done` : `${plural(doneDays, 'session')} so far`}
     action=${html`<${Button} size="sm" icon="add" onClick=${() => openModal('workout-log', {})} data-test="wk-log">Log a workout<//>`}>
     <div class="wk-week" data-test="wk-week">
@@ -717,12 +718,14 @@ function WeekCard({ d, an }) {
         const ws2 = list.filter((w) => w.date === x);
         const done = ws2.length > 0;
         const future = x > d;
+        const before = !!since && x < since && x < d;
         const planned = !done && isTrainingDay(x);
-        const state = done ? 'done' : x === d ? 'today' : future ? (planned ? 'planned' : 'rest') : planned ? 'missed' : 'rest';
-        const label = done ? (ws2[0].title || 'Workout').split(/\s+[—–-]\s+/)[0] : state === 'planned' ? 'Planned' : state === 'missed' ? 'Missed' : state === 'today' ? (planned ? 'Today' : 'Rest') : 'Rest';
+        const state = done ? 'done' : x === d ? 'today' : future ? (planned ? 'planned' : 'rest') : planned && !before ? 'missed' : 'rest';
+        const label = done ? (ws2[0].title || 'Workout').split(/\s+[—–-]\s+/)[0] : before ? '—'
+          : state === 'planned' ? 'Planned' : state === 'missed' ? 'Missed' : state === 'today' ? (planned ? 'Today' : 'Rest') : 'Rest';
         const click = done ? () => openModal('workout-detail', { id: ws2[0].id }) : !future ? () => openModal('workout-log', { date: x }) : null;
         return html`<button type="button" class=${cx('wk-day', state, x === d && 'is-today')} disabled=${!click} onClick=${click}
-          title=${`${fmtDate(x, { weekday: true })} — ${done ? ws2.map((w) => w.title).join(' + ') : label}`}>
+          title=${`${fmtDate(x, { weekday: true })} — ${done ? ws2.map((w) => w.title).join(' + ') : before ? 'before you started' : label}`}>
           <span class="wk-day-n">${fmtDate(x, { weekday: true }).slice(0, 3)}</span>
           <span class="wk-day-dot">${done ? html`<${Icon} name="check" />` : new Date(`${x}T12:00:00Z`).getUTCDate()}</span>
           <span class="wk-day-t truncate">${label}</span>

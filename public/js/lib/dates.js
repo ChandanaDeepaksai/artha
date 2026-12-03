@@ -135,6 +135,16 @@ export function fmtRelative(s, today) {
   return fmtDayName(s);
 }
 
+/** Short form for tight rows: 'Today', 'Yesterday', 'Wed', '12 Nov' ('12 Nov 2025' in another year). */
+export function fmtRelativeShort(s, today) {
+  const diff = diffDays(s, today);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  if (diff > 1 && diff < 7) return dayShort(s);
+  if (s.slice(0, 4) !== today.slice(0, 4)) return fmtFull(s);
+  return fmtDayMonth(s);
+}
+
 /** 'in 3 days', 'today', 'tomorrow', '2 days ago' */
 export function fmtDue(s, today) {
   const d = diffDays(today, s);

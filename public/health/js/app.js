@@ -4,7 +4,7 @@ import { useRoute, navigate } from '../../js/lib/router.js';
 import { Assistant, askAssistant } from '../../js/components/assistant.js';
 import { Brand, Icon, Button, Field, Modal, Logo, Avatar, Toasts, DialogHost } from './kit.js';
 import {
-  useH, getH, openModal, closeModal, signIn, signOut, accessToken, addWater, toast, profileComplete, today, resetDemo,
+  useH, getH, openModal, closeModal, signIn, signOut, accessToken, addWater, toast, profileComplete, today, nowHm, resetDemo,
 } from './store.js';
 import { coachContext, coachSuggestions, COACH_PROMPTS, coachAnswer } from './coach.js';
 import Today from './pages/today.js';
@@ -38,7 +38,7 @@ const MODALS = {
 const arthaHref = () => (getH().mode === 'demo' ? '../?demo' : '../');
 
 function greeting() {
-  const h = new Date().getHours();
+  const h = Number(nowHm().slice(0, 2)); // your timezone, like "today" and the meal times
   return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 

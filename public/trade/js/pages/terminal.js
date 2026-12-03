@@ -1,7 +1,7 @@
 // Terminal: live chart with indicators, order ticket, order book & trades, technical read, key levels and positions.
 import { html, useState, useMemo, useCallback, useRef, useEffect } from '../../../js/lib/ui.js';
 import { useT, setResolution, prices, equityNow, openPriceAlert } from '../store.js';
-import { Panel, Seg, Icon, Badge, Coin, Pnl, Flash, Empty } from '../kit.js';
+import { Panel, Seg, Icon, Badge, Coin, Pnl, Flash, Empty, timeAgo } from '../kit.js';
 import { PriceChart, RES_OPTIONS, createSync } from '../components/chart.js';
 import { IndicatorDeck } from '../components/indicators.js';
 import { chartColors, alpha } from '../theme.js';
@@ -16,6 +16,7 @@ import { chartLevels } from '../core/levels.js';
 import { MARKETS, fmtPrice, fmtUsd, fmtPct, roundToTick } from '../core/markets.js';
 import { liquidationPrice } from '../core/risk.js';
 import { ACTIVE_STATUSES } from '../core/engine.js';
+import { workerState } from '../server-status.js';
 
 const WORKING = ['pending_approval', 'approved', 'placed'];
 
@@ -38,6 +39,10 @@ export function AccountStrip() {
   const live = st.mode === 'live';
   const start = Number(st.paper_start_equity) || 0;
   const sources = (st.sources || []).filter((x) => x.enabled !== false).length;
+  // "Watching" only means something while the trading server runs: in cloud mode say so when it doesn't.
+  const ws = workerState(s);
+  const down = ws === 'never' || ws === 'stale';
+  const bot = st.kill_switch ? ['Halted', 'down'] : down ? [ws === 'never' ? 'Not connected' : 'Offline', 'down'] : st.bot_enabled ? ['Watching', 'up'] : ['Paused', 'muted'];
   return html`<div class="acct panel">
     <div class="acct-eq">
       <span class="label">${live ? 'Live equity · Delta' : 'Paper equity'}</span>
@@ -47,10 +52,10 @@ export function AccountStrip() {
     <div><span class="label">Unrealized</span><${Pnl} value=${w.unrealized} /><span class="xs muted">${open.length} open position${open.length === 1 ? '' : 's'}</span></div>
     <div><span class="label">Realized today</span><${Pnl} value=${w.realized_today} /><span class="xs muted">daily stop at −${(st.risk && st.risk.max_daily_loss_pct) || 3}%</span></div>
     <div><span class="label">Exposure</span><b class="num">${fmtUsd(exposure, { dp: 0 })}</b><span class="xs muted">${eq > 0 ? (exposure / eq).toFixed(2) : '0.00'}× equity</span></div>
-    <a class="acct-bot" href="#/bot">
+    <a class="acct-bot" href=${down ? '#/setup' : '#/bot'}>
       <span class="label">Autopilot</span>
-      <b class=${st.kill_switch ? 'down' : st.bot_enabled ? 'up' : 'muted'}>${st.kill_switch ? 'Halted' : st.bot_enabled ? 'Watching' : 'Paused'}</b>
-      <span class="xs muted">${st.auto_execute ? 'auto-execute' : 'asks first'} · ${sources} source${sources === 1 ? '' : 's'}</span>
+      <b class=${bot[1]}>${bot[0]}</b>
+      <span class="xs muted">${down ? (ws === 'never' ? 'trading server not set up · Setup' : `server last seen ${timeAgo(w.heartbeat_at)} ago`) : `${st.auto_execute ? 'auto-execute' : 'asks first'} · ${sources} source${sources === 1 ? '' : 's'}`}</span>
     </a>
   </div>`;
 }
@@ -164,7 +169,7 @@ function TechRead({ candles, sum, resolution, asset }) {
   const sup = lv.filter((l) => l.price < close).sort((a, b) => b.price - a.price).slice(0, 3);
   const res = lv.filter((l) => l.price > close).sort((a, b) => a.price - b.price).slice(0, 3);
   const pat = sum.pattern;
-  return html`<${Panel} title="Technical read" icon="insights" action=${html`<${Badge}>${resolution}<//>`}>
+  return html`<${Panel} title="Technical read" icon="insights" action=${html`<span class="badge tf" title="Chart timeframe">${resolution}</span>`}>
     <div class="panel-body">
       <div class="row between"><b class=${tone} style="font-size:15px">${lean}</b><span class="xs muted num">long ${L.score}/${L.max} · short ${S.score}/${S.max}</span></div>
       <div class="bias-bar mt-8" title="Share of checks favouring each side"><i class="l" style=${`width:${L.pct / 2}%`}></i><span></span><i class="s" style=${`width:${S.pct / 2}%`}></i></div>

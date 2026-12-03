@@ -1,7 +1,7 @@
 // Decision engine: turns an analysed tweet into a plan or an update action.
 // Pure — the worker (live/paper) and the browser demo both use it.
 import { MARKETS, roundToTick } from './markets.js';
-import { DEFAULT_RISK, mergeRisk, entryRef, sizePosition, checkPlan } from './risk.js';
+import { DEFAULT_RISK, mergeRisk, entryRef, sizePosition, checkPlan, takerCostRate } from './risk.js';
 import { uuid } from '../../../js/lib/util.js';
 
 export const ACTIVE_STATUSES = ['pending_approval', 'approved', 'placed', 'open'];
@@ -63,6 +63,7 @@ export function buildPlan(analysis, { tweet = null, settings = {}, price, equity
   const sizing = sizePosition({
     equity, riskPct: r.risk_pct, entry: ref, stop: plan.stop_loss, contractValue: m ? m.contractValue : 1,
     leverage: plan.leverage, maxLeverage: Math.min(r.max_leverage, m ? m.maxLeverage : r.max_leverage), maxNotional: r.max_notional_usd,
+    feeRate: takerCostRate(r), slippageBps: r.slippage_bps,
   });
   plan.size_contracts = sizing.contracts;
   plan.remaining = sizing.contracts;

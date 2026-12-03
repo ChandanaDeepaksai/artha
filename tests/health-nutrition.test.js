@@ -599,6 +599,17 @@ const tests = [
     const jain = proteinGapFoods(40, { diet: 'veg', jain: true });
     ok(jain.length >= 2 && jain.every((c) => c.items.every((x) => INGREDIENT_BY_ID[x.id].jain && x.id !== 'moong_whole')), 'Jain: no sprouts or roots');
   } },
+  { name: 'eatingPatternInfo: only medicines needing food trigger the with-food caution (not empty-stomach meds)', fn() {
+    const p = { ...PROFILES.veg, mealsPerDay: 1 };
+    const emptyOnly = eatingPatternInfo(p, { meds: [{ name: 'Thyroxine', with_food: 'empty', active: true }] });
+    ok(!emptyOnly.cautions.some((c) => /medicines are taken with food/i.test(c)), 'empty-stomach med does not warn');
+    const inactive = eatingPatternInfo(p, { meds: [{ name: 'Metformin', with_food: 'with', active: false }] });
+    ok(!inactive.cautions.some((c) => /medicines are taken with food/i.test(c)), 'paused med does not warn');
+    const withFood = eatingPatternInfo(p, { meds: [{ name: 'Metformin', with_food: 'with', active: true }] });
+    ok(withFood.cautions.some((c) => /medicines are taken with food/i.test(c)), 'with-food med warns');
+    const afterFood = eatingPatternInfo(p, { meds: [{ name: 'Vitamin D', with_food: 'after', active: true }] });
+    ok(afterFood.cautions.some((c) => /medicines are taken with food/i.test(c)), 'after-food med warns');
+  } },
 ];
 
 export default { name: 'health-nutrition', tests };

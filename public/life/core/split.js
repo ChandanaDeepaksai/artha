@@ -43,10 +43,16 @@ export function computeShares(amount, mode = 'equal', participants = []) {
   });
 }
 
+/** Sum of the shares minus the bill, in rupees (0 when an exact split adds up to the paisa). */
+export function shareGap(amount, shares = []) {
+  return r2((shares || []).reduce((a, s) => a + (Number(s && s.share) || 0), 0) - (Number(amount) || 0));
+}
+
 /**
  * Net balances for every person across expenses + settlements.
  * Positive = others owe this person; negative = this person owes others.
- * Optionally filter by groupId.
+ * Optionally filter by groupId: a group's view only counts settlements recorded in that group — a settlement
+ * recorded under "All groups" has no group, and counting it in every group would apply the same payment several times.
  */
 export function netBalances(expenses = [], settlements = [], { groupId = null } = {}) {
   const bal = {};
@@ -59,7 +65,7 @@ export function netBalances(expenses = [], settlements = [], { groupId = null } 
     for (const sh of e.shares || []) if (sh && sh.id) add(sh.id, -(Number(sh.share) || 0));
   }
   for (const s of settlements || []) {
-    if (!s || (groupId && s.groupId && s.groupId !== groupId)) continue;
+    if (!s || (groupId && s.groupId !== groupId)) continue;
     const amt = Number(s.amount) || 0;
     if (!(amt > 0) || !s.from || !s.to) continue;
     // `from` paid `to`: `from`'s debt decreases (+amt), `to`'s receivable decreases (-amt).
@@ -117,7 +123,7 @@ export function rawPairwiseDebts(expenses = [], settlements = [], { groupId = nu
     }
   }
   for (const s of settlements || []) {
-    if (!s || (groupId && s.groupId && s.groupId !== groupId)) continue;
+    if (!s || (groupId && s.groupId !== groupId)) continue;
     add(s.to, s.from, Number(s.amount) || 0);
   }
   const out = [];
@@ -130,13 +136,40 @@ export function rawPairwiseDebts(expenses = [], settlements = [], { groupId = nu
   return out;
 }
 
-/** Incoming non-salary credits from Artha Money not yet linked to a settlement (for manual 1-tap friend linking). */
-export function unmatchedIncomingCredits(transactions = [], existingSettlements = []) {
+// Artha Money categories whose credits are never a friend paying you back (salary, interest, freelance income,
+// your own transfers). Money's SMS parser usually names the employer, not "salary", so the text check alone misses them.
+const NOT_PAYBACK_KEYS = new Set(['salary', 'interest', 'business', 'invest', 'cc_bill', 'atm', 'self']);
+const categoryIds = (categories, keys) => new Set((categories || []).filter((c) => c && keys.has(c.key)).map((c) => c.id));
+
+/**
+ * Incoming credits from Artha Money not yet linked to a settlement (for manual 1-tap friend linking).
+ * Options narrow the list to plausible paybacks: `categories` (Money categories, to drop salary/interest/etc.),
+ * `maxAmount` (largest amount anyone owes you, so a ₹1.45L salary isn't offered as a ₹2,930 payback) and
+ * `since` (a payback can't be older than the earliest shared bill).
+ */
+export function unmatchedIncomingCredits(transactions = [], existingSettlements = [], { categories = [], maxAmount = Infinity, since = '' } = {}) {
   const used = new Set((existingSettlements || []).map((s) => s.txId).filter(Boolean));
-  const SKIP = /salary|payroll|stipend|dividend|interest|cashback|credit card|bill pay|self transfer/i;
+  const skipCats = categoryIds(categories, NOT_PAYBACK_KEYS);
+  const SKIP = /salary|payroll|stipend|bonus|dividend|interest|cashback|refund|reversal|credit card|bill pay|self transfer/i;
   return (transactions || [])
-    .filter((t) => t && t.type === 'income' && !used.has(t.id) && Number(t.amount) >= 50 && !SKIP.test(`${t.merchant || ''} ${t.note || t.notes || ''}`))
+    .filter((t) => t && t.type === 'income' && !used.has(t.id) && Number(t.amount) >= 50 && Number(t.amount) <= maxAmount
+      && !(since && t.date && t.date < since) && !(t.category_id && skipCats.has(t.category_id))
+      && !SKIP.test(`${t.merchant || ''} ${t.note || t.notes || ''}`))
     .slice(0, 12);
+}
+
+/** Best guess for who sent an incoming credit: a friend named in it, else whoever owes the most, else the first friend. */
+export function suggestPayer(tx, friends = [], balances = {}) {
+  const list = (friends || []).filter((f) => f && f.id);
+  if (!list.length) return null;
+  const text = `${(tx && tx.merchant) || ''} ${(tx && (tx.note || tx.notes)) || ''} ${(tx && (tx.raw || tx.raw_sms)) || ''}`.toLowerCase();
+  const named = list.find((f) => {
+    const first = String(f.name || '').toLowerCase().split(/\s+/)[0];
+    return first.length >= 3 && text.includes(first);
+  });
+  if (named) return named.id;
+  const owes = [...list].sort((a, b) => (Number(balances[a.id]) || 0) - (Number(balances[b.id]) || 0))[0];
+  return (Number(balances[owes.id]) || 0) < 0 ? owes.id : list[0].id;
 }
 
 /** Standard NPCI UPI payment link (opens GPay / PhonePe / Paytm / BHIM and encodes cleanly as a QR code). */
@@ -157,8 +190,9 @@ export function upiPayLink({ upiId, name, amount, note }) {
  * Scans Artha Money incoming credits/transfers and matches them to people who currently owe `meId`.
  * Returns suggested auto-settlements [{ tx, from, amount, reason }].
  */
-export function findSettlementMatches(transactions = [], balances = {}, people = [], meId = 'me', existingSettlements = []) {
+export function findSettlementMatches(transactions = [], balances = {}, people = [], meId = 'me', existingSettlements = [], { categories = [] } = {}) {
   const usedTx = new Set((existingSettlements || []).map((s) => s.txId).filter(Boolean));
+  const skipCats = categoryIds(categories, NOT_PAYBACK_KEYS);
   const byId = Object.fromEntries((people || []).map((p) => [p.id, p]));
   const debts = simplifyDebts(balances).filter((d) => d.to === meId);
   if (!debts.length) return [];
@@ -166,6 +200,7 @@ export function findSettlementMatches(transactions = [], balances = {}, people =
   const IGNORE_RE = /credit card|cc bill|card bill|bill pay|self transfer|own account|salary|payroll|dividend|interest|sip|mutual fund|atm|cashback|refund|emi|loan|icici bill|hdfc bill|axis bill|sbi card/i;
   for (const tx of transactions || []) {
     if (!tx || usedTx.has(tx.id) || (tx.type !== 'income' && tx.type !== 'transfer')) continue;
+    if (tx.category_id && skipCats.has(tx.category_id)) continue;
     const amt = Number(tx.amount) || 0;
     if (!(amt > 0)) continue;
     const text = `${tx.merchant || ''} ${tx.note || tx.notes || ''} ${tx.raw || tx.raw_sms || ''}`.toLowerCase();
@@ -209,4 +244,43 @@ export function personalShareSummary(expenses = [], meId = 'me') {
     reimbursable: r2(Math.max(0, paidByMe - (myShare - othersPaidForMe))),
     othersPaidForMe: r2(othersPaidForMe),
   };
+}
+
+/**
+ * How long each person has been owing: replays bills and settlements in date order and finds, for everyone whose
+ * balance is negative today, the date their running balance last went below zero (and has stayed there since).
+ * Returns [{ id, owes, since, days }], longest-owing first — the friends worth a gentle reminder.
+ */
+export function debtAging(expenses = [], settlements = [], todayIso = new Date().toISOString().slice(0, 10)) {
+  const events = [];
+  for (const e of expenses || []) {
+    const amt = Number(e && e.amount) || 0;
+    if (!(amt > 0) || !e.paidBy) continue;
+    const deltas = [[e.paidBy, amt], ...(e.shares || []).filter((sh) => sh && sh.id).map((sh) => [sh.id, -(Number(sh.share) || 0)])];
+    events.push({ date: String(e.date || ''), deltas });
+  }
+  for (const s of settlements || []) {
+    const amt = Number(s && s.amount) || 0;
+    if (!(amt > 0) || !s.from || !s.to) continue;
+    events.push({ date: String(s.date || ''), deltas: [[s.from, amt], [s.to, -amt]] });
+  }
+  events.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const bal = {};
+  const since = {};
+  for (const ev of events) {
+    for (const [id, d] of ev.deltas) {
+      const before = bal[id] || 0;
+      bal[id] = r2(before + d);
+      if (bal[id] < -0.009 && !(before < -0.009)) since[id] = ev.date;
+      else if (bal[id] >= -0.009) delete since[id];
+    }
+  }
+  const day = (iso) => Date.parse(`${String(iso).slice(0, 10)}T00:00:00Z`);
+  return Object.keys(since)
+    .map((id) => {
+      const d = since[id];
+      const days = /^\d{4}-\d{2}-\d{2}/.test(d) ? Math.max(0, Math.round((day(todayIso) - day(d)) / 86400000)) : null;
+      return { id, owes: r2(-bal[id]), since: d || null, days };
+    })
+    .sort((a, b) => (b.days ?? -1) - (a.days ?? -1) || b.owes - a.owes);
 }

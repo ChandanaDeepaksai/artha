@@ -58,14 +58,19 @@ export function Recurring() {
       <${Card} class="span-12" title="All recurring payments" sub=${plural(s.bills.length, 'item')}>
         ${s.bills.length === 0 ? html`<${Empty} icon="event_repeat" title="No recurring payments yet" action=${html`<${Button} icon="add" onClick=${() => openModal('bill')}>Add recurring payment<//>`} />`
           : html`<div class="table-wrap"><table class="table">
-            <thead><tr><th>Name</th><th>Repeats</th><th>Next due</th><th>Account</th><th class="num">Amount</th><th></th></tr></thead>
+            <thead><tr><th>Name</th><th class="hide-sm">Repeats</th><th class="hide-sm">Next due</th><th class="hide-sm">Account</th><th class="num">Amount</th><th></th></tr></thead>
             <tbody>${[...s.bills].sort((a, b) => String(a.next_due).localeCompare(String(b.next_due))).map((b) => {
               const cat = D.catMap.get(b.category_id);
+              const repeats = `${b.frequency}${b.due_day && b.frequency === 'monthly' ? ` · day ${b.due_day}` : ''}`;
+              // Phones drop the Repeats / Next due / Account columns (so the amount and Edit stay on screen) and show them here.
               return html`<tr key=${b.id} style=${b.active === false ? 'opacity:.5' : ''}>
-                <td><div class="row gap-8"><${CatIcon} cat=${cat} size="sm" /><b>${b.name}</b>${b.autopay && html`<${Badge} tone="brand">auto<//>`}</div></td>
-                <td class="small" style="text-transform:capitalize">${b.frequency}${b.due_day && b.frequency === 'monthly' ? ` · day ${b.due_day}` : ''}</td>
-                <td class="small">${b.next_due ? fmtDayName(b.next_due) : '—'}</td>
-                <td class="small">${D.accMap.get(b.account_id)?.name || '—'}</td>
+                <td><div class="row gap-8"><${CatIcon} cat=${cat} size="sm" /><div style="min-width:0">
+                  <div class="row gap-8"><b>${b.name}</b>${b.autopay && html`<${Badge} tone="brand">auto<//>`}</div>
+                  <div class="xs muted show-sm"><span style="text-transform:capitalize">${b.frequency}</span>${b.next_due ? html` · next <span style="white-space:nowrap">${fmtDayName(b.next_due)}</span>` : ''}</div>
+                </div></div></td>
+                <td class="small hide-sm" style="text-transform:capitalize">${repeats}</td>
+                <td class="small hide-sm">${b.next_due ? fmtDayName(b.next_due) : '—'}</td>
+                <td class="small hide-sm">${D.accMap.get(b.account_id)?.name || '—'}</td>
                 <td class="num"><b>${money(b.amount)}</b></td>
                 <td class="right"><button class="icon-btn sm" aria-label=${`Edit ${b.name}`} onClick=${() => openModal('bill', { bill: b })}><${Icon} name="edit" /></button></td>
               </tr>`;

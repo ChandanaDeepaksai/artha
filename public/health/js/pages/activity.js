@@ -151,7 +151,7 @@ function StepsCard({ by, d, p }) {
       <${DayBars} data=${data} goal=${goal} goalLabel=${`Goal ${fmtNum(goal)}`} color="#d9b25f" hitColor="#1a7a63" aria=${`Steps for the last ${n} days`}
         format=${(v) => (v >= 1000 ? `${fmtNum(v / 1000, 1)}k` : fmtNum(v))} tip=${(v) => `${fmtNum(v)} steps`} />
       <p class="xs muted mt-8">${avg != null && avg < goal
-        ? `About ${fmtNum(Math.max(0, goal - avg))} more steps a day reaches your goal — a 15-minute walk after a meal adds roughly 2,000.`
+        ? `About ${fmtNum(Math.max(0, goal - avg))} more steps a day reaches your goal — a 15-minute walk after a meal adds roughly 1,500–2,000.`
         : avg != null ? 'You’re averaging above your goal — great for heart health and appetite control.' : 'Steps arrive from your phone or watch once it’s connected.'}</p>
     </div>
   <//>`;

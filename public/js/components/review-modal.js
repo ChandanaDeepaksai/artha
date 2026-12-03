@@ -11,6 +11,7 @@ import { arthaToken } from '../data/assistant-context.js';
 import { money, plural } from '../lib/format.js';
 import { fmtDayMonth } from '../lib/dates.js';
 import { suggestTransaction, extractLast4, learnPolicy, paymentAppOf, NOT_CARD_BILL_TAG } from '../core/categorize.js';
+import { methodLabel } from '../core/defaults.js';
 
 const TYPE_OPTS = [
   { value: 'expense', label: 'Expense', icon: 'north_east' },
@@ -167,7 +168,7 @@ export function ReviewQueueModal({ filter = 'all' }) {
               ${missingAcc && html`<${Badge} tone="info">No account<//>`}
               ${check && html`<${Badge} tone="neg">Card bill?<//>`}
             </div>
-            <div class="xs muted mt-4">${fmtDayMonth(tx.date)}${tx.time ? ` · ${tx.time}` : ''}${tx.method ? ` · ${tx.method.toUpperCase()}` : ''}${tx.app ? ` (${tx.app})` : ''}</div>
+            <div class="xs muted mt-4">${fmtDayMonth(tx.date)}${tx.time ? ` · ${tx.time}` : ''}${tx.method && tx.method !== 'other' ? ` · ${methodLabel(tx.method)}` : ''}${tx.app ? ` (${tx.app})` : ''}</div>
             ${tx.note && html`<div class="xs muted mt-4">Note: ${tx.note}</div>`}
           </div>
           <b class=${cx('num', tx.type === 'income' ? 'pos' : '')} style="font-size:20px">${tx.type === 'income' ? '+' : ''}${money(tx.amount)}</b>

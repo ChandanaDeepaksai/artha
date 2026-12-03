@@ -19,6 +19,8 @@ const CARD_GRADIENTS = [
   'linear-gradient(135deg,#1c2127,#36414d)', 'linear-gradient(135deg,#0b3d33,#17806a)', 'linear-gradient(135deg,#3a2a14,#8a6516)',
   'linear-gradient(135deg,#2a2346,#5b4fa0)', 'linear-gradient(135deg,#43201a,#a8452b)',
 ];
+/** What a balance adds to net worth: cards and loans count against you (a card in credit, below zero, counts for you). */
+const owedSign = (balance, liability) => (liability ? -(Number(balance) || 0) : Number(balance) || 0);
 
 function TradingCard() {
   const s = useStore();
@@ -84,7 +86,7 @@ export function Portfolio() {
             <span class="label">Total net worth</span>
             <div class="hero-amount num">${p.sign}<span class="sym">${p.symbol}</span>${p.int}</div>
             <div class="row gap-8 mt-12 wrap">
-              ${first && html`<span class="chip-glass"><${Icon} name=${change >= 0 ? 'trending_up' : 'trending_down'} />${money(change, { sign: true, compact: true })} since ${fmtMonthYear(first.date)}</span>`}
+              ${first && first.date < D.today && html`<span class="chip-glass"><${Icon} name=${change >= 0 ? 'trending_up' : 'trending_down'} />${money(change, { sign: true, compact: true })} since ${fmtMonthYear(first.date)}</span>`}
               <span class="chip-glass"><${Icon} name="account_balance" />${money(D.nw.assets, { compact: true })} assets</span>
               <span class="chip-glass"><${Icon} name="credit_card" />${money(D.nw.liabilities, { compact: true })} liabilities</span>
             </div>
@@ -135,7 +137,7 @@ export function Portfolio() {
         <//>`}
       </div>
 
-      <${Card} class="span-12" title="All accounts" sub=${`${plural(active.length, 'account')} · tap a balance to update it`}
+      <${Card} class="span-12" title="All accounts" sub=${`${plural(active.length, 'account')} · tap an account to edit it, or its balance to update it`}
         action=${html`<${Button} icon="add" size="sm" onClick=${() => openModal('account')}>Add account<//>`}>
         ${active.length === 0 ? html`<${Empty} icon="account_balance" title="Add your first account">Banks, cards, investments, gold, property, loans — everything you own and owe.<//>`
           : GROUPS.map((g) => {
@@ -143,16 +145,21 @@ export function Portfolio() {
             if (!list.length) return null;
             const total = list.reduce((a, x) => a + (Number(x.balance) || 0), 0);
             const liab = g.key === 'credit' || g.key === 'loan';
+            const groupValue = owedSign(total, liab);
             return html`<div class="acct-group" key=${g.key}>
-              <div class="group-head"><span class="label">${g.title}</span><span class=${`num small ${liab ? 'neg' : ''}`} style="font-weight:650">${liab ? '−' : ''}${money(total)}</span></div>
+              <div class="group-head"><span class="label">${g.title}</span><span class=${`num small ${groupValue < 0 ? 'neg' : ''}`} style="font-weight:650">${money(groupValue)}</span></div>
               ${list.map((a) => {
                 const m = ACCOUNT_TYPES[a.type] || ACCOUNT_TYPES.bank;
                 const meta = [a.institution, a.subtype, a.last4 ? `••${a.last4}` : null, a.interest_rate ? `${a.interest_rate}% p.a.` : null].filter(Boolean).join(' · ');
+                const value = owedSign(a.balance, liab);
                 return html`<div class="acct-row" key=${a.id}>
                   <${CatIcon} icon=${m.icon} color=${m.color} />
-                  <div style="min-width:0"><div class="a-name truncate">${a.name}${a.include_in_networth === false ? html` <${Badge}>excluded<//>` : ''}</div><div class="a-meta truncate">${meta || m.label}</div></div>
+                  <button type="button" class="a-main" title="Edit account" onClick=${() => openModal('account', { account: a })}>
+                    <span class="a-name truncate">${a.name}${a.include_in_networth === false ? html` <${Badge}>excluded<//>` : ''}</span>
+                    <span class="a-meta truncate">${meta || m.label}</span>
+                  </button>
                   <button class="a-bal" style="background:none;border:0;cursor:pointer" onClick=${() => openModal('balance', { account: a })} title="Update balance">
-                    <span class=${liab ? 'neg' : ''}>${liab ? '−' : ''}${money(a.balance)}</span>
+                    <span class=${value < 0 ? 'neg' : ''}>${money(value)}</span>
                     ${a.type === 'credit_card' && a.credit_limit ? html`<small>of ${money(a.credit_limit, { compact: true })} limit</small>` : html`<small>${m.label}</small>`}
                   </button>
                   <div class="a-actions"><button class="icon-btn sm" aria-label=${`Edit ${a.name}`} onClick=${() => openModal('account', { account: a })}><${Icon} name="edit" /></button></div>

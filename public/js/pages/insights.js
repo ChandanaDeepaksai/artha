@@ -1,10 +1,10 @@
 // Insights: health score, trends, calendar, merchants, what-if simulator.
-import { html, useState, useMemo } from '../lib/ui.js';
+import { html, useState, useMemo, useEffect, useRef } from '../lib/ui.js';
 import { Card, Icon, Bar, CatIcon, Empty, Badge, Segmented } from '../components/common.js';
 import { BarChart, Heatmap, Ring } from '../components/charts.js';
 import { InsightItem } from './dashboard.js';
 import { useStore, useDerived } from '../data/store.js';
-import { navigate } from '../lib/router.js';
+import { useRoute, setQuery, navigate } from '../lib/router.js';
 import { money, pct, plural } from '../lib/format.js';
 import { fmtDayMonth, periodLabel } from '../lib/dates.js';
 import { dailyTotals, goalInfo } from '../core/analytics.js';
@@ -20,12 +20,21 @@ function fmtFactor(f) {
 export function Insights() {
   const s = useStore();
   const D = useDerived();
+  const { query } = useRoute();
   const [filter, setFilter] = useState('all');
   const wants = D.breakdown.filter((r) => r.cat && r.cat.type === 'expense');
   const [simCat, setSimCat] = useState(null);
   const [cut, setCut] = useState(50);
   const [trendCat, setTrendCat] = useState('');
+  const simRef = useRef(null);
   const h = D.health;
+
+  useEffect(() => {
+    if (!query.sim) return;
+    setSimCat(query.sim);
+    setQuery({ sim: '' });
+    requestAnimationFrame(() => simRef.current && simRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }, [query.sim]);
 
   const months = D.monthly.slice(-6);
   const groups = months.map((m, i) => ({
@@ -36,10 +45,11 @@ export function Insights() {
   const trend = trendCat ? D.monthly.slice(-6).map((m) => ({ label: m.label, title: periodLabel(m.period), values: [{ name: D.catMap.get(trendCat)?.name || 'Spent', value: Math.max(0, m.byCat.get(trendCat) || 0), color: D.catMap.get(trendCat)?.color || '#1a7a63' }] })) : null;
 
   const heat = useMemo(() => dailyTotals(s.transactions, D.period.start, D.period.end, D.catMap), [s.dataVersion, D.period.start]);
-  const sim = simCat ? wants.find((w) => w.id === simCat) : wants.find((w) => w.cat.bucket === 'wants') || wants[0];
+  const sim = (simCat && wants.find((w) => w.id === simCat)) || wants.find((w) => w.cat.bucket === 'wants') || wants[0];
   const monthlyRun = sim ? sim.value / Math.max(D.progress.frac, 0.25) : 0;
   const saveMonthly = (monthlyRun * cut) / 100;
-  const goals = s.goals.filter((g) => !g.archived).map((g) => ({ g, i: goalInfo(g, D.today) })).filter((x) => x.i.remaining > 0);
+  const goals = s.goals.filter((g) => !g.archived).map((g) => ({ g, i: goalInfo(g, D.today) })).filter((x) => x.i.remaining > 0)
+    .sort((a, b) => a.i.remaining - b.i.remaining);
 
   const needsWants = useMemo(() => {
     let needs = 0;
@@ -48,8 +58,9 @@ export function Insights() {
       if (!r.cat) { want += r.value; continue; }
       if (r.cat.bucket === 'needs') needs += r.value; else want += r.value;
     }
+    const usingAvg = !D.sum.income && D.avg.income > 0;
     const income = D.sum.income || D.avg.income;
-    return { needs, wants: want, savings: Math.max(0, income - needs - want), income };
+    return { needs, wants: want, savings: Math.max(0, income - needs - want), income, usingAvg };
   }, [D]);
 
   const list = D.insights.filter((x) => filter === 'all' || (filter === 'action' ? x.tone === 'alert' || x.tone === 'warn' : filter === 'tips' ? x.tone === 'tip' : x.tone === 'win'));
@@ -81,13 +92,13 @@ export function Insights() {
       <//>
 
       <${Card} class="span-7" title="Your insights" sub=${`${plural(D.insights.length, 'insight')} from your data`}
-        action=${html`<${Segmented} options=${[{ value: 'all', label: 'All' }, { value: 'action', label: 'Act now' }, { value: 'tips', label: 'Tips' }, { value: 'wins', label: 'Wins' }]} value=${filter} onChange=${setFilter} />`}>
+        action=${html`<${Segmented} label="Filter insights" options=${[{ value: 'all', label: 'All' }, { value: 'action', label: 'Act now' }, { value: 'tips', label: 'Tips' }, { value: 'wins', label: 'Wins' }]} value=${filter} onChange=${setFilter} />`}>
         ${list.length ? html`<div class="col gap-4" style="margin:-6px">${list.map((x) => html`<${InsightItem} x=${x} key=${x.id} />`)}</div>`
           : html`<${Empty} icon="lightbulb" title="Nothing here right now">Keep tracking — new insights appear as patterns emerge.<//>`}
       <//>
 
       <div class="span-5 stack">
-        <${Card} title="What-if simulator" sub="See what a small cut-back is worth">
+        <div id="what-if" ref=${simRef} class="scroll-anchor"><${Card} title="What-if simulator" sub="See what a small cut-back is worth">
           ${sim ? html`<div class="col gap-16">
             <select class="select" value=${sim.id} onChange=${(e) => setSimCat(e.currentTarget.value)} aria-label="Category to cut">
               ${wants.map((w) => html`<option value=${w.id}>${w.name} · ${money(w.value / Math.max(D.progress.frac, 0.25), { compact: true })}/mo</option>`)}
@@ -108,8 +119,8 @@ export function Insights() {
               })()
               : html`Invested at 12% a year, that becomes about <b>${money(saveMonthly * 12 * ((1.12 ** 10 - 1) / 0.12), { compact: true })}</b> in 10 years.`}</span></div>
           </div>` : html`<p class="muted small">Add some spending to try the simulator.</p>`}
-        <//>
-        <${Card} title="Needs · Wants · Savings" sub="The 50/30/20 check">
+        <//></div>
+        <${Card} title="Needs · Wants · Savings" sub=${needsWants.usingAvg ? 'The 50/30/20 check (vs avg income)' : 'The 50/30/20 check'}>
           ${needsWants.income > 0 ? html`<div class="col gap-12">
             ${[['Needs', needsWants.needs, 0.5, '#2E86C1'], ['Wants', needsWants.wants, 0.3, '#E2734F'], ['Savings', needsWants.savings, 0.2, '#1a7a63']].map(([label, v, target, color]) => html`<div>
               <div class="row between small"><span style="font-weight:600">${label}</span><span class="muted num">${money(v, { compact: true })} · <b class="ink">${pct(v / needsWants.income)}</b> <span class="faint">/ ${pct(target)} ideal</span></span></div>
@@ -126,12 +137,14 @@ export function Insights() {
 
       <${Card} class="span-6" title="Top merchants" sub=${periodLabel(D.period)}>
         ${D.merchants.length ? html`<div class="table-wrap"><table class="table">
-          <thead><tr><th>Merchant</th><th class="num">Payments</th><th class="num">Avg</th><th class="num">Total</th></tr></thead>
+          <thead><tr><th>Merchant</th><th class="num">Payments</th><th class="num hide-sm">Avg</th><th class="num">Total</th></tr></thead>
           <tbody>${D.merchants.slice(0, 8).map((m) => {
             const cat = D.catMap.get(m.category_id);
-            return html`<tr style="cursor:pointer" onClick=${() => navigate(`/transactions?q=${encodeURIComponent(m.merchant)}`)}>
+            const open = () => navigate(`/transactions?q=${encodeURIComponent(m.merchant)}`);
+            return html`<tr style="cursor:pointer" role="button" tabindex="0" onClick=${open}
+              onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }}>
               <td><div class="row gap-8"><${CatIcon} cat=${cat} size="sm" /><span class="truncate" style="max-width:180px;font-weight:600">${m.merchant}</span></div></td>
-              <td class="num">${m.count}</td><td class="num">${money(m.avg)}</td><td class="num"><b>${money(m.total)}</b></td>
+              <td class="num">${m.count}</td><td class="num hide-sm">${money(m.avg)}</td><td class="num"><b>${money(m.total)}</b></td>
             </tr>`;
           })}</tbody></table></div>` : html`<${Empty} icon="storefront" title="No merchants yet" />`}
       <//>

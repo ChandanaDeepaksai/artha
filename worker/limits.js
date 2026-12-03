@@ -31,6 +31,56 @@ export function hardLimitsFromEnv(env = {}) {
   return Object.freeze(out);
 }
 
+/**
+ * Canary caps: the first weeks of real-money trading run with tiny, fixed limits (one position, $100
+ * notional, 3x, 0.5% risk, 3% daily loss). CANARY_MAX_* variables can only LOWER them. Leaving the
+ * canary needs LIVE_STAGE=full, set deliberately by the operator after the canary review.
+ */
+export const CANARY_LIMITS = Object.freeze({ maxRiskPct: 0.5, maxLeverage: 3, maxDailyLossPct: 3, maxPositions: 1, maxNotionalUsd: 100 });
+const CANARY_ENV_KEYS = {
+  maxRiskPct: 'CANARY_MAX_RISK_PCT', maxLeverage: 'CANARY_MAX_LEVERAGE', maxDailyLossPct: 'CANARY_MAX_DAILY_LOSS_PCT',
+  maxPositions: 'CANARY_MAX_POSITIONS', maxNotionalUsd: 'CANARY_MAX_NOTIONAL_USD',
+};
+
+/** The exact value LIVE_TRADING_CONFIRM must have before real-money (prod) orders are allowed. */
+export const PROD_CONFIRM_PHRASE = 'I-ACCEPT-REAL-MONEY-RISK';
+
+/**
+ * Decide whether this worker may send live orders, and with which caps.
+ * Returns { liveTrading, stage, limits, problems } — `problems` explains every reason live orders stay off.
+ *  - testnet: LIVE_TRADING=true is enough (test money); stage "testnet", HARD_MAX_* caps.
+ *  - prod:    LIVE_TRADING=true AND LIVE_TRADING_CONFIRM=I-ACCEPT-REAL-MONEY-RISK; stage "canary" (default,
+ *             CANARY_LIMITS) or "full" (HARD_MAX_* caps) — never above the hard caps.
+ */
+export function liveConfigFromEnv(env = {}, deltaEnv = 'prod') {
+  const hard = hardLimitsFromEnv(env);
+  const wantsLive = String(env.LIVE_TRADING || '').toLowerCase() === 'true';
+  const problems = [];
+  if (deltaEnv === 'testnet') {
+    return { liveTrading: wantsLive, stage: 'testnet', limits: hard, problems: wantsLive ? [] : ['LIVE_TRADING is not "true"'] };
+  }
+  const stageRaw = String(env.LIVE_STAGE || 'canary').toLowerCase();
+  const stage = stageRaw === 'full' ? 'full' : 'canary';
+  if (stageRaw !== 'canary' && stageRaw !== 'full') problems.push(`LIVE_STAGE "${env.LIVE_STAGE}" is not "canary" or "full" — using canary`);
+  let limits = hard;
+  if (stage === 'canary') {
+    const out = {};
+    for (const [key, base] of Object.entries(CANARY_LIMITS)) {
+      const v = Number(env[CANARY_ENV_KEYS[key]]);
+      const canary = Number.isFinite(v) && v > 0 ? Math.min(v, base) : base;
+      out[key] = Math.min(canary, hard[key]);
+    }
+    limits = Object.freeze(out);
+  }
+  let liveTrading = wantsLive;
+  if (!wantsLive) problems.push('LIVE_TRADING is not "true"');
+  if (wantsLive && env.LIVE_TRADING_CONFIRM !== PROD_CONFIRM_PHRASE) {
+    liveTrading = false;
+    problems.push(`real-money orders need LIVE_TRADING_CONFIRM=${PROD_CONFIRM_PHRASE} on the worker`);
+  }
+  return { liveTrading, stage, limits, problems };
+}
+
 const NUMERIC = ['risk_pct', 'max_leverage', 'default_leverage', 'max_positions', 'max_daily_loss_pct', 'max_notional_usd',
   'max_chase_pct', 'min_confidence', 'min_confluence', 'entry_timeout_min', 'max_tweet_age_min', 'slippage_bps', 'taker_fee', 'maker_fee'];
 

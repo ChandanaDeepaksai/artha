@@ -13,8 +13,13 @@ const T0 = Date.parse('2026-11-28T10:00:00Z');
 const PLAN = 'Long $BTC 59,000 - 59,200\nSL 58,500\nTP1 60,000 / TP2 60,500\n5x';
 
 /** Answers the harness's authenticated GETs the way Delta's account endpoints do. */
-const account = ({ positions = [], orders = [], balance = '1000' } = {}) => async (path) => {
+const account = ({ positions = [], orders = [], balance = '1000' } = {}) => async (path, q) => {
   if (path === '/v2/positions/margined') return positions;
+  if (path === '/v2/positions') {
+    const m = Object.values(MARKETS).find((x) => q && String(x.productId) === String(q.product_id));
+    const p = positions.find((r) => r && Number(r.size) && (!m || r.product_symbol === m.symbol));
+    return p ? { size: p.size, entry_price: p.entry_price } : { size: 0 };
+  }
   if (path === '/v2/orders') return orders;
   if (path === '/v2/wallet/balances') return [{ asset_symbol: 'USD', balance, available_balance: balance }];
   return null;
@@ -169,22 +174,27 @@ const tests = [
   } },
   { name: 'the kill switch closes contracts revealed when cancelling a partly filled live entry (second pass)', async fn() {
     const pos = { size: 0 };
+    const fills = [];
+    let cancelled = false;
+    const entryOrder = () => ({ id: 5, product_id: MARKETS.BTC.productId, product_symbol: 'BTCUSD', side: 'buy', size: 10, unfilled_size: 10 - pos.size, average_fill_price: pos.size ? '59000' : null, state: cancelled ? 'cancelled' : 'open', client_order_id: 'arliveplaced1e' });
     const getOrder = async (path) => {
       if (path === '/v2/positions/margined') return pos.size ? [{ product_symbol: 'BTCUSD', size: pos.size, entry_price: '59000', unrealized_pnl: '0' }] : [];
-      if (path === '/v2/orders') return [];
+      if (path === '/v2/orders') return cancelled ? [] : [entryOrder()];
       if (path === '/v2/wallet/balances') return [{ asset_symbol: 'USD', balance: '1000', available_balance: '1000' }];
       if (path === '/v2/positions') return { size: pos.size, entry_price: '59000' };
-      if (path === '/v2/fills') return [];
+      if (path === '/v2/fills') return fills.slice();
+      if (path === '/v2/orders/5') return entryOrder();
       return null;
     };
     const postOrder = async (_path, body) => {
       if (!body.reduce_only) throw new Error('only the reduce-only close is expected');
       pos.size -= body.size;
+      fills.push({ product_id: MARKETS.BTC.productId, side: 'sell', size: String(body.size), price: '59100', commission: '0.12', order_id: 77 });
       return { id: 77, size: body.size, unfilled_size: 0, average_fill_price: '59100', state: 'closed' };
     };
     const h = harness({ settings: { mode: 'live' }, liveTrading: true, deltaAuthed: true, getOrder, postOrder });
     // The resting entry fills 4 contracts just before the cancel lands.
-    h.delta.del = async () => { pos.size = 4; return {}; };
+    h.delta.del = async () => { pos.size = 4; cancelled = true; return {}; };
     h.db.tables.trade_plans = [liveBtcPlan({ id: 'live-placed-1', status: 'placed', entry_type: 'limit', entry_low: 58900, entry_high: 58900, entry_fill: null, orders: { entry: 5 } })];
     await h.bot.start();
     const k = await h.command('kill_switch', { on: true });

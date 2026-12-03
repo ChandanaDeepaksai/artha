@@ -141,6 +141,9 @@ details.nu-more[open] .nu-chev { transform: rotate(180deg); }
 
 /* shopping list */
 .nu-shop-list { list-style: none; margin: 12px 0 0; padding: 0; max-height: 360px; overflow-y: auto; }
+/* Phones hide scrollbars, so a list scrolling inside the page looked complete while items sat below the fold (and
+   trapped the page scroll): show the whole list there. */
+@media (max-width: 760px) { .nu-shop-list { max-height: none; overflow: visible; } }
 .nu-shop-list li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 2px; border-bottom: 1px dashed var(--line-2); font-size: 13.5px; }
 .nu-shop-list li:last-child { border-bottom: 0; }
 .nu-shop-list b { font-weight: 650; color: var(--ink-2); white-space: nowrap; }

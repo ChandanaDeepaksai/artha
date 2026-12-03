@@ -13,23 +13,26 @@ function fakeExchange(price = 60000) {
   const pos = {};
   const fills = [];
   const clientOrders = {};
+  const ordersById = {};
   let oid = 0;
   const symOf = (id) => Object.values(MARKETS).find((m) => String(m.productId) === String(id)).symbol;
   const ex = {
-    calls, pos, fills, clientOrders, price, failPut: false, failLeverage: false, failOrderTimeout: false, failGetPath: null, env: 'testnet', authed: true,
+    calls, pos, fills, clientOrders, ordersById, price, failPut: false, failLeverage: false, failOrderTimeout: false, failGetPath: null, env: 'testnet', authed: true,
     async post(path, body) {
       calls.push(['POST', path, body]);
       if (path.includes('/orders/leverage') && ex.failLeverage) throw new Error('simulated leverage failure');
       if (path === '/v2/orders' && ex.failOrderTimeout) { const e = new Error('exchange may have accepted the request'); e.code = 'ETIMEDOUT'; throw e; }
       if (path !== '/v2/orders') return { ok: true };
       const id = ++oid;
-      if (body.order_type !== 'market_order') return { id, unfilled_size: body.size, average_fill_price: null, state: 'open' };
+      // Limit orders rest; stop orders wait for their trigger (state "pending").
+      if (body.order_type !== 'market_order' || body.stop_order_type) { ordersById[id] = { id, size: body.size, unfilled_size: body.size, average_fill_price: null, state: body.stop_order_type ? 'pending' : 'open' }; return { ...ordersById[id] }; }
       const p = ex.price;
       const cur = pos[body.product_id] || { size: 0, entry: 0 };
       const size = cur.size + (body.side === 'buy' ? 1 : -1) * body.size;
       pos[body.product_id] = { size, entry: cur.size === 0 ? p : cur.entry };
       fills.push({ product_id: body.product_id, side: body.side, size: String(body.size), price: String(p), commission: String(p * body.size * MARKETS.BTC.contractValue * 0.0005) });
-      return { id, unfilled_size: 0, average_fill_price: String(p), state: 'closed' };
+      ordersById[id] = { id, size: body.size, unfilled_size: 0, average_fill_price: String(p), state: 'closed' };
+      return { ...ordersById[id] };
     },
     async put(path, body) { calls.push(['PUT', path, body]); if (ex.failPut) throw new Error('bracket order not found'); return {}; },
     async del(path, body) { calls.push(['DELETE', path, body]); return {}; },
@@ -37,6 +40,7 @@ function fakeExchange(price = 60000) {
       calls.push(['GET', path, q]);
       if (ex.failGetPath === path) throw new Error(`simulated ${path} failure`);
       if (path.startsWith('/v2/orders/client_order_id/')) return clientOrders[decodeURIComponent(path.split('/').pop())] || null;
+      if (/^\/v2\/orders\/\d+$/.test(path)) { const id = path.split('/').pop(); return ordersById[id] || Object.values(clientOrders).find((o) => String(o.id) === id) || null; }
       if (path === '/v2/positions') { const p = pos[q.product_id]; return p && p.size ? { size: p.size, entry_price: String(p.entry) } : { size: 0 }; }
       if (path === '/v2/positions/margined') return Object.entries(pos).filter(([, p]) => p.size).map(([id, p]) => ({ product_symbol: symOf(id), size: p.size, entry_price: String(p.entry), unrealized_pnl: '12.5' }));
       if (path === '/v2/orders') return [];
@@ -118,6 +122,7 @@ const tests = [
     eq(orders(ex)[0].limit_price, '59500', 'zone middle, rounded to tick');
     eq(orders(ex)[0].time_in_force, 'gtc');
     ex.pos[BTC] = { size: 100, entry: 59500 };
+    Object.assign(ex.ordersById[r.plan.orders.entry], { unfilled_size: 0, average_fill_price: '59500', state: 'closed' }); // Delta's record of the fill
     const s = await live.sync([r.plan], DEFAULT_RISK);
     eq(s.plans[0].status, 'open');
     eq(s.plans[0].entry_fill, 59500);
@@ -144,23 +149,31 @@ const tests = [
     catch (e) { failed = /response is invalid/.test(e.message); }
     ok(failed, 'sync must reject malformed positions response');
   } },
-  { name: 'a target fill trims the position and moves the stop to breakeven', async fn() {
+  { name: 'a target fill trims the position and moves the stop to breakeven (by editing the stop leg)', async fn() {
     const ex = fakeExchange();
+    const baseGet = ex.get;
+    // Once the entry filled, its bracket stop is a separate order leg on the position.
+    ex.get = async (path, q) => (path === '/v2/orders' ? [{ id: 41, product_id: BTC, product_symbol: 'BTCUSD', side: 'sell', size: 100, unfilled_size: 100, state: 'open', stop_order_type: 'stop_loss_order', stop_price: '59000' }] : baseGet(path, q));
     const live = createLive(ex, { log: quiet, now });
     ex.pos[BTC] = { size: 50, entry: 60000 };
+    ex.ordersById[2] = { id: 2, size: 50, unfilled_size: 0, average_fill_price: '61000', state: 'closed' }; // TP1 filled
+    ex.ordersById[3] = { id: 3, size: 30, unfilled_size: 30, average_fill_price: null, state: 'open' };
     const s = await live.sync([plan({ status: 'open', entry_fill: 60000, orders: { entry: 1, tps: [2, 3] } })], DEFAULT_RISK);
     const p = s.plans[0];
     eq([p.remaining, p.tp_index, p.stop_loss], [50, 1, 60000]);
-    const put = ex.calls.find((c) => c[0] === 'PUT' && c[1] === '/v2/orders/bracket');
-    eq(put[2].bracket_stop_loss_price, '60000');
+    const put = ex.calls.find((c) => c[0] === 'PUT' && c[1] === '/v2/orders');
+    eq([put[2].id, put[2].stop_price, put[2].size], [41, '60000', 100]);
+    ok(!ex.calls.some((c) => c[1] === '/v2/orders/bracket'), 'the filled entry\'s bracket is not edited (Delta answers open_order_not_found)');
     ok(s.events.some((e) => /breakeven/.test(e.message)), 'logged');
   } },
   { name: 'exchange-side stop books realized P&L from Delta fills (incl. commissions)', async fn() {
     const ex = fakeExchange();
-    const live = createLive(ex, { log: quiet, now });
+    let t = now().getTime();
+    const live = createLive(ex, { log: quiet, now: () => new Date(t) });
     const opened = (await live.execute(plan(), 60000, DEFAULT_RISK)).plan;
     ex.fills.push({ product_id: BTC, side: 'sell', size: '100', price: '59000', commission: '2.95' });
     ex.pos[BTC] = { size: 0, entry: 0 };
+    t += 20000; // past the settle window after opening
     const s = await live.sync([opened], DEFAULT_RISK);
     const p = s.plans[0];
     eq(p.status, 'closed');
@@ -219,14 +232,16 @@ const tests = [
     catch (e) { failed = /response .* is invalid/.test(e.message); }
     ok(failed, 'malformed position snapshot must abort close');
   } },
-  { name: 'stop moves fall back to a position-level bracket; cancels clean up every order', async fn() {
+  { name: 'a stop move with no stop leg on Delta places a reduce-only stop for the plan\'s own contracts; cancels clean up every order', async fn() {
     const ex = fakeExchange();
     ex.failPut = true;
     const live = createLive(ex, { log: quiet, now });
     const r = await live.apply(plan({ status: 'open', entry_fill: 60000, orders: { entry: 1 } }), { type: 'move_sl', price: 59500.3 }, 60000, DEFAULT_RISK);
     eq(r.plan.stop_loss, 59500.5);
-    const post = ex.calls.find((c) => c[0] === 'POST' && c[1] === '/v2/orders/bracket');
-    eq(post[2].stop_loss_order.stop_price, '59500.5');
+    const post = ex.calls.find((c) => c[0] === 'POST' && c[1] === '/v2/orders' && c[2].stop_order_type === 'stop_loss_order');
+    eq([post[2].stop_price, post[2].size, post[2].side, post[2].reduce_only, post[2].stop_trigger_method], ['59500.5', 100, 'sell', true, 'mark_price']);
+    ok(!ex.calls.some((c) => c[1] === '/v2/orders/bracket' && c[0] === 'POST'), 'never a position-wide bracket (it would close contracts that are not ARTHA\'s)');
+    ex.ordersById[7] = { id: 7, size: 100, unfilled_size: 100, average_fill_price: null, state: 'cancelled' }; // Delta's record after the cancel
     const c = await live.apply(plan({ status: 'placed', orders: { entry: 7, tps: [8, 9] } }), { type: 'cancel', reason: 'Author cancelled' }, 60000, DEFAULT_RISK);
     eq(c.plan.status, 'cancelled');
     eq(ex.calls.filter((x) => x[0] === 'DELETE').map((x) => x[2].id), [7, 8, 9]);

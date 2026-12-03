@@ -9,7 +9,7 @@ import { useRoute, setQuery, navigate } from '../lib/router.js';
 import { parseSms } from '../core/sms-parser.js';
 import { buildTransaction, splitPattern } from '../core/categorize.js';
 import { parseEmail, parseMime, htmlToText, classifyEmail, extractAlertText, BANK_SENDER_DOMAINS } from '../core/email-parser.js';
-import { UPI_APPS } from '../core/defaults.js';
+import { UPI_APPS, methodLabel } from '../core/defaults.js';
 import { money, plural } from '../lib/format.js';
 import { useAndroid, platform, captureUrl, isConnectedTo, connectAndroid, androidCall } from '../lib/android.js';
 import { setOfferSms } from '../data/deals.js';
@@ -76,7 +76,7 @@ function ProfileSection() {
         <${Field} label="Currency"><select class="select" value=${f.currency} onChange=${(e) => set({ currency: e.currentTarget.value })}>${CURRENCIES.map(([c, , l]) => html`<option value=${c}>${l}</option>`)}</select><//>
         <${Field} label="Budget month starts on" hint="Set to your salary day to budget pay-cheque to pay-cheque"><select class="select" value=${f.month_start_day} onChange=${(e) => set({ month_start_day: e.currentTarget.value })}>
           ${Array.from({ length: 28 }, (_, i) => i + 1).map((d) => html`<option value=${d}>${d === 1 ? '1st (calendar month)' : `Day ${d}`}</option>`)}</select><//>
-        <${Field} label="Savings target" hint="Used for insights and your health score"><select class="select" value=${f.savings_target} onChange=${(e) => set({ savings_target: e.currentTarget.value })}>
+        <${Field} label="Savings target" hint="Insights use it to judge your savings rate"><select class="select" value=${f.savings_target} onChange=${(e) => set({ savings_target: e.currentTarget.value })}>
           ${[10, 15, 20, 25, 30, 40, 50].map((v) => html`<option value=${v}>${v}% of income</option>`)}</select><//>
         <${Field} label="Main UPI app" hint="Tagged on UPI payments captured from SMS"><select class="select" value=${f.default_upi_app} onChange=${(e) => set({ default_upi_app: e.currentTarget.value })}>
           <option value="">Not set</option>${UPI_APPS.map((a) => html`<option value=${a}>${a}</option>`)}</select><//>
@@ -310,7 +310,7 @@ function TryParser({ s }) {
       <div><div class="k">Category</div><div class="v">${cat ? cat.name : 'Uncategorised'}</div></div>
       <div><div class="k">Account</div><div class="v">${built._account ? built._account.name : parsed.accountLast4 ? `••${parsed.accountLast4} (add this account)` : '—'}</div></div>
       <div><div class="k">Date</div><div class="v">${built.date}${built.time ? ` ${built.time}` : ''}</div></div>
-      <div><div class="k">Method</div><div class="v">${built.method}${built.app ? ` · ${built.app}` : ''}</div></div>
+      <div><div class="k">Method</div><div class="v">${methodLabel(built.method)}${built.app ? ` · ${built.app}` : ''}</div></div>
       <div><div class="k">Reference</div><div class="v">${parsed.ref || '—'}</div></div>
       ${parsed.balance != null && html`<div><div class="k">Balance after</div><div class="v">${money(parsed.balance)}</div></div>`}
     </div>` : html`<div class="callout warn mt-16"><${Icon} name="block" /><span>Ignored — this isn't a completed payment (OTPs, requests, reminders and offers are skipped).</span></div>`)}

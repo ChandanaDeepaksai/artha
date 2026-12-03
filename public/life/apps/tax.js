@@ -6,10 +6,10 @@ import { money, pct } from '../../js/lib/format.js';
 import { todayStr } from '../../js/lib/dates.js';
 import { useL, updateData, toast } from '../store.js';
 import { mountLifeApp, Kpi } from '../shell.js';
-import { compareRegimes, vdaTax, harvestingIdeas, advanceTaxSchedule, detectFromTransactions } from '../core/tax.js';
+import { compareRegimes, vdaTax, harvestingIdeas, advanceTaxSchedule, detectFromTransactions, deductionHeadroom } from '../core/tax.js';
 
 function seedTax(bridge, { empty } = {}) {
-  const det = detectFromTransactions((bridge && bridge.money && bridge.money.transactions) || []);
+  const det = detectFromTransactions((bridge && bridge.money && bridge.money.transactions) || [], (bridge && bridge.money && bridge.money.categories) || []);
   const fx = Number(((bridge && bridge.trade && bridge.trade.settings) || {}).fx_usd_inr) || 88;
   const vda = vdaTax((bridge && bridge.trade && bridge.trade.plans) || [], fx);
   if (empty) {
@@ -40,20 +40,19 @@ function seedTax(bridge, { empty } = {}) {
   };
 }
 
+// Sample holdings for the demo only — a signed-in user without a broker sees an empty state, never made-up stocks.
+const DEMO_SAMPLE_HOLDINGS = [
+  { symbol: 'HDFCBANK', name: 'HDFC Bank', qty: 40, avg: 1680, ltp: 1745 },
+  { symbol: 'INFY', name: 'Infosys', qty: 30, avg: 1840, ltp: 1690 },
+  { symbol: 'TCS', name: 'TCS', qty: 18, avg: 3820, ltp: 4120 },
+  { symbol: 'TATAMOTORS', name: 'Tata Motors', qty: 65, avg: 940, ltp: 815 },
+];
+
 function stockHoldingsFromBridge(bridge) {
   const prof = (bridge && bridge.money && bridge.money.profile) || {};
   const brokers = ((prof.settings || {}).portfolio || {}).brokers || {};
   const list = [];
   for (const b of Object.values(brokers)) for (const h of (b && b.holdings) || []) list.push(h);
-  if (!list.length) {
-    // Realistic sample holdings if user hasn't imported a broker yet in demo mode
-    return [
-      { symbol: 'HDFCBANK', name: 'HDFC Bank', qty: 40, avg: 1680, ltp: 1745 },
-      { symbol: 'INFY', name: 'Infosys', qty: 30, avg: 1840, ltp: 1690 },
-      { symbol: 'TCS', name: 'TCS', qty: 18, avg: 3820, ltp: 4120 },
-      { symbol: 'TATAMOTORS', name: 'Tata Motors', qty: 65, avg: 940, ltp: 815 },
-    ];
-  }
   return list;
 }
 
@@ -64,17 +63,37 @@ function useTaxModel() {
   const vdaLive = useMemo(() => vdaTax((s.bridge.trade && s.bridge.trade.plans) || [], fx), [s.bridge.trade, fx]);
   const vdaGains = d.vdaOverride != null && d.vdaOverride !== '' ? Number(d.vdaOverride) : vdaLive.taxableGains;
   const res = useMemo(() => compareRegimes({ ...d, vdaGains }), [d, vdaGains]);
-  const holdings = useMemo(() => stockHoldingsFromBridge(s.bridge), [s.bridge]);
+  const realHoldings = useMemo(() => stockHoldingsFromBridge(s.bridge), [s.bridge]);
+  const sampleHoldings = !realHoldings.length && s.mode === 'demo';
+  const holdings = sampleHoldings ? DEMO_SAMPLE_HOLDINGS : realHoldings;
   const harvest = useMemo(() => harvestingIdeas(holdings, d.stcg, d.ltcg), [holdings, d.stcg, d.ltcg]);
   const adv = useMemo(() => advanceTaxSchedule(res.balanceDue, todayStr()), [res.balanceDue]);
-  return { s, d, vdaLive, vdaGains, res, harvest, adv };
+  return { s, d, vdaLive, vdaGains, res, holdings, sampleHoldings, harvest, adv };
+}
+
+function HeadroomCard({ d, vdaGains }) {
+  const h = useMemo(() => deductionHeadroom({ ...d, vdaGains }), [d, vdaGains]);
+  return html`<${Card} title="Unused deduction room (Old Regime)" sub="What topping up each deduction would save — worth it only if the Old Regime then costs less">
+    <div class="list">${h.items.map((x) => html`<div class="list-row" key=${x.key}>
+      <div class="grow"><b>${x.label}</b><div class="xs muted">${money(x.used)} of ${money(x.limit)} used</div></div>
+      ${x.room > 0
+        ? html`<div class="right"><b class="num">${money(x.room)} room</b><div class="xs muted">Old Regime tax −${money(x.oldTaxSaved)}</div></div>`
+        : html`<${Badge} tone="pos" icon="check_circle">Maxed<//>`}
+    </div>`)}</div>
+    ${h.totalRoom > 0 && html`<div class=${cx('l-note mt-12', h.wouldSwitch && 'pos')}><${Icon} name="lightbulb" /><span>${h.wouldSwitch
+      ? html`Filling all of it (${money(h.totalRoom)} more) would bring the Old Regime to <b>${money(h.oldIfFilled)}</b> — <b>${money(h.gainVsBest)}</b> less than the New Regime’s ${money(h.newTotal)}.`
+      : h.oldIfFilled >= h.newTotal
+        ? html`Even with every deduction maxed, the Old Regime would cost <b>${money(h.oldIfFilled)}</b> vs <b>${money(h.newTotal)}</b> in the New Regime — extra 80C / NPS / 80D investments won’t lower your tax this year.`
+        : html`You’re already better off in the Old Regime; filling the remaining room would save up to <b>${money(h.gainVsBest)}</b> more.`}</span></div>`}
+    <p class="xs muted mt-8">80D room assumes ₹25,000 each for you and your parents (below 60); senior citizens get ₹50,000 each.</p>
+  <//>`;
 }
 
 function RegimePage() {
-  const { d, vdaLive, res } = useTaxModel();
+  const { d, vdaLive, vdaGains, res } = useTaxModel();
   const set = (patch) => updateData((x) => ({ ...x, ...patch }));
-  const numField = (label, key, hint) => html`<${Field} label=${label} hint=${hint}>
-    <input class="input" type="number" min="0" step="1000" value=${d[key] ?? 0} onInput=${(e) => set({ [key]: Number(e.currentTarget.value) || 0 })} />
+  const numField = (label, key, hint) => html`<${Field} label=${label} hint=${hint} htmlFor=${`tx-${key}`}>
+    <input id=${`tx-${key}`} class="input" type="number" min="0" step="1000" inputmode="numeric" value=${d[key] ?? 0} onInput=${(e) => set({ [key]: Number(e.currentTarget.value) || 0 })} />
   <//>`;
 
   const winner = res.recommended === 'new' ? 'New Regime' : 'Old Regime';
@@ -123,18 +142,22 @@ function RegimePage() {
         ${numField('Rent paid (annual ₹)', 'rentPaid', `HRA exemption: ${money(res.oldRegime.breakdown.hra)}`)}
         ${numField('80C (PF, ELSS, PPF, LIC — max ₹1.5L)', 'sec80c')}
         ${numField('80CCD(1B) NPS self (max ₹50k)', 'sec80ccd1b')}
-        ${numField('80D Health insurance (self + parents)', 'sec80d')}
+        ${numField('80CCD(2) Employer NPS (annual ₹)', 'employerNps', 'Both regimes: up to 14% of basic New / 10% Old')}
+        ${numField('80D Health insurance (self + parents)', 'sec80d', '₹25k self + ₹25k parents (₹50k each if 60+)')}
+        ${numField('80TTA Savings-account interest (max ₹10k)', 'savingsInterest', 'Old Regime; include it in other income too')}
         ${numField('Section 24(b) Home loan interest (max ₹2L)', 'homeLoanInterest')}
         ${numField('TDS / Advance tax already paid (₹)', 'tdsPaid')}
       </div>
-      <div class="mt-12"><${Toggle} id="tx-metro" checked=${d.metro !== false} onChange=${(v) => set({ metro: v })} label="Metro city (Mumbai, Delhi, Kolkata, Chennai — 50% basic HRA rule)" /></div>
+      <div class="mt-12"><${Toggle} id="tx-metro" checked=${d.metro !== false} onChange=${(v) => set({ metro: v })} label="Metro city — 50% of basic for HRA (Delhi, Mumbai, Kolkata, Chennai; from FY 2026–27 also Bengaluru, Hyderabad, Pune, Ahmedabad)" /></div>
       <div class="l-note mt-12"><${Icon} name="candlestick_chart" /><span>Synced <b>${money(vdaLive.taxableGains)}</b> of profitable crypto trades from Artha Trade (${vdaLive.winningTrades} winning trades · 30% VDA tax applies).</span></div>
     <//>
+
+    <${HeadroomCard} d=${d} vdaGains=${vdaGains} />
   </div>`;
 }
 
 function GainsPage() {
-  const { d, vdaLive, res, harvest } = useTaxModel();
+  const { d, vdaLive, res, holdings, sampleHoldings, harvest } = useTaxModel();
   const set = (patch) => updateData((x) => ({ ...x, ...patch }));
   return html`<div class="stack">
     <div class="l-kpis">
@@ -147,10 +170,12 @@ function GainsPage() {
     <div class="grid">
       <${Card} class="span-6" title="Realised equity gains (FY)" sub="Updated for post-Budget 2024 Indian rates (20% STCG, 12.5% LTCG above ₹1.25L)">
         <div class="form-grid">
-          <${Field} label="Short-term equity gains (≤12 mo, ₹)"><input class="input" type="number" min="0" value=${d.stcg || 0} onInput=${(e) => set({ stcg: Number(e.currentTarget.value) || 0 })} /><//>
-          <${Field} label="Long-term equity gains (>12 mo, ₹)"><input class="input" type="number" min="0" value=${d.ltcg || 0} onInput=${(e) => set({ ltcg: Number(e.currentTarget.value) || 0 })} /><//>
+          <${Field} label="Short-term equity gains (≤12 mo, ₹)" htmlFor="tx-stcg"><input id="tx-stcg" class="input" type="number" min="0" inputmode="numeric" value=${d.stcg || 0} onInput=${(e) => set({ stcg: Number(e.currentTarget.value) || 0 })} /><//>
+          <${Field} label="Long-term equity gains (>12 mo, ₹)" htmlFor="tx-ltcg"><input id="tx-ltcg" class="input" type="number" min="0" inputmode="numeric" value=${d.ltcg || 0} onInput=${(e) => set({ ltcg: Number(e.currentTarget.value) || 0 })} /><//>
         </div>
-        <div class="l-note pos mt-12"><${Icon} name="lightbulb" /><span>You still have <b>${money(harvest.ltcgRoom)}</b> of tax-free LTCG room left this FY (₹1,25,000 exemption).</span></div>
+        <div class="l-note pos mt-12"><${Icon} name="lightbulb" /><span>${harvest.ltcgRoom > 0
+          ? html`You still have <b>${money(harvest.ltcgRoom)}</b> of tax-free LTCG room left this FY (₹1,25,000 exemption) — booking that much profit on long-held stocks costs no tax.`
+          : html`You’ve used this FY’s full ₹1,25,000 LTCG exemption; further long-term gains are taxed at 12.5%.`}</span></div>
       <//>
 
       <${Card} class="span-6" title="Crypto / VDA summary (from Artha Trade)" sub="Section 115BBH (30% on profitable trades only) & Section 194S (1% TDS)">
@@ -159,25 +184,30 @@ function GainsPage() {
           <div><span>Losing crypto trades (${vdaLive.losingTrades} — not deductible)</span><b class="neg">${money(vdaLive.disallowedLosses)}</b></div>
           <div><span>Net trading P&L</span><b>${money(vdaLive.netPnlInr, { sign: true })}</b></div>
           <div><span>Flat 30% VDA tax (before cess)</span><b class="warn">${money(vdaLive.taxBeforeCess)}</b></div>
-          <div><span>Estimated 1% TDS (Sec 194S)</span><b>${money(vdaLive.tdsEstimate)}</b></div>
+          <div><span>1% TDS if deducted (Sec 194S — usually not on futures; check AIS)</span><b>${money(vdaLive.tdsEstimate)}</b></div>
         </div>
       <//>
     </div>
 
     <${Card} title="Tax-loss harvesting ideas (before 31 Mar)" sub="Holdings currently in red that could offset realised STCG/LTCG if booked before FY close">
       ${harvest.losers.length ? html`<div class="l-tbl-wrap"><table class="l-tbl">
-        <thead><tr><th>Stock</th><th class="r">Qty</th><th class="r">Avg</th><th class="r">LTP</th><th class="r">Unrealised loss</th></tr></thead>
+        <thead><tr><th>Stock</th><th class="r hide-sm">Qty</th><th class="r hide-sm">Avg</th><th class="r hide-sm">LTP</th><th class="r">Unrealised loss</th></tr></thead>
         <tbody>${harvest.losers.map((h) => html`<tr key=${h.symbol}>
-          <td><b>${h.symbol}</b> <span class="xs muted">${h.name}</span></td>
-          <td class="r">${h.qty}</td><td class="r">${money(h.avg)}</td><td class="r">${money(h.ltp)}</td>
+          <td><b>${h.symbol}</b> <span class="xs muted">${h.name}</span><div class="xs muted show-sm">${h.qty} @ ${money(h.avg)} → ${money(h.ltp)}</div></td>
+          <td class="r hide-sm">${h.qty}</td><td class="r hide-sm">${money(h.avg)}</td><td class="r hide-sm">${money(h.ltp)}</td>
           <td class="r neg"><b>−${money(h.unrealizedLoss)}</b></td>
         </tr>`)}</tbody>
       </table></div>
-      <div class="l-note gold mt-12"><${Icon} name="tips_and_updates" /><span>Booking up to <b>${money(harvest.totalHarvestableLoss)}</b> of losses could save roughly <b>${money(harvest.potentialTaxSaved)}</b> in equity capital gains tax.</span></div>`
-        : html`<${Empty} icon="celebration" title="No losing stock positions to harvest">All tracked holdings are currently in profit.<//>`}
+      <div class="l-note gold mt-12"><${Icon} name="tips_and_updates" /><span>Booking up to <b>${money(harvest.totalHarvestableLoss)}</b> of losses could save roughly <b>${money(harvest.potentialTaxSaved)}</b> in equity capital gains tax (20% on short-term, 12.5% on long-term gains offset).</span></div>`
+        : holdings.length
+          ? html`<${Empty} icon="celebration" title="No losing stock positions to harvest">All tracked holdings are currently in profit.<//>`
+          : html`<${Empty} icon="candlestick_chart" title="No stock holdings yet">Connect your broker in Artha → Stocks to see holdings you could book losses on before 31 March.<//>`}
+      ${sampleHoldings && html`<p class="xs muted mt-8">Sample holdings for the demo.</p>`}
     <//>
   </div>`;
 }
+
+const ADV_STATUS = { past: ['Past', ''], soon: ['Due soon', 'warn'], upcoming: ['Upcoming', 'pos'] };
 
 function AdvancePage() {
   const { res, adv, vdaLive } = useTaxModel();
@@ -208,13 +238,13 @@ function AdvancePage() {
     <${Card} title=${`Advance tax schedule (${adv.fyLabel})`} sub=${adv.required ? 'Required when net tax payable after TDS is ₹10,000 or more' : 'Net balance is under ₹10,000 — no advance tax instalments needed'}
       action=${html`<div class="row gap-8"><${Button} size="sm" variant="secondary" icon="print" onClick=${() => window.print()}>Print<//><${Button} size="sm" icon="download" onClick=${downloadCsv}>CA CSV<//></div>`}>
       <div class="l-tbl-wrap"><table class="l-tbl">
-        <thead><tr><th>Due date</th><th>Cumulative %</th><th class="r">Instalment</th><th class="r">Cumulative</th><th>Status</th></tr></thead>
+        <thead><tr><th>Due date</th><th class="hide-sm">Cumulative %</th><th class="r">Instalment</th><th class="r hide-sm">Cumulative</th><th>Status</th></tr></thead>
         <tbody>${adv.instalments.map((x) => html`<tr key=${x.id}>
-          <td><b>${x.label}</b> <span class="xs muted">(${x.date})</span></td>
-          <td>${Math.round(x.cumPct * 100)}%</td>
+          <td><b>${x.label}</b> <span class="xs muted">${x.date.slice(0, 4)}</span><div class="xs muted show-sm">${Math.round(x.cumPct * 100)}% by then</div></td>
+          <td class="hide-sm">${Math.round(x.cumPct * 100)}%</td>
           <td class="r"><b>${money(x.due)}</b></td>
-          <td class="r">${money(x.cumAmt)}</td>
-          <td><${Badge} tone=${x.status === 'soon' ? 'warn' : x.status === 'past' ? '' : 'pos'}>${x.status}<//></td>
+          <td class="r hide-sm">${money(x.cumAmt)}</td>
+          <td><${Badge} tone=${(ADV_STATUS[x.status] || ['', ''])[1]}>${(ADV_STATUS[x.status] || [x.status])[0]}<//></td>
         </tr>`)}</tbody>
       </table></div>
     <//>
@@ -233,7 +263,7 @@ mountLifeApp({
   id: 'tax',
   name: 'Tax',
   seed: seedTax,
-  disclaimer: 'Estimates based on FY 2025–26 / 2026–27 Indian Income Tax Act slabs (incl. Sec 115BBH VDA & post-2024 capital gains). Verify with a Chartered Accountant before filing.',
+  disclaimer: 'Estimates for a resident individual below 60, using FY 2025–26 / 2026–27 slabs (section numbers as in the Income-tax Act, 1961 — renumbered in the 2025 Act from FY 2026–27). Crypto futures may be taxed as business income rather than VDA. Verify with a Chartered Accountant before filing.',
   routes: [
     { path: '/', label: 'Regime compare', short: 'Regimes', icon: 'balance', title: 'Old vs New Tax Regime', sub: 'Side-by-side Indian tax calculation from your salary, stocks and crypto', page: RegimePage },
     { path: '/gains', label: 'Stocks & Crypto', short: 'Gains', icon: 'candlestick_chart', title: 'Capital gains & Crypto VDA', sub: '20% STCG, 12.5% LTCG, 30% VDA + tax-loss harvesting before 31 March', page: GainsPage },
@@ -249,7 +279,9 @@ mountLifeApp({
       return { today: todayStr(), comparison: cmp, vda, advance: advanceTaxSchedule(cmp.balanceDue, todayStr()) };
     },
     suggestions: (s) => {
-      const cmp = compareRegimes(s.data);
+      // Same inputs as the page (incl. synced crypto gains), so the chip never disagrees with the hero.
+      const fx = Number(((s.bridge.trade && s.bridge.trade.settings) || {}).fx_usd_inr) || 88;
+      const cmp = compareRegimes({ ...s.data, vdaGains: vdaTax((s.bridge.trade && s.bridge.trade.plans) || [], fx).taxableGains });
       return [{ title: `${cmp.recommended === 'new' ? 'New' : 'Old'} regime saves ${money(cmp.savings)}`, body: 'Ask why or how to optimise deductions', prompt: 'Should I pick Old or New regime?' }];
     },
     answer: (q, ctx) => {

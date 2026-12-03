@@ -9,7 +9,9 @@
 // It verifies the exchange behaviours the live-trading safety logic depends on: the USD wallet row,
 // position/order response shapes, how "order not found" is reported for client order ids (close
 // intents and unknown entries are released based on it), fill pagination and product metadata.
-// Exit code 0 = no failures. Run it on testnet first, then on prod with a read-only key.
+// Exit code 0 = no failures. Run it on testnet first, then on prod. Delta requires a key with Trading
+// permission for orders, positions and wallet reads (a read-only key fails those checks); preflight
+// itself still never sends a write.
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -29,7 +31,7 @@ async function main() {
   if (env.DELTA_ENV !== 'testnet' && env.DELTA_ENV !== 'prod') { console.error('Set DELTA_ENV to "testnet" or "prod".'); process.exit(2); }
   const apiKey = env.PREFLIGHT_DELTA_API_KEY || env.DELTA_API_KEY;
   const apiSecret = env.PREFLIGHT_DELTA_API_SECRET || env.DELTA_API_SECRET;
-  if (!apiKey || !apiSecret) { console.error('Set PREFLIGHT_DELTA_API_KEY and PREFLIGHT_DELTA_API_SECRET (a read-only key is enough).'); process.exit(2); }
+  if (!apiKey || !apiSecret) { console.error('Set PREFLIGHT_DELTA_API_KEY and PREFLIGHT_DELTA_API_SECRET (a key with Read + Trading permission; preflight never sends a write).'); process.exit(2); }
   let ip = null;
   try { ip = (await (await fetch('https://api.ipify.org', { signal: AbortSignal.timeout(5000) })).text()).trim(); } catch { /* offline */ }
   const delta = createDelta({ env: env.DELTA_ENV, apiKey, apiSecret });

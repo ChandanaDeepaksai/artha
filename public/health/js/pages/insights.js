@@ -67,7 +67,7 @@ function Tile({ icon, label, value, sub, delta }) {
 }
 
 function vsLast(cur, prev, { unit = '', dp = 0, good = 1, fmt } = {}) {
-  if (cur == null || prev == null) return null;
+  if (cur == null || prev == null || (!cur && !prev)) return null; // nothing either week: "same as last week" says nothing
   const d = cur - prev;
   if (Math.abs(d) < (dp ? 0.05 : 0.5)) return { text: 'same as last week', tone: '' };
   return { text: `${fmt ? fmt(d) : signed(d, dp, unit)} vs last week`, tone: good === 0 ? '' : Math.sign(d) === good ? 'pos' : 'neg' };
@@ -95,7 +95,7 @@ function Tiles({ rep, targets, profile }) {
     <${Tile} icon="directions_walk" label="Steps" value=${rep.avgSteps == null ? '—' : fmtNum(rep.avgSteps)}
       sub="average a day" delta=${vsLast(rep.avgSteps, prev.avgSteps, { good: 1 })} />
     <${Tile} icon="medication" label="Medicines" value=${rep.adherencePct == null ? '—' : `${rep.adherencePct}%`}
-      sub=${rep.adherencePct == null ? 'No medicines scheduled' : `of doses taken${rep.missedDoses ? ` · ${rep.missedDoses} missed` : ''}`} delta=${vsLast(rep.adherencePct, prev.adherencePct, { unit: '%', good: 1 })} />
+      sub=${rep.adherencePct == null ? 'No medicines scheduled' : `of doses taken${rep.missedDoses ? ` · ${rep.missedDoses} missed or skipped` : ''}`} delta=${vsLast(rep.adherencePct, prev.adherencePct, { unit: '%', good: 1 })} />
   </div>`;
 }
 

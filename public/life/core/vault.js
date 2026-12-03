@@ -24,20 +24,26 @@ export function classifyVault(items = [], todayIso = new Date().toISOString().sl
     overdue: enriched.filter((x) => x.urgency === 'overdue'),
     urgent: enriched.filter((x) => x.urgency === 'urgent'),
     soon: enriched.filter((x) => x.urgency === 'soon'),
-    annualPremiums: r0(enriched.filter((x) => x.category === 'insurance').reduce((a, x) => a + (Number(x.premium) || 0), 0)),
+    // Every saved premium counts — motor insurance is usually filed under Vehicle, not Insurance.
+    annualPremiums: r0(enriched.reduce((a, x) => a + (Number(x.premium) || 0), 0)),
   };
 }
+
+// Artha Money categories that are never a warranty-worthy purchase (stays, bills, food, EMIs, fees, transfers).
+const NON_ASSET_KEYS = new Set(['travel', 'rent', 'emi', 'insurance', 'bills', 'education', 'health', 'eating_out', 'groceries', 'transport', 'invest', 'cc_bill', 'atm', 'self', 'people', 'subscriptions', 'personal', 'entertainment']);
+const nonAssetCategoryIds = (categories) => new Set((categories || []).filter((c) => c && NON_ASSET_KEYS.has(c.key)).map((c) => c.id));
 
 /**
  * Scan Artha Money transactions for electronics / appliance purchases ≥ ₹5,000 not yet tracked in Vault.
  */
 const TECH_RE = /apple|croma|reliance digital|vijay sales|samsung|sony|lg|bosch|dyson|oneplus|dell|lenovo|hp store|macbook|iphone|ipad|airpods|laptop|tv|fridge|ac |washing machine|amazon|flipkart/i;
-export function spotWarrantyCandidates(transactions = [], existingItems = [], dismissedTxIds = []) {
+export function spotWarrantyCandidates(transactions = [], existingItems = [], dismissedTxIds = [], categories = []) {
   const seenTx = new Set([...(existingItems || []).map((x) => x.txId), ...(dismissedTxIds || [])].filter(Boolean));
   const seenNames = new Set((existingItems || []).map((x) => String(x.title || '').toLowerCase()));
+  const skipCats = nonAssetCategoryIds(categories);
   const out = [];
   for (const t of transactions || []) {
-    if (!t || t.type !== 'expense' || seenTx.has(t.id)) continue;
+    if (!t || t.type !== 'expense' || seenTx.has(t.id) || (t.category_id && skipCats.has(t.category_id))) continue;
     const amt = Number(t.amount) || 0;
     if (amt < 5000) continue;
     const note = t.note || t.notes || '';
@@ -53,12 +59,13 @@ export function spotWarrantyCandidates(transactions = [], existingItems = [], di
 }
 
 /** Other high-value purchases (≥ ₹8,000) from unrecognised stores so local electronics/furniture warranties aren't missed. */
-const NON_ASSET_RE = /rent|landlord|nobroker|emi|loan|insurance|tax|swiggy|zomato|makemytrip|indigo|air india|irctc|school|college|hospital|salary/i;
-export function spotOtherBigPurchases(transactions = [], existingItems = [], dismissedTxIds = []) {
+const NON_ASSET_RE = /rent|landlord|nobroker|emi|loan|insurance|tax|swiggy|zomato|makemytrip|indigo|air india|irctc|school|college|hospital|salary|airbnb|oyo|hotel|resort|booking\.com|goibibo|cleartrip|agoda|vistara|akasa|spicejet|uber|rapido|redbus|bigbasket|blinkit|zepto|instamart|dmart/i;
+export function spotOtherBigPurchases(transactions = [], existingItems = [], dismissedTxIds = [], categories = []) {
   const seenTx = new Set([...(existingItems || []).map((x) => x.txId), ...(dismissedTxIds || [])].filter(Boolean));
+  const skipCats = nonAssetCategoryIds(categories);
   const out = [];
   for (const t of transactions || []) {
-    if (!t || t.type !== 'expense' || seenTx.has(t.id)) continue;
+    if (!t || t.type !== 'expense' || seenTx.has(t.id) || (t.category_id && skipCats.has(t.category_id))) continue;
     const amt = Number(t.amount) || 0;
     if (amt < 8000) continue;
     const note = t.note || t.notes || '';

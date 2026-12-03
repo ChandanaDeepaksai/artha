@@ -9,7 +9,7 @@ import {
 } from '../kit.js';
 import { useH, today, addDays, weightTrend, adaptive, targetsNow, addBody, removeBody, toast, confirmH, openModal, closeModal } from '../store.js';
 import { weightStats } from '../core/weight.js';
-import { ACTIVITY } from '../core/nutrition.js';
+import { ACTIVITY, KCAL_PER_KG } from '../core/nutrition.js';
 
 const MINUS = '\u2212';
 const num = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -264,6 +264,9 @@ function TdeeCard() {
   }
   const [tone, label] = CONF[a.confidence] || CONF.low;
   const moved = Math.abs(a.trendChangeKg) < 0.05 ? 'stayed about the same' : `${a.trendChangeKg < 0 ? 'went down' : 'went up'} ${fmtKg(Math.abs(a.trendChangeKg))}`;
+  // Your own pace (Profile), with the same 25% cap as your calorie target — not a fixed 0.5 kg / 550 kcal.
+  const rate = Number(p.ratePerWeek) > 0 ? Number(p.ratePerWeek) : 0.5;
+  const cut = Math.round(Math.min((rate * KCAL_PER_KG) / 7, a.tdee * 0.25) / 10) * 10;
   return html`<${Card} title="Calories you really burn" sub="Worked out from your own weigh-ins and food log" action=${html`<${Badge} tone=${tone}>${label}<//>`}>
     <div data-test="bd-tdee">
       <div class="bd-tdee num">${fmtNum(a.tdee)}<small> kcal a day</small></div>
@@ -271,7 +274,7 @@ function TdeeCard() {
       <p class="small muted mt-8">Over the last ${a.days} days you ate about ${fmtNum(a.avgIntake)} kcal a day (food logged on ${a.loggedDays ?? '—'} days) and your weight ${moved}.
         ${formula ? ` The standard formula (age, height, weight and activity) guessed ${fmtNum(formula)} kcal.` : ''}</p>
       <p class="xs muted mt-8">${a.confidence !== 'low' ? 'Your daily calorie target now uses this number.' : 'Once this estimate firms up, your calorie target will use it.'}
-        ${p.goal === 'lose' ? ' To lose about 0.5 kg a week, eat roughly 550 kcal less than this.' : ''} It’s an estimate — log consistently and it gets sharper.</p>
+        ${p.goal === 'lose' ? ` To lose about ${fmtNum(rate, 2)} kg a week, eat roughly ${fmtNum(cut)} kcal less than this.` : ''} It’s an estimate — log consistently and it gets sharper.</p>
     </div>
   <//>`;
 }
@@ -386,6 +389,8 @@ export function WeightTodayCard() {
     setBusy(false);
   }
   const recent = pts.slice(-30).map((x) => x.trend);
+  // Placeholder: your last weigh-in, else the starting weight from your profile (not someone else's 70 kg).
+  const hint = st && st.latest ? fmtNum(st.latest.kg, 1) : Number(p.startKg) > 0 ? fmtNum(p.startKg, 1) : '70.0';
   return html`<${Card} title="Weight" class="bd-today-card" action=${html`<${CardLink} href="/body">Trend<//>`}>
     <div data-test="bd-today">
       ${todayRow ? html`<div class="row between gap-8">
@@ -394,7 +399,7 @@ export function WeightTodayCard() {
         </div>`
         : html`<label class="label" for="bd-quick">Step on the scale</label>
         <div class="row gap-8 mt-4">
-          <div class="f-in grow"><input id="bd-quick" class="input" inputmode="decimal" placeholder=${st && st.latest ? fmtNum(st.latest.kg, 1) : '70.0'} value=${kg}
+          <div class="f-in grow"><input id="bd-quick" class="input" inputmode="decimal" placeholder=${hint} value=${kg}
             aria-invalid=${!!err} data-test="bd-quick" onInput=${(e) => { setKg(e.currentTarget.value); setErr(''); }} onKeyDown=${(e) => { if (e.key === 'Enter') save(); }} /><span>kg</span></div>
           <${Button} loading=${busy} onClick=${save} data-test="bd-quick-save">Save<//>
         </div>

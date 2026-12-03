@@ -56,7 +56,7 @@ function sessionDelta(authed, shared) {
 export function createSupervisor({
   db, opener, deltaEnv, liveTrading = false, liveAllowlist = [], makeDelta, publicDelta, x = null, llm = null, notify = null,
   log = console, now = () => new Date(), pollSeconds = 10, appUrl = '', limits, maxSessions = 25, tickTimeoutMs = 30000,
-  publicIp = null, makeBot = createBot,
+  publicIp = null, makeBot = createBot, stage = null,
 }) {
   if (deltaEnv !== 'testnet' && deltaEnv !== 'prod') throw new Error('DELTA_ENV must be "testnet" or "prod" in multi-user mode');
   const allow = new Set((liveAllowlist || []).map((s) => String(s).trim()).filter(Boolean));
@@ -78,6 +78,8 @@ export function createSupervisor({
     if (/ip_not_whitelisted|ip not whitelisted/i.test(m)) {
       return `Delta rejected this trading server's IP address${publicIp ? ` (${publicIp})` : ''}. In Delta → API Management, whitelist ${publicIp || 'the trading server’s public IP'} for this key, then reconnect it.`;
     }
+    if (/SignatureExpired/i.test(m)) return 'Delta says the request signature expired: the trading server\'s clock is wrong. The operator must enable time sync (NTP) on the server; your key is probably fine.';
+    if (/UnauthorizedApiAccess|insufficient.?permission/i.test(m)) return 'This Delta key lacks the permission ARTHA needs. Create a key with Read + Trading permission (no withdrawals) and reconnect it.';
     if (/invalid_api_key|unauthori[sz]ed|signature|\b401\b/i.test(m)) return 'Delta rejected the API key or secret. Copy both exactly from Delta and reconnect.';
     if (e && e.code === 'vault_error') return m;
     return `The Delta check failed: ${m.slice(0, 200)}`;
@@ -129,7 +131,7 @@ export function createSupervisor({
     const liveAllowed = !!(liveTrading && usable && allow.has(userId));
     const bot = makeBot({
       db: createScopedDb(db, userId), delta: sessionDelta(authed, shared), x, llm, notify, userId, liveTrading: liveAllowed,
-      pollSeconds, log: userLog(userId), now, appUrl, limits,
+      pollSeconds, log: userLog(userId), now, appUrl, limits, stage,
     });
     return { userId, bot, key: sessionKey(cred, liveAllowed), liveAllowed, authed: usable, busy: false, started: false, failures: 0, backoffUntil: 0, retire: false };
   }

@@ -84,6 +84,16 @@ export function addDays(date, n) {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
+/** The day you set up Artha Health ('YYYY-MM-DD' in your timezone), or null for profiles saved before that was kept. */
+export function startedOn() {
+  const at = new Date((state.profile && state.profile.createdAt) || NaN);
+  if (Number.isNaN(at.getTime())) return null;
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: tz(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+  } catch {
+    return at.toISOString().slice(0, 10);
+  }
+}
 
 /** { [date]: { kcal, protein, carbs, fat, fiber, count } } from your food log. */
 export function intakeByDate() {

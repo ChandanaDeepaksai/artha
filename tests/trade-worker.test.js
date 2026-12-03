@@ -71,7 +71,7 @@ export function harness({ settings = {}, prices = { BTC: 59100, ETH: 1650, XRP: 
     async candles(...args) { return candles(...args); },
     async optionChain() { return chain; },
     async refreshProducts() { if (h.productsFail) throw new Error('products unavailable'); for (const m of Object.values(MARKETS)) m.verifiedEnv = 'testnet'; return MARKETS; },
-    async get(path) { return getOrder(path); },
+    async get(path, q) { return getOrder(path, q); },
     async post(path, body) { sent.push({ path, body }); return postOrder(path, body); },
   };
   const queue = [];

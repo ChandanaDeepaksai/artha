@@ -128,7 +128,7 @@ export function TransactionModal({ tx, preset = {} }) {
     const list = inRange(s.transactions, p.start, p.end).filter((t) => !tx || t.id !== tx.id);
     const spent = (summarize(list, byId(s.categories)).byCat.get(cat.id) || 0) + amount;
     const lim = Number(cat.monthly_limit);
-    return { spent, lim, ratio: spent / lim };
+    return { spent, lim, ratio: spent / lim, alertAt: (Number(cat.alert_at) || 80) / 100 };
   }, [f.type, cat, amount, f.date, s.transactions]);
 
   // "Always categorise": never for payment apps / UPI IDs, off by default for marketplaces (Amazon, Flipkart…).
@@ -259,8 +259,8 @@ export function TransactionModal({ tx, preset = {} }) {
 
       <${Field} label=${f.type === 'income' ? 'From (payer / source)' : f.type === 'transfer' ? 'Description' : 'Paid to (merchant / person)'} htmlFor="tx-merchant">
         <div class="input-group">
-          <${Icon} name=${f.type === 'income' ? 'person' : 'storefront'} />
-          <input id="tx-merchant" class="input" list="merchant-list" placeholder=${f.type === 'income' ? 'e.g. Acme Technologies' : 'e.g. Swiggy, BookMyShow, Amazon'} value=${f.merchant} onInput=${(e) => set({ merchant: e.currentTarget.value })} />
+          <${Icon} name=${f.type === 'income' ? 'person' : f.type === 'transfer' ? 'swap_horiz' : 'storefront'} />
+          <input id="tx-merchant" class="input" list="merchant-list" placeholder=${f.type === 'income' ? 'e.g. Acme Technologies' : f.type === 'transfer' ? 'e.g. Card bill, SIP, to savings' : 'e.g. Swiggy, BookMyShow, Amazon'} value=${f.merchant} onInput=${(e) => set({ merchant: e.currentTarget.value })} />
           <datalist id="merchant-list">${merchants.map((m) => html`<option value=${m} />`)}</datalist>
         </div>
       <//>
@@ -295,8 +295,8 @@ export function TransactionModal({ tx, preset = {} }) {
       </div>` : policy.why && cat && f.type !== 'transfer' ? html`<div class="xs muted row gap-6 start" data-test="remember-why"><${Icon} name="info" size=${16} /><span>${policy.why}</span></div>` : null}
       ${cardSideSaved && html`<div class="callout info"><${Icon} name="info" /><span>The card’s own “payment received” SMS is already saved, so leave <b>To account</b> empty — otherwise this payment counts twice on the card.</span></div>`}
 
-      ${impact && html`<div class=${cx('callout', impact.ratio >= 1 ? 'neg' : impact.ratio >= (Number(cat.alert_at) || 80) / 100 ? 'warn' : 'pos')}>
-        <${Icon} name=${impact.ratio >= 1 ? 'error' : impact.ratio >= 0.8 ? 'warning' : 'check_circle'} fill />
+      ${impact && html`<div class=${cx('callout', impact.ratio >= 1 ? 'neg' : impact.ratio >= impact.alertAt ? 'warn' : 'pos')}>
+        <${Icon} name=${impact.ratio >= 1 ? 'error' : impact.ratio >= impact.alertAt ? 'warning' : 'check_circle'} fill />
         <span>${impact.ratio >= 1
           ? html`This takes <b>${cat.name}</b> to ${money(impact.spent)} — <b>${pct(impact.ratio)}</b> of your ${money(impact.lim)} budget.${cat.is_restricted ? ' This category is on your cut-back watchlist — sure about this one?' : ''}`
           : html`<b>${cat.name}</b> will be at ${money(impact.spent)} of ${money(impact.lim)} (${pct(impact.ratio)}).`}</span>
