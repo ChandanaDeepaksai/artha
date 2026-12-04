@@ -95,7 +95,9 @@ function config(env) {
   const anonKey = clean(env.SUPABASE_ANON_KEY || env.NEXT_PUBLIC_SUPABASE_ANON_KEY || env.SUPABASE_PUBLISHABLE_KEY || env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
   const serviceKey = clean(env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SECRET_KEY);
   const publicKey = String(env.TRADE_KEYS_PUBLIC_KEY || '');
-  return { url, anonKey, serviceKey, publicKey };
+  const rawIp = clean(env.TRADE_WORKER_IP);
+  const workerIp = /^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9a-fA-F:]{3,45}$/.test(rawIp) ? rawIp : '';
+  return { url, anonKey, serviceKey, publicKey, workerIp };
 }
 
 export function createTradeKeysHandler({ fetchImpl, env, now = Date.now } = {}) {
@@ -157,7 +159,7 @@ export function createTradeKeysHandler({ fetchImpl, env, now = Date.now } = {}) 
         await limit(`trade-keys:read:${userId}`, LIMITS.read);
         const q = (req && req.query) || {};
         const wantsKey = q.public_key != null || /[?&]public_key=/.test(String((req && req.url) || ''));
-        if (wantsKey) return send(res, 200, { kid: await currentKid(cfg.publicKey), public_key: cfg.publicKey.replace(/\\n/g, '\n') });
+        if (wantsKey) return send(res, 200, { kid: await currentKid(cfg.publicKey), public_key: cfg.publicKey.replace(/\\n/g, '\n'), ...(cfg.workerIp ? { worker_ip: cfg.workerIp } : {}) });
         const rows = await admin(`trade_credentials?user_id=eq.${userId}&select=env,key_last4,status,last_error,verified_at,updated_at`);
         const row = Array.isArray(rows) ? rows[0] : null;
         if (!row) return send(res, 200, { connected: false });
@@ -173,7 +175,7 @@ export function createTradeKeysHandler({ fetchImpl, env, now = Date.now } = {}) 
       const at = new Date(now()).toISOString();
 
       if (action === 'connect') {
-        if (body.api_key != null || body.api_secret != null) {
+        if (body.api_key != null || body.api_secret != null || body.x_bearer != null || body.llm_api_key != null || body.telegram_bot_token != null) {
           return send(res, 400, { error: 'Send the key sealed by the Setup page, never in plain text. Reload the page and try again.' });
         }
         const exEnv = body.env;

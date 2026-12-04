@@ -144,27 +144,27 @@ export default function Bot() {
   const liveReady = statuses.live_enabled;
   const bare = protectionAlert(s);
   return html`<div class=${dirty ? 'has-save' : ''}>
-    <div class="page-head"><div><h1 class="page-title">Autopilot</h1><p class="page-sub">How the bot reads your sources, sizes trades and protects your account.</p></div></div>
+    <div class="page-head"><div><h1 class="page-title">Autopilot</h1><p class="page-sub">Trade automation, risk rules, options protection and optional X sources.</p></div></div>
     <div class="grid">
       <div class="s7 stack">
         <${Panel} title="Controls" icon="smart_toy">
           <div class="panel-body pilot">
-            <div class="pilot-row"><div><b>Read posts & manage trades</b><span class="xs muted">${demo ? 'Demo feed with sample posts' : 'Artha checks your X sources every few seconds'}</span></div><${Toggle} checked=${st.bot_enabled} onChange=${(v) => now({ bot_enabled: v }, v ? 'Autopilot is watching' : 'Autopilot paused')} /></div>
+            <div class="pilot-row"><div><b>Manage trades & optional X posts</b><span class="xs muted">${demo ? 'Demo feed with sample posts' : 'Runs trade management, alerts and any connected X sources'}</span></div><${Toggle} checked=${st.bot_enabled} onChange=${(v) => now({ bot_enabled: v }, v ? 'Autopilot is watching' : 'Autopilot paused')} /></div>
             <div class="pilot-row"><div><b>Automatic trading permission</b><span class="xs muted">When enabled, only sources marked Auto-trade can execute qualifying plans automatically. Otherwise, ask you before each trade.</span></div><${Seg} options=${[{ value: true, label: 'Auto-execute', icon: 'bolt' }, { value: false, label: 'Ask me first', icon: 'pan_tool' }]} value=${!!st.auto_execute} onChange=${(v) => now({ auto_execute: v }, v ? 'Plans will execute automatically' : 'Plans will wait for your approval')} /></div>
             <div class="pilot-row"><div><b>Trading mode</b><span class="xs muted">Paper = live prices, simulated fills. Live = real orders on Delta.</span></div><${Seg} class="modes" options=${[{ value: 'paper', label: 'Paper', class: 'm-paper' }, { value: 'live', label: 'Live', class: 'm-live' }]} value=${st.mode || 'paper'} onChange=${setMode} /></div>
             <div class="pilot-row"><div><b>Kill switch</b><span class="xs muted">Closes ARTHA’s trades and blocks new ones until released · your own Delta positions are not touched</span></div><button class=${`kill ${st.kill_switch ? 'on' : ''}`} onClick=${kill}><${Icon} name="power_settings_new" />${st.kill_switch ? 'HALTED — release' : 'KILL SWITCH'}</button></div>
           </div>
           <div class="panel-body" style="padding-top:0">
             ${st.mode === 'live'
-              ? html`<div class=${`callout ${liveReady ? 'bad' : 'warn'}`}><${Icon} name=${liveReady ? 'local_fire_department' : 'lock'} /><span>${liveReady ? `LIVE: the autopilot is connected to Delta (${statuses.delta_env === 'testnet' ? 'demo account' : 'real account'}) and will send real orders.` : 'Live mode is selected, but live trading isn’t enabled on the autopilot server yet (see Setup → “Real-money orders stay off by default”). Nothing real will be placed.'}${liveReady && statuses.live_stage === 'canary' && statuses.caps ? ` Canary stage: at most ${statuses.caps.maxPositions} position, $${statuses.caps.maxNotionalUsd} per trade, ${statuses.caps.maxLeverage}x, ${statuses.caps.maxRiskPct}% risk and ${statuses.caps.maxDailyLossPct}% daily loss — whatever these settings say.` : ''}</span></div>`
+              ? html`<div class=${`callout ${liveReady ? 'bad' : 'warn'}`}><${Icon} name=${liveReady ? 'local_fire_department' : 'lock'} /><span>${liveReady ? `LIVE: the autopilot is connected to Delta (${statuses.delta_env === 'testnet' ? 'demo account' : 'real account'}) and will send real orders.` : 'Live mode is selected, but live trading isn’t enabled on the autopilot server yet (see Setup → Self-hosting & server setup). Nothing real will be placed.'}${liveReady && statuses.live_stage === 'canary' && statuses.caps ? ` Canary stage: at most ${statuses.caps.maxPositions} position, $${statuses.caps.maxNotionalUsd} per trade, ${statuses.caps.maxLeverage}x, ${statuses.caps.maxRiskPct}% risk and ${statuses.caps.maxDailyLossPct}% daily loss — whatever these settings say.` : ''}</span></div>`
               : html`<div class="callout gold"><${Icon} name="verified_user" /><span>Paper mode — every decision is simulated against live Delta prices. Run it for a few weeks and check Performance before going live.</span></div>`}
             ${bare && html`<div class="callout bad mt-8" data-test="unprotected"><${Icon} name="gpp_maybe" /><span><b>No stop-loss on Delta</b> for ${bare.list}. ${bare.action}</span></div>`}
           </div>
         <//>
         <${Panel} title="How every post is handled" icon="account_tree"><div class="panel-body"><${Flow} /></div><//>
-        <${Panel} title="Sources on X" icon="group" action=${html`<${Button} size="xs" icon="add" onClick=${() => setDraft((d) => ({ ...d, sources: [...d.sources, { handle: '', enabled: true, auto: false, weight: 1 }] }))}>Add<//>`}>
+        <${Panel} title="Sources on X (optional)" icon="group" action=${html`<${Button} size="xs" icon="add" onClick=${() => setDraft((d) => ({ ...d, sources: [...d.sources, { handle: '', enabled: true, auto: false, weight: 1 }] }))}>Add<//>`}>
           <div class="panel-body col gap-8">
-            ${draft.sources.length === 0 && html`<p class="small text2">No accounts yet. Tap <b>Add</b> and type the X handle of each trader whose posts you want Artha to read.</p>`}
+            ${draft.sources.length === 0 && html`<p class="small text2">No X accounts added (optional). Manual trading, risk checks, options hedges and price alerts all work without X. Tap <b>Add</b> only if you want Artha to read posts from X.</p>`}
             ${draft.sources.map((x, i) => html`<div class="src-edit" key=${i}>
               <div class="grow col gap-4"><div class="ig"><span class="prefix">@</span><input class="input mono" value=${x.handle} placeholder="handle" aria-invalid=${!!srcErr[i]} onInput=${(e) => { setSrc(i, { handle: e.currentTarget.value }); if (srcErr[i]) setSrcErr((m) => ({ ...m, [i]: '' })); }} aria-label="X handle" /></div>${srcErr[i] && html`<span class="field-error" role="alert">${srcErr[i]}</span>`}</div>
               <${Toggle} checked=${x.enabled !== false} onChange=${(v) => setSrc(i, { enabled: v })} label="Read" />

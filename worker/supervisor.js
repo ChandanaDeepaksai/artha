@@ -15,6 +15,9 @@
 // Otherwise the session still reconciles the account read-only, but never sends an order.
 import { createBot } from './bot.js';
 import { createScopedDb } from './lib/scoped-db.js';
+import { createX } from './lib/x.js';
+import { createLlm } from './lib/llm.js';
+import { createNotifier } from './lib/notify.js';
 
 const REFRESH_MS = 15000;
 
@@ -55,6 +58,7 @@ function sessionDelta(authed, shared) {
 
 export function createSupervisor({
   db, opener, deltaEnv, liveTrading = false, liveAllowlist = [], makeDelta, publicDelta, x = null, llm = null, notify = null,
+  makeX = createX, makeLlm = createLlm, makeNotify = createNotifier, llmBaseUrl = 'https://generativelanguage.googleapis.com/v1beta/openai', llmModel = undefined,
   log = console, now = () => new Date(), pollSeconds = 10, appUrl = '', limits, maxSessions = 25, tickTimeoutMs = 30000,
   publicIp = null, makeBot = createBot, stage = null,
 }) {
@@ -115,9 +119,15 @@ export function createSupervisor({
   async function buildSession(userId, cred) {
     const usable = !!(cred && cred.status === 'verified' && cred.env === deltaEnv);
     let authed = publicDelta;
+    let sessionX = x;
+    let sessionLlm = llm;
+    let sessionNotify = notify;
     if (usable) {
       const creds = await opener.open(cred.sealed, { userId, env: cred.env, keyLast4: cred.key_last4 });
       authed = makeDelta({ env: cred.env, apiKey: creds.apiKey, apiSecret: creds.apiSecret });
+      if (creds.xBearer) sessionX = makeX({ bearer: creds.xBearer });
+      if (creds.llmApiKey) sessionLlm = makeLlm({ baseUrl: llmBaseUrl, apiKey: creds.llmApiKey, model: llmModel });
+      if (creds.telegramBotToken) sessionNotify = makeNotify({ token: creds.telegramBotToken });
       if (cred.kid !== opener.currentKid) {
         // Key rotation: re-seal with the current vault key so the previous key can be retired.
         try {
@@ -130,8 +140,8 @@ export function createSupervisor({
     }
     const liveAllowed = !!(liveTrading && usable && allow.has(userId));
     const bot = makeBot({
-      db: createScopedDb(db, userId), delta: sessionDelta(authed, shared), x, llm, notify, userId, liveTrading: liveAllowed,
-      pollSeconds, log: userLog(userId), now, appUrl, limits, stage,
+      db: createScopedDb(db, userId), delta: sessionDelta(authed, shared), x: sessionX, llm: sessionLlm, notify: sessionNotify, userId, liveTrading: liveAllowed,
+      pollSeconds, log: userLog(userId), now, appUrl, limits, stage, publicIp,
     });
     return { userId, bot, key: sessionKey(cred, liveAllowed), liveAllowed, authed: usable, busy: false, started: false, failures: 0, backoffUntil: 0, retire: false };
   }

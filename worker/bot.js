@@ -36,7 +36,7 @@ export const CLOCK_CHECK_MS = 10 * 60000;
 const CLOCK_RETRY_MS = 60000;
 const CLOCK_ALERT_REPEAT_MS = 60 * 60000;
 
-export function createBot({ db, delta, x, llm, notify, userId, liveTrading = false, pollSeconds = 10, log = console, now = () => new Date(), appUrl = '', fetchImpl = (...a) => fetch(...a), limits = HARD_LIMIT_DEFAULTS, stage = null }) {
+export function createBot({ db, delta, x, llm, notify, userId, liveTrading = false, pollSeconds = 10, log = console, now = () => new Date(), appUrl = '', fetchImpl = (...a) => fetch(...a), limits = HARD_LIMIT_DEFAULTS, stage = null, publicIp = null }) {
   const live = createLive(delta, { log, now });
   let settings = null;
   let plans = [];
@@ -792,10 +792,11 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
   }
 
   async function pollTweets() {
-    if (!x || !x.configured) { setStatus('x', false, 'X_BEARER_TOKEN not set on the worker'); return; }
+    // X (Twitter) is optional: without a token or accounts, manual trading, risk checks, options and alerts run normally.
+    if (!x || !x.configured) { setStatus('x', null, 'Optional — not connected'); return; }
     if (Date.now() < xBackoffUntil) return;
     const handles = (settings.sources || []).filter((s) => s.enabled !== false).map((s) => s.handle);
-    if (!handles.length) { setStatus('x', false, 'No sources enabled'); return; }
+    if (!handles.length) { setStatus('x', null, 'Optional — no X accounts added'); return; }
     try {
       const { tweets, newestId } = await x.recentFromUsers(handles, sinceId ? { sinceId } : { startTime });
       for (const t of tweets) await handleTweet(t);
@@ -1074,6 +1075,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
       statuses: {
         ...statuses, prices: { ...prices }, price_at: { ...priceAt }, live_enabled: !!(liveTrading && delta.authed), delta_env: delta.env,
         live_stage: stage, caps: limits, protection: protection.map((r) => ({ symbol: r.symbol, side: r.side, protected: r.protected })),
+        ...(publicIp ? { worker_ip: publicIp } : {}),
       },
       x_since_id: sinceId, updated_at: iso(),
     }, { upsert: true, onConflict: 'user_id' });
@@ -1256,7 +1258,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (t - timers.alerts >= 60000) { timers.alerts = t; try { await alertsTick(); } catch (e) { log.warn(`alerts failed: ${e.message}`); } }
     if (t - timers.news >= 5 * 60000) { timers.news = t; await newsTick(); }
     if (settings.bot_enabled && t - timers.poll >= pollSeconds * 1000) { timers.poll = t; await pollTweets(); }
-    if (!settings.bot_enabled) setStatus('x', !!(x && x.configured), x && x.configured ? 'Bot paused — not reading tweets' : 'X_BEARER_TOKEN not set on the worker');
+    if (!settings.bot_enabled) setStatus('x', null, x && x.configured ? 'Paused — not reading posts' : 'Optional — not connected');
     if (t - timers.sync >= 5000) {
       timers.sync = t;
       // Live positions are reconciled (and protected) even if the account was switched to paper mode.

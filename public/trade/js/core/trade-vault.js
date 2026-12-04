@@ -70,12 +70,16 @@ async function publicFromPrivate(privateKey) {
   return subtle().importKey('jwk', { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: 'RSA-OAEP-256', ext: true }, RSA, true, ['encrypt']);
 }
 
-async function sealWith(publicKey, kid, { apiKey, apiSecret }, { userId, env }) {
+async function sealWith(publicKey, kid, { apiKey, apiSecret, xBearer, llmApiKey, telegramBotToken }, { userId, env }) {
   if (!userId || !env) throw new VaultError('A user id and exchange environment are required to seal credentials');
   const dataKey = await subtle().generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
   const raw = await subtle().exportKey('raw', dataKey);
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const ct = await subtle().encrypt({ name: 'AES-GCM', iv, additionalData: utf8.encode(credentialAad(userId, env)) }, dataKey, utf8.encode(JSON.stringify({ k: apiKey, s: apiSecret })));
+  const payload = { k: apiKey, s: apiSecret };
+  if (xBearer) payload.x = xBearer;
+  if (llmApiKey) payload.l = llmApiKey;
+  if (telegramBotToken) payload.t = telegramBotToken;
+  const ct = await subtle().encrypt({ name: 'AES-GCM', iv, additionalData: utf8.encode(credentialAad(userId, env)) }, dataKey, utf8.encode(JSON.stringify(payload)));
   const wk = await subtle().encrypt({ name: 'RSA-OAEP' }, publicKey, raw);
   return { v: 1, alg: VAULT_ALG, kid, wk: b64(wk), iv: b64(iv), ct: b64(ct) };
 }
@@ -120,7 +124,11 @@ export async function createOpener(privateKeyPems) {
       try { obj = JSON.parse(fromUtf8.decode(plain)); } catch { obj = null; }
       if (!obj || typeof obj.k !== 'string' || typeof obj.s !== 'string' || !obj.k || !obj.s) throw new VaultError('The stored API key payload is invalid');
       if (expectLast4 != null && obj.k.slice(-4) !== expectLast4) throw new VaultError('The stored API key does not match its recorded last four characters; reconnect it');
-      return { apiKey: obj.k, apiSecret: obj.s };
+      const out = { apiKey: obj.k, apiSecret: obj.s };
+      if (typeof obj.x === 'string' && obj.x) out.xBearer = obj.x;
+      if (typeof obj.l === 'string' && obj.l) out.llmApiKey = obj.l;
+      if (typeof obj.t === 'string' && obj.t) out.telegramBotToken = obj.t;
+      return out;
     },
     /** Re-seal with the current key (used to migrate credentials after a key rotation). */
     async reseal(creds, binding) {
@@ -161,13 +169,25 @@ export function validateSealedBox(sealed, expectedKid) {
 /** Never show more than the last four characters of an API key. */
 export const keyLast4 = (apiKey) => String(apiKey || '').slice(-4);
 
-/** Validate a credential submission. Returns { ok, error?, value? }. Never echoes the secret. */
-export function validateCredentialInput({ env, api_key: apiKey, api_secret: apiSecret } = {}) {
+/** Validate a credential submission (Delta required; X, AI and Telegram optional). Returns { ok, error?, value? }. Never echoes secrets. */
+export function validateCredentialInput({ env, api_key: apiKey, api_secret: apiSecret, x_bearer: xBearer, llm_api_key: llmApiKey, telegram_bot_token: telegramBotToken } = {}) {
   const key = typeof apiKey === 'string' ? apiKey.trim() : '';
   const secret = typeof apiSecret === 'string' ? apiSecret.trim() : '';
   if (env !== 'testnet' && env !== 'prod') return { ok: false, error: 'Choose the Delta environment: testnet (demo) or prod (real money).' };
   if (!/^[\x21-\x7e]{8,256}$/.test(key)) return { ok: false, error: 'The API key looks wrong — paste the key exactly as Delta shows it.' };
   if (!/^[\x21-\x7e]{16,512}$/.test(secret)) return { ok: false, error: 'The API secret looks wrong — paste the secret exactly as Delta shows it.' };
   if (key === secret) return { ok: false, error: 'The API key and secret must be different.' };
-  return { ok: true, value: { env, apiKey: key, apiSecret: secret } };
+  const value = { env, apiKey: key, apiSecret: secret };
+  const optional = [
+    ['xBearer', xBearer, 'The X (Twitter) bearer token looks wrong — paste it without spaces, or leave it blank.'],
+    ['llmApiKey', llmApiKey, 'The AI API key looks wrong — paste it without spaces, or leave it blank.'],
+    ['telegramBotToken', telegramBotToken, 'The Telegram bot token looks wrong — paste it without spaces, or leave it blank.'],
+  ];
+  for (const [field, raw, err] of optional) {
+    const v = typeof raw === 'string' ? raw.trim() : '';
+    if (!v) continue;
+    if (!/^[\x21-\x7e]{8,512}$/.test(v)) return { ok: false, error: err };
+    value[field] = v;
+  }
+  return { ok: true, value };
 }
