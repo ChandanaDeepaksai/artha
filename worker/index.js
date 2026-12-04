@@ -97,14 +97,15 @@ async function main() {
     const supervisor = createSupervisor({
       db, opener, deltaEnv: env.DELTA_ENV, liveTrading, liveAllowlist: allowlist, stage,
       makeDelta: (o) => createDelta(o), publicDelta: createDelta({ env: env.DELTA_ENV }),
-      x, llm, notify, log, pollSeconds, appUrl: env.APP_URL || '', limits,
+      x, llm, notify, llmBaseUrl: env.LLM_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai', llmModel: env.LLM_MODEL,
+      log, pollSeconds, appUrl: env.APP_URL || '', limits,
       maxSessions: Math.max(1, Number(env.MAX_SESSIONS) || 25), publicIp: ip,
     });
     log.info(`Artha Trade worker ${WORKER_VERSION} · MULTI-USER · Delta ${env.DELTA_ENV} · vault key ${opener.currentKid} · live orders ${liveTrading ? `ENABLED for ${allowlist.length} allow-listed user(s)` : 'disabled'} · stage ${stage} · caps ${JSON.stringify(limits)}`);
     loop = () => supervisor.tick();
   } else {
     const delta = createDelta({ env: deltaEnvName, apiKey: env.DELTA_API_KEY, apiSecret: env.DELTA_API_SECRET });
-    const bot = createBot({ db, delta, x, llm, notify, userId: env.TRADE_USER_ID, liveTrading, pollSeconds, log, appUrl: env.APP_URL || '', limits, stage });
+    const bot = createBot({ db, delta, x, llm, notify, userId: env.TRADE_USER_ID, liveTrading, pollSeconds, log, appUrl: env.APP_URL || '', limits, stage, publicIp: ip });
     log.info(`Artha Trade worker ${WORKER_VERSION} · single account (private use only) · Delta ${delta.env} · live orders ${liveTrading ? 'ENABLED' : 'disabled'} · stage ${stage} · caps ${JSON.stringify(limits)} · X ${x.configured ? 'on' : 'off'} · AI ${llm.configured ? llm.model : 'off'}`);
     let started = false;
     loop = async () => {

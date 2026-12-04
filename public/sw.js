@@ -1,5 +1,5 @@
 // Artha service worker: network-first with an offline fallback to the last good copy.
-const CACHE = 'artha-v5';
+const CACHE = 'artha-v6';
 const SHELL = ['./', './index.html', './css/app.css', './js/main.js', './manifest.webmanifest', './icons/icon.svg'];
 const SUB_APPS = ['trade', 'health', 'split', 'tax', 'vault', 'focus', 'travel', 'home'];
 

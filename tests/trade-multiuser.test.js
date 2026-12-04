@@ -7,6 +7,7 @@ import { createTradeKeysHandler } from '../api/trade-keys.js';
 import { createScopedDb } from '../worker/lib/scoped-db.js';
 import { createSupervisor, createSharedMarket } from '../worker/supervisor.js';
 import { createBot } from '../worker/bot.js';
+import { createX } from '../worker/lib/x.js';
 import { fakeDb } from './trade-worker.test.js';
 
 const U1 = '11111111-1111-4111-8111-111111111111';
@@ -413,6 +414,95 @@ const tests = [
     const states = f.db.tables.trade_state || [];
     eq(states.map((s) => s.user_id).sort(), [U1, U2, U3]);
     ok(states.every((s) => s.heartbeat_at), 'each user has a heartbeat');
+  } },
+
+  // ---------------------------------------------------------------- optional X / AI / Telegram APIs
+  { name: 'vault: optional X, AI and Telegram keys round-trip inside the sealed box and stay omitted when blank', async fn() {
+    const [k1] = await vaultKeys();
+    const opener = await createOpener([k1.privateKeyPem]);
+    const XTOK = 'AAAA-optional-x-bearer-token-123456';
+    const LTOK = 'AIzaSy-optional-llm-key-987654';
+    const TTOK = '123456:ABC-optional-telegram-token';
+    const vBlank = validateCredentialInput({ env: 'testnet', api_key: KEY1, api_secret: SECRET1, x_bearer: '   ', llm_api_key: '', telegram_bot_token: '' });
+    eq(vBlank, { ok: true, value: { env: 'testnet', apiKey: KEY1, apiSecret: SECRET1 } }, 'blank optional tokens are cleanly omitted');
+    const vBad = validateCredentialInput({ env: 'testnet', api_key: KEY1, api_secret: SECRET1, x_bearer: 'bad token with spaces' });
+    eq(vBad.ok, false);
+    ok(!vBad.error.includes('bad token'), 'validation error never echoes optional token');
+    const vFull = validateCredentialInput({ env: 'testnet', api_key: KEY1, api_secret: SECRET1, x_bearer: XTOK, llm_api_key: LTOK, telegram_bot_token: TTOK });
+    eq(vFull, { ok: true, value: { env: 'testnet', apiKey: KEY1, apiSecret: SECRET1, xBearer: XTOK, llmApiKey: LTOK, telegramBotToken: TTOK } });
+    const box = await sealCredentials(vFull.value, k1.publicKeyPem, { userId: U1, env: 'testnet' });
+    eq(await opener.open(box, { userId: U1, env: 'testnet' }), { apiKey: KEY1, apiSecret: SECRET1, xBearer: XTOK, llmApiKey: LTOK, telegramBotToken: TTOK });
+  } },
+  { name: 'keys API: rejects plaintext optional API tokens and exposes configured worker_ip on ?public_key=1', async fn() {
+    const [k1] = await vaultKeys();
+    const sb = fakeSupabase();
+    const h = createTradeKeysHandler({ fetchImpl: sb.fetchImpl, env: { ...apiEnv(k1.publicKeyPem), TRADE_WORKER_IP: '203.0.113.42' } });
+    const pk = await call(h, { token: 'tok-u1', query: { public_key: '1' } });
+    eq(pk.statusCode, 200);
+    eq(pk.json.worker_ip, '203.0.113.42');
+    const good = await connectBody(k1.publicKeyPem);
+    for (const badField of [{ x_bearer: 'AAAA-plain-x' }, { llm_api_key: 'AIza-plain-llm' }, { telegram_bot_token: '123:plain-tg' }]) {
+      const r = await call(h, { method: 'POST', token: 'tok-u1', body: { ...good, ...badField } });
+      eq(r.statusCode, 400, `plaintext ${Object.keys(badField)[0]} refused`);
+    }
+    const hBadIp = createTradeKeysHandler({ fetchImpl: sb.fetchImpl, env: { ...apiEnv(k1.publicKeyPem), TRADE_WORKER_IP: 'not an ip; rm -rf' } });
+    eq((await call(hBadIp, { token: 'tok-u1', query: { public_key: '1' } })).json.worker_ip, undefined, 'invalid worker IP is ignored');
+  } },
+  { name: 'supervisor: uses per-user sealed optional X/AI/Telegram keys when provided and falls back cleanly when omitted', async fn() {
+    const [k1] = await vaultKeys();
+    const opener = await createOpener([k1.privateKeyPem]);
+    const db = fakeDb();
+    db.tables.trade_settings = [U1, U2].map((user_id) => ({ user_id, mode: 'paper', updated_at: '2026-11-28T00:00:00Z' }));
+    db.tables.trade_credentials = [
+      { user_id: U1, env: 'testnet', key_last4: KEY1.slice(-4), sealed: await sealCredentials({ apiKey: KEY1, apiSecret: SECRET1, xBearer: 'X-USER-1-TOKEN', llmApiKey: 'LLM-USER-1-KEY', telegramBotToken: 'TG-USER-1-TOKEN' }, k1.publicKeyPem, { userId: U1, env: 'testnet' }), kid: k1.kid, status: 'verified', updated_at: 'a' },
+      { user_id: U2, env: 'testnet', key_last4: KEY2.slice(-4), sealed: await sealCredentials({ apiKey: KEY2, apiSecret: SECRET2 }, k1.publicKeyPem, { userId: U2, env: 'testnet' }), kid: k1.kid, status: 'verified', updated_at: 'b' },
+    ];
+    const madeBots = [];
+    const defaultX = { tag: 'default-x', configured: false };
+    const defaultLlm = { tag: 'default-llm', configured: false };
+    const defaultNotify = { tag: 'default-tg', configured: false };
+    const sup = createSupervisor({
+      db, opener, deltaEnv: 'testnet', makeDelta: fakeDeltaFactory().make, publicDelta: publicDeltaFake(),
+      x: defaultX, llm: defaultLlm, notify: defaultNotify,
+      makeX: ({ bearer }) => ({ tag: `x:${bearer}`, configured: !!bearer }),
+      makeLlm: ({ apiKey }) => ({ tag: `llm:${apiKey}`, configured: !!apiKey }),
+      makeNotify: ({ token }) => ({ tag: `tg:${token}`, configured: !!token }),
+      publicIp: '198.51.100.7', log: quiet, now: () => new Date(T0),
+      makeBot: (opts) => { madeBots.push(opts); return { async start() {}, async tick() {} }; },
+    });
+    await sup.refresh();
+    const b1 = madeBots.find((b) => b.userId === U1);
+    const b2 = madeBots.find((b) => b.userId === U2);
+    eq([b1.x.tag, b1.llm.tag, b1.notify.tag, b1.publicIp], ['x:X-USER-1-TOKEN', 'llm:LLM-USER-1-KEY', 'tg:TG-USER-1-TOKEN', '198.51.100.7']);
+    eq([b2.x.tag, b2.llm.tag, b2.notify.tag, b2.publicIp], ['default-x', 'default-llm', 'default-tg', '198.51.100.7']);
+  } },
+  { name: 'bot without X API: runs normally with bot_enabled=true, never marks X as a red error, and executes trades cleanly', async fn() {
+    for (const xClient of [null, createX({ bearer: '' })]) {
+      const db = fakeDb();
+      db.tables.trade_settings = [{
+        user_id: U1, bot_enabled: true, mode: 'paper', auto_execute: false, kill_switch: false,
+        sources: [{ handle: 'some_trader', enabled: true, auto: false }],
+        risk: {}, hedge: { enabled: false }, paper_equity: 10000, paper_start_equity: 10000,
+      }];
+      let clock = T0;
+      const bot = createBot({
+        db: createScopedDb(db, U1), delta: publicDeltaFake(), x: xClient, llm: null, notify: null,
+        userId: U1, publicIp: '198.51.100.7', log: quiet, now: () => new Date(clock),
+      });
+      await bot.start();
+      db.tables.trade_commands = [
+        { id: 'c1', user_id: U1, type: 'place_order', status: 'pending', created_at: new Date(T0).toISOString(), payload: { asset: 'BTC', side: 'long', entry_type: 'market', stop_loss: 58000, take_profits: [61000], leverage: 5 } },
+        { id: 'c2', user_id: U1, type: 'test_connections', status: 'pending', created_at: new Date(T0 + 1).toISOString(), payload: {} },
+      ];
+      for (let i = 0; i < 3; i++) { clock += 6000; await bot.tick(); }
+      const st = db.tables.trade_state[0].statuses;
+      eq(st.x.ok, null, 'missing X token stays neutral (null), never false');
+      ok(/Optional/i.test(st.x.message), st.x.message);
+      eq(st.worker_ip, '198.51.100.7', 'worker reports static IP in status');
+      eq(db.tables.trade_commands.map((c) => c.status), ['done', 'done'], 'manual order + connection test succeed without X');
+      eq(db.tables.trade_commands[1].result.x, 'not configured');
+      eq(db.tables.trade_plans.length, 1, 'manual order created a plan without X');
+    }
   } },
 ];
 

@@ -115,7 +115,7 @@ function Sources({ stats }) {
         </div>
         <div class="right"><${Pnl} value=${g.pnl} dp=${0} /><div class="xs muted">${g.trades} trades · ${Math.round(g.winRate * 100)}% win</div></div>
       </div>`;
-    }) : html`<${Empty} icon="person_add" title="No sources">Add X accounts in Autopilot.<//>`}
+    }) : html`<${Empty} icon="person_add" title="No X sources (optional)">X accounts are optional. Add handles in Autopilot if you want automatic post tracking.<//>`}
   <//>`;
 }
 
@@ -186,10 +186,16 @@ export default function Signals() {
   const authors = [...new Set(s.tweets.map((t) => t.author))];
   const list = s.tweets.filter((t) => (kind === 'all' || (t.analysis && t.analysis.kind === kind)) && (who === 'all' || t.author === who));
   const xs = s.wstate && s.wstate.statuses && s.wstate.statuses.x;
-  const feedLabel = s.mode === 'demo' ? 'Sample feed · a post every ~45s' : xs ? xs.message : 'Waiting for the autopilot server';
+  const xNotSet = !xs || xs.ok == null || /\bnot set\b|\bnot configured\b|\boptional\b|no x accounts/i.test(String(xs.message || ''));
+  const xBad = s.mode !== 'demo' && !xNotSet && xs.ok === false;
+  const feedLabel = s.mode === 'demo'
+    ? 'Sample feed · a post every ~45s'
+    : xNotSet
+      ? 'X feed optional — not connected'
+      : xs.message;
   return html`<div>
     <div class="page-head">
-      <div><h1 class="page-title">Signals</h1><p class="page-sub">Every post from your sources, read the moment it lands — and what the bot decided.</p></div>
+      <div><h1 class="page-title">Signals</h1><p class="page-sub">Optional X posts read by the analyser, plus a playground to test any trade idea.</p></div>
       <div class="row gap-8 wrap">
         <${Seg} options=${[{ value: 'all', label: 'All' }, { value: 'trade_plan', label: 'Trade plans' }, { value: 'update', label: 'Updates' }, { value: 'commentary', label: 'Commentary' }]} value=${kind} onChange=${setKind} />
         ${authors.length > 1 && html`<${Seg} options=${[{ value: 'all', label: 'Everyone' }, ...authors.map((a) => ({ value: a, label: `@${a}` }))]} value=${who} onChange=${setWho} />`}
@@ -197,9 +203,9 @@ export default function Signals() {
     </div>
     <div class="grid">
       <div class="s8"><div class="panel">
-        <div class="panel-head"><h3><${Icon} name="dynamic_feed" />Live feed</h3><span class="row gap-6 xs muted"><span class=${`dot-live ${xs && !xs.ok ? 'bad' : ''}`}></span>${feedLabel}</span></div>
+        <div class="panel-head"><h3><${Icon} name="dynamic_feed" />Live feed</h3><span class="row gap-6 xs muted"><span class=${`dot-live ${xBad ? 'bad' : (s.mode !== 'demo' && xNotSet) ? 'idle' : ''}`}></span>${feedLabel}</span></div>
         ${list.length ? list.map((t) => html`<${TweetCard} key=${t.id} t=${t} plan=${t.plan_id ? byId[t.plan_id] : null} />`)
-          : html`<${Empty} icon="forum" title="No posts yet">${s.mode === 'demo' ? 'A sample post arrives every minute or so — or use “Send a sample post now”.' : 'New posts from your sources appear here within seconds.'}<//>`}
+          : html`<${Empty} icon="forum" title="No posts yet">${s.mode === 'demo' ? 'A sample post arrives every minute or so — or use “Send a sample post now”.' : xNotSet ? 'X (Twitter) API is optional. You can trade directly from Terminal or paste any idea in “Test the analyser” — or add an X token later in Setup.' : 'New posts from your sources appear here within seconds.'}<//>`}
       </div></div>
       <div class="s4 stack">
         <${Pending} />

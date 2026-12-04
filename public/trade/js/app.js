@@ -150,8 +150,8 @@ function StatusStrip({ path }) {
     </div>`}
     ${(ws === 'never' || ws === 'stale') && path !== '/setup' && html`<div class="callout warn sys-strip" role="status" data-test="worker-offline-strip">
       <${Icon} name="cloud_off" /><span>${ws === 'never'
-        ? html`<b>The trading server isn’t connected yet.</b> Orders, alerts and reading posts all run on it.`
-        : html`<b>The trading server last checked in ${timeAgo(s.wstate.heartbeat_at)} ago.</b> Until it is back, ARTHA can’t read posts, send orders or manage open trades.`}</span>
+        ? html`<b>The trading server isn’t connected yet.</b> Live orders, risk management and alerts run on it.`
+        : html`<b>The trading server last checked in ${timeAgo(s.wstate.heartbeat_at)} ago.</b> Until it is back, ARTHA can’t send orders or manage open trades.`}</span>
       <a class="btn btn-xs btn-line" href="#/setup">Setup</a>
     </div>`}`;
 }

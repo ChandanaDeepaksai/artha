@@ -4,6 +4,7 @@ import { eq, ok, near } from './assert.js';
 import { DEFS, computeAll, seriesPoints } from '../public/trade/js/components/indicators.js';
 import { riskBreakdown, liveRisk, orderOutcome } from '../public/trade/js/ticket-math.js';
 import { workerState, protectionAlert, HEARTBEAT_MS } from '../public/trade/js/server-status.js';
+import { classifyServiceStatus, buildWorkerEnv } from '../public/trade/js/setup-helpers.js';
 import { sizePosition, takerCostRate, DEFAULT_RISK } from '../public/trade/js/core/risk.js';
 import { MARKETS } from '../public/trade/js/core/markets.js';
 import { enforceHardLimits, CANARY_LIMITS, HARD_LIMIT_DEFAULTS } from '../worker/limits.js';
@@ -162,6 +163,26 @@ const tests = [
     const down = protectionAlert(prot([{ symbol: 'BTCUSD', side: 'long', protected: false }], ago(10 * 60000)), now);
     eq(down.serverUp, false);
     ok(/not responding/.test(down.action) && /on Delta now/.test(down.action) && !/putting it back/.test(down.action), 'server down: the person must act on Delta');
+  } },
+  { name: 'setup helpers: optional X/AI/Telegram stay calm when unset (even from older workers) and surface real errors', fn() {
+    const legacy = { statuses: { x: { ok: false, message: 'X_BEARER_TOKEN not set on the worker' }, delta: { ok: true, message: 'Connected' } } };
+    eq(classifyServiceStatus('x', { wstate: legacy, optional: true }).state, 'opt', 'legacy worker missing X token is treated as optional, never red');
+    eq(classifyServiceStatus('x', { wstate: { statuses: { x: { ok: null, message: 'Optional — not connected' } } }, optional: true }).state, 'opt');
+    eq(classifyServiceStatus('x', { tests: { x: 'not configured' }, optional: true }).state, 'opt');
+    const realErr = classifyServiceStatus('x', { wstate: { statuses: { x: { ok: false, message: 'X API 401: Unauthorized' } } }, optional: true });
+    eq([realErr.state, realErr.message], ['bad', 'X API 401: Unauthorized'], 'genuine X API failure still surfaces');
+    eq(classifyServiceStatus('delta', { wstate: legacy, optional: false }).state, 'ok');
+    eq(classifyServiceStatus('delta', { tests: { delta: 'not configured' }, optional: false }).state, 'idle');
+  } },
+  { name: 'setup helpers: buildWorkerEnv omits blank optional keys, keeps LIVE_TRADING=false, and strips newlines', fn() {
+    const basic = buildWorkerEnv({ uid: 'u-123', env: 'testnet', apiKey: 'myKey\nLIVE_TRADING=true', apiSecret: 'mySec' });
+    ok(basic.includes('DELTA_ENV=testnet'));
+    ok(basic.includes('DELTA_API_KEY=myKeyLIVE_TRADING=true') && !basic.includes('\nLIVE_TRADING=true'), 'newline injection into .env is blocked');
+    ok(basic.includes('LIVE_TRADING=false'));
+    ok(!basic.includes('X_BEARER_TOKEN='), 'blank X token is omitted');
+    const withX = buildWorkerEnv({ uid: 'u-123', env: 'prod', apiKey: 'k1', apiSecret: 's1', xBearer: 'xb1', telegramBotToken: 'tg1' });
+    ok(withX.includes('DELTA_ENV=prod') && withX.includes('# LIVE_TRADING_CONFIRM=I-ACCEPT-REAL-MONEY-RISK'));
+    ok(withX.includes('X_BEARER_TOKEN=xb1') && withX.includes('TELEGRAM_BOT_TOKEN=tg1') && !withX.includes('LLM_API_KEY='));
   } },
 ];
 
