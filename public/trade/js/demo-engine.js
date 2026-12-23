@@ -8,6 +8,9 @@ import { MARKETS, roundToTick } from './core/markets.js';
 import { uuid } from '../../js/lib/util.js';
 import { planHedge, makeHedge, hedgeMark, closeHedge, hedgeNeedsClose, wantsHedge, hedgePnl, syntheticChain, chainRows } from './core/hedge.js';
 import { fetchChain } from './market.js';
+import { normalizeRules, buildRuleContext, evaluateRules, ruleBlockers, applyRulesToDecision, ruleTz } from './core/rules.js';
+import { isStrategy } from './core/quant/trader.js';
+import { createDemoQuant } from './demo-quant.js';
 
 const KEY = 'artha.trade.demo.v2';
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -64,7 +67,8 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
         { handle: 'demo_alpha', enabled: true, auto: true, weight: 1, note: 'sample account · auto-trades' },
         { handle: 'demo_beta', enabled: true, auto: false, weight: 1, note: 'sample account · asks first' },
       ],
-      risk: { ...DEFAULT_RISK, max_positions: 4, min_confidence: 0.6 },
+      risk: { ...DEFAULT_RISK, max_positions: 6, min_confidence: 0.6 },
+      quant: { on: true },
       hedge: { enabled: true, budget_pct: 0.75, strike: 'stop' },
       alerts: { enabled: true, move_pct: 1, move_window_min: 5, big_candle_atr: 2.5, timeframes: ['5m', '1h'], news: true, sound: true, browser: false, telegram: true },
       paper_equity: round2(startEquity + realizedHist), paper_start_equity: startEquity,
@@ -74,13 +78,15 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
     events: [{ id: uuid(), kind: 'info', message: 'Demo engine started — sample posts from fictional accounts, paper trading on live prices', created_at: new Date().toISOString() }],
   };
   s.settings.risk = mergeRisk(s.settings.risk);
+  if (!s.settings.quant) s.settings.quant = { on: true }; // demos saved before the Quant lab existed
   let script = 0;
   let nextTweetAt = Date.now() + 2500;
+  const startedAt = Date.now();
   let lastPx = {};
   let timer = null;
 
   const iso = () => new Date().toISOString();
-  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, plans: s.plans.slice(0, 300), tweets: s.tweets.slice(0, 80), events: s.events.slice(0, 120) })); } catch { /* quota */ } };
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify({ settings: s.settings, plans: s.plans.slice(0, 300), tweets: s.tweets.slice(0, 80), events: s.events.slice(0, 120), quant: quant.saved() })); } catch { /* quota */ } };
 
   function equityCurve() {
     const closed = s.plans.filter((p) => p.status === 'closed' && p.closed_at).sort((a, b) => (a.closed_at < b.closed_at ? -1 : 1));
@@ -126,7 +132,7 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
   function afterChange(prev, next) {
     let p = next;
     try {
-      if (wantsHedge(prev, p, s.settings.hedge)) p = attachHedge(p);
+      if (!isStrategy(p) && wantsHedge(prev, p, s.settings.hedge)) p = attachHedge(p);
       if (hedgeNeedsClose(p)) p = settleHedge(p, p.close_reason || 'position_closed');
     } catch (e) { event('error', `Hedge handling failed: ${e.message}`, next.id); }
     return p;
@@ -149,8 +155,11 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
     };
   }
 
+  // The strategies (Quant lab) trade on paper here exactly as they do on the server.
+  const quant = createDemoQuant({ settings: () => s.settings, plans: () => s.plans, prices: getPrices, equity: () => s.settings.paper_equity + unrealized(), run: (a) => run(a), upsert: (p) => upsert(p), event: (k, m, id) => event(k, m, id), push: () => push() }, s.quant);
+
   function push() {
-    onUpdate({ settings: { ...s.settings }, plans: [...s.plans], tweets: [...s.tweets], events: [...s.events], equity: equityCurve(), wstate: wstate() });
+    onUpdate({ settings: { ...s.settings }, plans: [...s.plans], tweets: [...s.tweets], events: [...s.events], equity: equityCurve(), wstate: wstate(), quant: quant.snapshot() });
   }
 
   function event(kind, message, planId = null) {
@@ -161,6 +170,12 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
   function upsert(plan) {
     const i = s.plans.findIndex((p) => p.id === plan.id);
     if (i >= 0) s.plans[i] = plan; else s.plans.unshift(plan);
+  }
+
+  // Your trading rules, exactly as the worker applies them (see core/rules.js).
+  const rulesCtx = (excludeId = null) => buildRuleContext({ plans: s.plans, nowMs: Date.now(), tz: ruleTz(s.settings), mode: 'paper', excludeId, prices: getPrices() });
+  function ruleIssues(plan) {
+    return ruleBlockers(evaluateRules(normalizeRules(s.settings.rules), { plan, ctx: rulesCtx(plan.id), equity: s.settings.paper_equity + unrealized(), price: getPrices()[plan.asset], zoneEntry: s.settings.risk.zone_entry }));
   }
 
   function run(action) {
@@ -200,7 +215,8 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
     const px = getPrices();
     const ctx = { author: t.author, prices: px, assets: s.settings.risk.allowed_assets, openPlans: s.plans.filter((p) => ACTIVE_STATUSES.includes(p.status) && p.author === t.author).map((p) => ({ id: p.id, symbol: p.asset, side: p.side, entry_low: p.entry_low, entry_high: p.entry_high, stop_loss: p.stop_loss, take_profits: p.take_profits, status: p.status, tweet_id: p.tweet_id, author: p.author, created_at: p.created_at })) };
     const analysis = analyzeTweet(t.text, ctx);
-    const result = onTweet({ tweet: { tweet_id: t.id, author: t.author }, analysis, settings: s.settings, plans: s.plans, price: px[analysis.symbol], equity: s.settings.paper_equity + unrealized(), dailyPnl: 0, now: iso() });
+    const raw = onTweet({ tweet: { tweet_id: t.id, author: t.author }, analysis, settings: s.settings, plans: s.plans, price: px[analysis.symbol], equity: s.settings.paper_equity + unrealized(), dailyPnl: 0, now: iso() });
+    const result = applyRulesToDecision(raw, { rules: s.settings.rules, ctx: rulesCtx(), equity: s.settings.paper_equity + unrealized(), price: px[analysis.symbol], zoneEntry: s.settings.risk.zone_entry });
     s.tweets.unshift({ id: uuid(), tweet_id: t.id, author: t.author, text: t.text, url: null, tweet_at: t.created_at, analysis, decision: result.decision, plan_id: result.plan ? result.plan.id : null, created_at: iso() });
     s.tweets = s.tweets.slice(0, 80);
     event('tweet', `@${t.author}: ${t.text.split('\n')[0]}`, result.plan && result.plan.id);
@@ -231,7 +247,9 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
     for (const p of s.plans.filter((q) => q.status === 'pending_approval')) {
       if ((Date.now() - Date.parse(p.created_at)) / 60000 > s.settings.risk.entry_timeout_min) upsert({ ...p, status: 'expired', closed_at: iso(), close_reason: 'approval_timeout' });
     }
-    if (s.settings.bot_enabled && Date.now() >= nextTweetAt) {
+    quant.step();
+    // The first sample post waits a moment for the strategies, so both get to show what they do.
+    if (s.settings.bot_enabled && Date.now() >= nextTweetAt && (quant.ready() || Date.now() - startedAt > 12000)) {
       ingest(samplePost());
       nextTweetAt = Date.now() + (script <= 3 ? 9000 : 38000 + Math.random() * 22000);
     }
@@ -248,6 +266,8 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
         const { plan, sizing } = buildPlan(analysis, { settings: st, price: px[p.asset], equity, source: 'manual', now: iso() });
         const check = checkPlan(plan, { settings: s.settings, price: px[p.asset], openPlans: s.plans, equity, sizing });
         if (!check.ok && !p.force) throw new Error(check.blockers.join('; '));
+        const broken = ruleIssues(plan);
+        if (broken.length && !p.force) throw new Error(broken.join('; '));
         upsert({ ...plan, status: 'approved', notes: check.warnings.join(' · ') || null });
         event('command', `Manual ${plan.side} ${plan.asset}: ${plan.size_contracts} contracts`, plan.id);
         const res = run({ type: 'execute', planId: plan.id });
@@ -259,6 +279,8 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
         if (!plan || plan.status !== 'pending_approval') throw new Error('This plan is no longer awaiting approval');
         const check = checkPlan(plan, { settings: s.settings, price: px[plan.asset], openPlans: s.plans, equity });
         if (!check.ok && !p.force) throw new Error(check.blockers.join('; '));
+        const broken = ruleIssues(plan);
+        if (broken.length && !p.force) throw new Error(broken.join('; '));
         upsert({ ...plan, status: 'approved' });
         run({ type: 'execute', planId: plan.id });
         push();
@@ -322,6 +344,9 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
         push();
         return { hedge: next.hedge };
       }
+      case 'quant_research':
+      case 'quant_close':
+      case 'quant_resume': return quant.command(type);
       case 'test_connections': return { market: Object.keys(px).length ? 'ok' : 'offline', delta: 'demo', x: 'demo', llm: 'demo', telegram: 'demo' };
       case 'reload_settings': return { ok: true };
       default: throw new Error(`Unknown command ${type}`);
@@ -329,7 +354,7 @@ export function createDemoEngine({ getPrices, onUpdate, toast }) {
   }
 
   return {
-    snapshot: () => ({ settings: { ...s.settings }, plans: [...s.plans], tweets: [...s.tweets], events: [...s.events], equity: equityCurve(), wstate: wstate() }),
+    snapshot: () => ({ settings: { ...s.settings }, plans: [...s.plans], tweets: [...s.tweets], events: [...s.events], equity: equityCurve(), wstate: wstate(), quant: quant.snapshot() }),
     start() {
       if (timer) return;
       timer = setInterval(() => { try { step(); } catch (e) { console.error(e); } }, 1500);

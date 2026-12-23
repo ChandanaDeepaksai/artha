@@ -40,8 +40,15 @@ import tradeChaosSuite from './trade-chaos.test.js';
 import qaMoneySuite from './qa-money.test.js';
 import tradeUiSuite from './trade-ui.test.js';
 import moneyInsightsSuite from './money-insights.test.js';
+import tradeRulesSuite from './trade-rules.test.js';
+import tradeQuantSuite from './trade-quant.test.js';
+import tradeQuantWorkerSuite from './trade-quant-worker.test.js';
+import jobsCoreSuite from './jobs-core.test.js';
+import jobsFilesSuite from './jobs-files.test.js';
+import jobsPostsSuite from './jobs-posts.test.js';
+import jobsApiSuite from './jobs-api.test.js';
 
-export const suites = [smsParserSuite, coreSuite, ingestSuite, tradeAnalyzerSuite, tradeIndicatorsSuite, tradeCoreSuite, tradeWorkerSuite, tradeLiveSuite, tradeAlertsSuite, assistantSuite, newsSuite, tradeTimingSuite, tradeScreenerSuite, tradeBacktestSuite, tradeLevelsSuite, tradeRiskSuite, plannerSuite, reportsSuite, stocksSuite, dealsSuite, dealsApiSuite, dealInsightsSuite, basketSuite, healthNutritionSuite, healthTrainingSuite, healthApiSuite, healthCoachSuite, lifeSuite, integrationClientsSuite, tradeSafetyAuditSuite, tradeSafetyWorkerSuite, tradeMultiuserSuite, tradePreflightSuite, moneyAccuracySuite, emailCaptureSuite, tradeGoliveSuite, repoIntegritySuite, tradeChaosSuite, qaMoneySuite, tradeUiSuite, moneyInsightsSuite];
+export const suites = [smsParserSuite, coreSuite, ingestSuite, tradeAnalyzerSuite, tradeIndicatorsSuite, tradeCoreSuite, tradeWorkerSuite, tradeLiveSuite, tradeAlertsSuite, assistantSuite, newsSuite, tradeTimingSuite, tradeScreenerSuite, tradeBacktestSuite, tradeLevelsSuite, tradeRiskSuite, plannerSuite, reportsSuite, stocksSuite, dealsSuite, dealsApiSuite, dealInsightsSuite, basketSuite, healthNutritionSuite, healthTrainingSuite, healthApiSuite, healthCoachSuite, lifeSuite, integrationClientsSuite, tradeSafetyAuditSuite, tradeSafetyWorkerSuite, tradeMultiuserSuite, tradePreflightSuite, moneyAccuracySuite, emailCaptureSuite, tradeGoliveSuite, repoIntegritySuite, tradeChaosSuite, qaMoneySuite, tradeUiSuite, moneyInsightsSuite, tradeRulesSuite, tradeQuantSuite, tradeQuantWorkerSuite, jobsCoreSuite, jobsFilesSuite, jobsPostsSuite, jobsApiSuite];
 
 export async function run(list = suites) {
   const t0 = Date.now();

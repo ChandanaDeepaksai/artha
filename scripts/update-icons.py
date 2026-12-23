@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refresh the Material Symbols subsets in public/index.html, public/trade/index.html and public/health/index.html.
+"""Refresh the Material Symbols subsets in every app's index.html (Artha, Trade, Health, Jobs and the Life Suite).
 
 Each app loads only the icons it uses (fast first paint). If you add new icon names in
 the code (e.g. `icon: 'pets'`), run this from the project root:
@@ -32,6 +32,8 @@ APPS = [
     ([ROOT / 'public' / 'trade' / 'js', ROOT / 'public' / 'js' / 'components' / 'assistant.js'], ROOT / 'public' / 'trade' / 'index.html'),
     ([ROOT / 'public' / 'health' / 'js'] + [ROOT / 'public' / 'js' / 'components' / f for f in ('common.js', 'charts.js', 'assistant.js')],
      ROOT / 'public' / 'health' / 'index.html'),
+    ([ROOT / 'public' / 'jobs' / 'js'] + [ROOT / 'public' / 'js' / 'components' / f for f in ('common.js', 'assistant.js')],
+     ROOT / 'public' / 'jobs' / 'index.html'),
 ] + [
     ([ROOT / 'public' / 'life' / 'apps' / f'{m}.js', ROOT / 'public' / 'life' / 'core' / f'{m}.js'] + SHARED_LIFE_SRCS,
      ROOT / 'public' / m / 'index.html')

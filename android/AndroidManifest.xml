@@ -90,6 +90,41 @@
             </intent-filter>
         </activity>
 
+        <!-- A second entry in the share sheet: "Artha Jobs" opens SITE_URL/jobs/ with the shared post or screenshot. -->
+        <activity-alias
+            android:name=".ShareToJobs"
+            android:exported="true"
+            android:label="@string/share_jobs_label"
+            android:targetActivity=".MainActivity">
+            <intent-filter android:label="@string/share_jobs_label">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
+        <!--
+          Artha Jobs, opt-in: reads notifications of the LinkedIn app only (LinkedInListener). Works only after
+          the user switches it on in Artha AND allows Artha in Android's notification access. Only the system can
+          bind to it.
+        -->
+        <service
+            android:name=".LinkedInListener"
+            android:exported="false"
+            android:label="@string/linkedin_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="conversations|alerting|silent" />
+            <meta-data
+                android:name="android.service.notification.disabled_filter_types"
+                android:value="ongoing" />
+        </service>
+
         <!--
           Health Connect privacy rationale. Health Connect (Android 14+) only lets an app request
           health permissions if it declares this VIEW_PERMISSION_USAGE / HEALTH_PERMISSIONS screen,

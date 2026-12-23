@@ -99,6 +99,15 @@ public final class ShareRulesTest {
     expectStr("control characters replaced", "a_b.jpg", ShareRules.imageName("a\nb.png"));
     expectInt("long names capped at 100 + .jpg", 104, ShareRules.imageName(repeat('x', 300) + ".png").length());
 
+    expectStr("download name kept", "Aarav-Mehta-Data-Engineer.pdf", ShareRules.downloadName("Aarav-Mehta-Data-Engineer.pdf"));
+    expectStr("download name: folders dropped", "passwd.pdf", ShareRules.downloadName("../../etc/passwd.pdf"));
+    expectStr("download name: odd characters", "a_b_c.docx", ShareRules.downloadName("a:b*c.DOCX"));
+    expectStr("download name: no extension", "interview", ShareRules.downloadName("interview"));
+    expectStr("download name: nothing usable", "artha.pdf", ShareRules.downloadName("....pdf"));
+    expectStr("download type: PDF", "application/pdf", ShareRules.downloadType("application/pdf; charset=x"));
+    expect("download type: apps are refused", true, ShareRules.downloadType("application/vnd.android.package-archive") == null);
+    expect("download type: web pages are refused", true, ShareRules.downloadType("text/html") == null && ShareRules.downloadType(null) == null);
+
     System.out.println("Deals route detection (URL fragment):");
     expect("/deals", true, ShareRules.isDealsRoute("/deals"));
     expect("/deals?shared=1", true, ShareRules.isDealsRoute("/deals?shared=1"));

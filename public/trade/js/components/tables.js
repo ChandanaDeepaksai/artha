@@ -1,11 +1,13 @@
 // Tables & feeds shared by several pages.
 import { html, useState } from '../../../js/lib/ui.js';
 import { Button, Icon, Badge, Coin, Pnl, Empty, Modal, Field, timeAgo } from '../kit.js';
-import { useT, runCommand, confirmT, prices } from '../store.js';
+import { useT, runCommand, confirmT, preTradeT, prices } from '../store.js';
 import { MARKETS, fmtPrice, fmtUsd } from '../core/markets.js';
 import { unrealizedPnl } from '../core/paper.js';
 import { hedgeMark, hedgePnl } from '../core/hedge.js';
-import { describeAction } from '../core/engine.js';
+import { sourceLabel } from '../core/stats.js';
+import { describeAction, planSummary } from '../core/engine.js';
+import { tradeCheck } from './pretrade.js';
 
 export const STATUS_TONE = { pending_approval: 'amber', approved: 'blue', placed: 'blue', open: 'up', closed: '', cancelled: '', expired: '', rejected: '', blocked: 'down', error: 'down' };
 export const statusLabel = (s) => ({ pending_approval: 'Needs approval', placed: 'Order resting', open: 'Open' }[s] || s.replace(/_/g, ' '));
@@ -31,9 +33,18 @@ export function PlanActions({ plan, compact }) {
     if (conf && !(await confirmT(conf))) return;
     try { await runCommand(type, { planId: plan.id, ...payload }, { success: msg }); } catch { /* toast */ }
   };
+  // Approving is a manual trade decision: the same rules checklist and mistake warnings as the order ticket.
+  const approve = async () => {
+    const pre = tradeCheck(plan, { excludeId: plan.id });
+    if (pre.evals.length || pre.warnings.length) {
+      const ok = await preTradeT({ title: `Approve ${plan.side} ${plan.asset}?`, body: `${planSummary(plan)}${plan.author ? ` · from @${plan.author}` : ''}`, evals: pre.evals, warnings: pre.warnings, confirmLabel: 'Approve & execute' });
+      if (!ok) return;
+    }
+    act('approve_plan', {}, 'Approved — executing');
+  };
   return html`<div class="row gap-6" style="justify-content:flex-end">
     ${plan.status === 'pending_approval' && html`
-      <${Button} size="xs" variant="up" icon="check" onClick=${() => act('approve_plan', {}, 'Approved — executing')}>Approve<//>
+      <${Button} size="xs" variant="up" icon="check" onClick=${approve}>Approve<//>
       <${Button} size="xs" variant="ghost" onClick=${() => act('reject_plan', {}, 'Rejected')}>Reject<//>`}
     ${plan.pending_update && html`<${Button} size="xs" variant="primary" icon="edit" title=${describeAction(plan.pending_update, plan)} onClick=${() => act('apply_update', {}, 'Update applied')}>Apply update<//>`}
     ${plan.status === 'open' && html`
@@ -56,7 +67,7 @@ export function PositionsTable({ plans }) {
       const h = p.hedge && p.hedge.status === 'open' ? p.hedge : null;
       const hp = h ? hedgePnl(h, hedgeMark(h, { spot: px[p.asset] })) : null;
       return html`<tr key=${p.id}>
-        <td><div class="row gap-8"><${Coin} asset=${p.asset} size=${22} /><div class="col" style="gap:1px"><span class="row gap-6"><b>${MARKETS[p.asset].symbol}</b>${p.mode === 'live' && html`<${Badge} tone="down">live<//>`}${h && html`<${Badge} tone="violet" icon="shield">${h.type} ${h.strike}<//>`}</span><span class="xs faint">${p.author ? `@${p.author}` : p.source} · ${p.leverage}x</span></div></div></td>
+        <td><div class="row gap-8"><${Coin} asset=${p.asset} size=${22} /><div class="col" style="gap:1px"><span class="row gap-6"><b>${MARKETS[p.asset].symbol}</b>${p.mode === 'live' && html`<${Badge} tone="down">live<//>`}${h && html`<${Badge} tone="violet" icon="shield">${h.type} ${h.strike}<//>`}</span><span class="xs faint">${p.author ? `@${p.author}` : sourceLabel(p.source)} · ${p.leverage}x</span></div></div></td>
         <td><${Side} side=${p.side} /></td>
         <td class="r num">${p.remaining}/${p.size_contracts}</td>
         <td class="r num">${fmtPrice(p.asset, p.entry_fill)}</td>
@@ -75,7 +86,7 @@ export function PlansTable({ plans, limit = 50 }) {
   return html`<div class="tbl-wrap"><table class="tbl">
     <thead><tr><th>When</th><th>Market</th><th>Side</th><th>Entry</th><th class="r">Stop</th><th class="r">Targets</th><th class="r">Size</th><th>Status</th><th class="r">P&L</th><th class="r"></th></tr></thead>
     <tbody>${list.map((p) => html`<tr key=${p.id}>
-      <td class="small text2">${timeAgo(p.created_at)} ago<div class="xs faint">${p.author ? `@${p.author}` : p.source}</div></td>
+      <td class="small text2">${timeAgo(p.created_at)} ago<div class="xs faint">${p.author ? `@${p.author}` : sourceLabel(p.source)}</div></td>
       <td><div class="row gap-8"><${Coin} asset=${p.asset} size=${20} /><b>${p.asset}</b>${p.mode === 'live' && html`<${Badge} tone="down">live<//>`}</div></td>
       <td><${Side} side=${p.side} /></td>
       <td class="num small">${p.entry_type === 'market' ? 'market' : `${fmtPrice(p.asset, p.entry_low)}${p.entry_high && p.entry_high !== p.entry_low ? `–${fmtPrice(p.asset, p.entry_high)}` : ''}`}</td>

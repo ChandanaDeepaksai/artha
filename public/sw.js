@@ -1,7 +1,7 @@
 // Artha service worker: network-first with an offline fallback to the last good copy.
-const CACHE = 'artha-v6';
+const CACHE = 'artha-v8';
 const SHELL = ['./', './index.html', './css/app.css', './js/main.js', './manifest.webmanifest', './icons/icon.svg'];
-const SUB_APPS = ['trade', 'health', 'split', 'tax', 'vault', 'focus', 'travel', 'home'];
+const SUB_APPS = ['trade', 'health', 'jobs', 'split', 'tax', 'vault', 'focus', 'travel', 'home'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -15,22 +15,24 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// PWA share target (manifest "share_target"): a screenshot or text shared to the installed app from another
-// app is kept for the Deals page, which reads it and then deletes it.
+// PWA share targets (manifest "share_target"): a screenshot or text shared to the installed app from another app is kept
+// for the Deals page, or for Artha Jobs when it was shared to that app. The page reads it once and deletes it.
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== 'POST' || url.origin !== self.location.origin || !url.pathname.endsWith('/share-target/')) return;
+  const forJobs = url.pathname.endsWith('/jobs/share-target/');
+  const key = forJobs ? '/jobs/share-target' : '/share-target';
   event.respondWith((async () => {
     try {
       const form = await req.formData();
       const cache = await caches.open('artha-share');
       const file = form.get('file');
-      if (file && typeof file === 'object' && file.size) await cache.put('/share-target/file', new Response(file, { headers: { 'Content-Type': file.type || 'image/png' } }));
+      if (file && typeof file === 'object' && file.size) await cache.put(`${key}/file`, new Response(file, { headers: { 'Content-Type': file.type || 'image/png' } }));
       const text = { title: String(form.get('title') || ''), text: String(form.get('text') || ''), url: String(form.get('url') || '') };
-      if (text.title || text.text || text.url) await cache.put('/share-target/text', new Response(JSON.stringify(text), { headers: { 'Content-Type': 'application/json' } }));
+      if (text.title || text.text || text.url) await cache.put(`${key}/text`, new Response(JSON.stringify(text), { headers: { 'Content-Type': 'application/json' } }));
     } catch { /* nothing usable was shared */ }
-    return Response.redirect(new URL('./#/deals?shared=web', self.registration.scope).href, 303);
+    return Response.redirect(new URL(forJobs ? './jobs/#/jobs?shared=web' : './#/deals?shared=web', self.registration.scope).href, 303);
   })());
 });
 

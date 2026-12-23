@@ -851,3 +851,68 @@ pre.code { margin: 0; font-size: 12px; line-height: 1.6; overflow-x: auto; white
 .timing-notes ul { margin: 10px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.45; color: var(--text-2); }
 @media (max-width: 1180px) { .timing { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 760px) { .timing { grid-template-columns: 1fr; } .tbar span, .tbar b { font-size: 9.5px; } }
+
+/* ------------------------------------------------------------------ trading rules, pre-trade check & trade coach */
+.rules-line { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+.rules-line .ms { font-size: 15px; color: var(--accent); }
+.rules-line .rl-text { flex: 1; min-width: 0; }
+.pt { display: flex; flex-direction: column; gap: 14px; }
+.pt-body { font-size: 13.5px; white-space: pre-line; }
+.pt-sec { display: flex; flex-direction: column; gap: 8px; }
+.pt-h { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.pt-h .ms { font-size: 17px; color: var(--accent); }
+.pt-h.warn .ms { color: var(--warn-text); }
+.pt-h .xs { margin-left: auto; }
+.pt-warn { display: flex; gap: 9px; align-items: flex-start; padding: 9px 11px; border-radius: 12px; background: var(--warn-tint); border: 1px solid color-mix(in srgb, var(--warn) 22%, transparent); font-size: 12.5px; }
+.pt-warn.high { background: var(--down-tint); border-color: color-mix(in srgb, var(--down) 22%, transparent); }
+.pt-warn .ms { font-size: 17px; color: var(--warn-text); margin-top: 1px; }
+.pt-warn.high .ms { color: var(--down-text); }
+.pt-warn > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pt-warn b { color: var(--text); font-weight: 650; }
+.pt-warn span { color: var(--text-2); }
+.pt-rules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pt-rule { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 11px; border: 1px solid var(--line); background: var(--fill-1); font-size: 12.5px; }
+.pt-rule > div { display: flex; flex-direction: column; gap: 1px; }
+.pt-rule b { font-weight: 600; color: var(--text); }
+.pt-rule.ok > .ms { color: var(--up); font-size: 18px; }
+.pt-rule.bad { background: var(--down-tint); border-color: color-mix(in srgb, var(--down) 30%, transparent); }
+.pt-rule.bad > .ms { color: var(--down); font-size: 18px; }
+.pt-rule .pt-tag { font-size: 10.5px; font-weight: 650; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.pt-rule.bad .pt-tag { color: var(--down-text); }
+.pt-rule.chk label { display: flex; align-items: center; gap: 10px; cursor: pointer; width: 100%; }
+.pt-rule.chk input { width: 17px; height: 17px; accent-color: var(--accent); flex-shrink: 0; margin: 0; }
+.pt-rule.chk.on { border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-tint); }
+.pt-count { align-self: center; }
+.rule-list { display: flex; flex-direction: column; gap: 6px; }
+.rule-row { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--fill-1); }
+.rule-row > .grow { display: flex; flex-direction: column; gap: 1px; }
+.rule-row.off { opacity: 0.6; }
+.rule-text { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.rule-row .icon-btn { width: 30px; height: 30px; flex-shrink: 0; }
+.rule-sugg { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--gold-tint); border: 1px dashed color-mix(in srgb, var(--gold) 40%, transparent); }
+.rule-sugg .chip { white-space: normal; height: auto; min-height: 26px; padding: 4px 10px; text-align: left; }
+.rule-add { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 13px; border: 1px solid var(--line); }
+.rule-params { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.rule-add-foot .xs { min-width: 0; overflow-wrap: anywhere; }
+.rule-opts { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.coach-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; padding: 14px 16px; }
+.coach-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line-2); background: var(--fill-1); border-left: 4px solid var(--faint); min-width: 0; }
+.coach-card.high { border-left-color: var(--down); }
+.coach-card.medium { border-left-color: var(--warn); }
+.coach-card.low { border-left-color: var(--info); }
+.coach-top { display: flex; align-items: center; gap: 9px; }
+.coach-top b { font-size: 13.5px; font-weight: 650; min-width: 0; }
+.coach-ic { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; flex-shrink: 0; background: var(--warn-tint); color: var(--warn-text); }
+.coach-card.high .coach-ic { background: var(--down-tint); color: var(--down-text); }
+.coach-card.low .coach-ic { background: var(--info-tint); color: var(--info-text); }
+.coach-ic .ms { font-size: 17px; }
+.coach-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.coach-act .btn { white-space: normal; height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px; text-align: left; }
+@media (max-width: 760px) {
+  .coach-list { grid-template-columns: 1fr; padding: 12px; }
+  .rule-row { gap: 8px; }
+  .pt-rule .pt-tag { display: none; }
+  /* The checklist counter gets its own line above Cancel / Confirm instead of a squeezed 3-line column. */
+  .modal-foot { flex-wrap: wrap; }
+  .modal-foot .pt-count { flex: 1 1 100%; text-align: right; }
+}

@@ -20,6 +20,7 @@ import { createNotifier } from './lib/notify.js';
 import { createBot, WORKER_VERSION } from './bot.js';
 import { liveConfigFromEnv } from './limits.js';
 import { createLease } from './lib/lease.js';
+import { createResearch } from './lib/research.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const envFile = join(here, '.env');
@@ -72,6 +73,11 @@ const pollSeconds = Math.max(2, Number(env.POLL_SECONDS) || 10);
 // Only one worker process may trade (see lib/lease.js and supabase/migrations/20261205_trade_worker_lease.sql).
 const lease = createLease({ db, holder: `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`, host: hostname(), log });
 
+// The Quant lab's monthly research run: one per server, on its own thread (see quant-thread.js).
+const research = createResearch({ log });
+// Strategy signals read the real market, also while orders go to Delta's demo exchange (its history is short and thin).
+const signalDelta = deltaEnvName === 'prod' ? null : createDelta({ env: 'prod' });
+
 // Dead-man switch: ping an external monitor (e.g. healthchecks.io) after healthy loops, at most once a
 // minute. If pings stop, the monitor alerts you — even when this server is completely down.
 let lastPing = 0;
@@ -99,13 +105,13 @@ async function main() {
       makeDelta: (o) => createDelta(o), publicDelta: createDelta({ env: env.DELTA_ENV }),
       x, llm, notify, llmBaseUrl: env.LLM_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai', llmModel: env.LLM_MODEL,
       log, pollSeconds, appUrl: env.APP_URL || '', limits,
-      maxSessions: Math.max(1, Number(env.MAX_SESSIONS) || 25), publicIp: ip,
+      maxSessions: Math.max(1, Number(env.MAX_SESSIONS) || 25), publicIp: ip, research, signalDelta,
     });
     log.info(`Artha Trade worker ${WORKER_VERSION} · MULTI-USER · Delta ${env.DELTA_ENV} · vault key ${opener.currentKid} · live orders ${liveTrading ? `ENABLED for ${allowlist.length} allow-listed user(s)` : 'disabled'} · stage ${stage} · caps ${JSON.stringify(limits)}`);
     loop = () => supervisor.tick();
   } else {
     const delta = createDelta({ env: deltaEnvName, apiKey: env.DELTA_API_KEY, apiSecret: env.DELTA_API_SECRET });
-    const bot = createBot({ db, delta, x, llm, notify, userId: env.TRADE_USER_ID, liveTrading, pollSeconds, log, appUrl: env.APP_URL || '', limits, stage, publicIp: ip });
+    const bot = createBot({ db, delta, x, llm, notify, userId: env.TRADE_USER_ID, liveTrading, pollSeconds, log, appUrl: env.APP_URL || '', limits, stage, publicIp: ip, research, signals: signalDelta });
     log.info(`Artha Trade worker ${WORKER_VERSION} · single account (private use only) · Delta ${delta.env} · live orders ${liveTrading ? 'ENABLED' : 'disabled'} · stage ${stage} · caps ${JSON.stringify(limits)} · X ${x.configured ? 'on' : 'off'} · AI ${llm.configured ? llm.model : 'off'}`);
     let started = false;
     loop = async () => {

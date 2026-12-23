@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Artha form filler</title>
+  <style>
+    body { margin: 0; width: 310px; padding: 16px; font: 13.5px/1.5 Inter, system-ui, sans-serif; color: #15171a; background: #fbfaf7; }
+    h1 { margin: 0 0 4px; font-size: 15px; }
+    p { margin: 0 0 10px; color: #6a707a; }
+    b { color: #15171a; }
+    button { width: 100%; height: 40px; border: 0; border-radius: 11px; background: #0e5a4a; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    #result { margin-top: 12px; }
+    ul { margin: 6px 0 0; padding-left: 18px; }
+    .ok { color: #13795b; }
+    .warn { color: #a3680b; }
+    .fine { margin: 12px 0 0; font-size: 11.5px; }
+  </style>
+</head>
+<body>
+  <h1 id="title">Artha form filler</h1>
+  <p id="say">One moment…</p>
+  <button id="go" hidden>Fill this form</button>
+  <div id="result"></div>
+  <p class="fine">It fills empty fields only and never presses Submit. Check everything before you send it.</p>
+  <script src="fill.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

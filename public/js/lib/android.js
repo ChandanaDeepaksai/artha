@@ -180,3 +180,10 @@ export function setPhoneReminders(list) {
 export const phoneReminderInfo = () => bridgeJson('reminderInfo', null);
 /** Notification actions taken while Artha Health wasn't open: [{ id, kind, date, time, action, at }] (the queue is cleared). */
 export const takeReminderEvents = () => { const v = bridgeJson('takeReminderEvents', []); return Array.isArray(v) ? v : []; };
+
+// ------------------------------------------------------------------ Artha Jobs (app 1.4.0+): LinkedIn notifications
+/** { on, access, connected } — switched on in Artha, allowed in Android's notification access, app linked to your account. */
+export const linkedInInfo = () => bridgeJson('linkedInInfo', null);
+export const setLinkedInAlerts = (on) => androidCall('setLinkedInAlerts', !!on);
+/** Opens Android's "Device & app notifications" list, where Artha has to be allowed. */
+export const openNotificationAccess = () => androidCall('openNotificationAccess');

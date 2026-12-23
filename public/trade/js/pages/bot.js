@@ -8,6 +8,9 @@ import { mergeRisk } from '../core/risk.js';
 import { ASSETS } from '../core/markets.js';
 import { DEFAULT_HEDGE } from '../core/hedge.js';
 import { protectionAlert } from '../server-status.js';
+import { RulesPanel } from '../components/rules-panel.js';
+import { normalizeQuant, roster } from '../core/quant/settings.js';
+import { isStrategy } from '../core/quant/trader.js';
 
 const NUM = (label, key, o = {}) => ({ label, key, type: 'num', step: 1, min: 0, ...o });
 const GROUPS = [
@@ -68,6 +71,19 @@ function RiskField({ f, value, onChange }) {
     <input class="input mono" type="number" step=${f.step} min=${f.min} max=${f.max} value=${value} onInput=${(e) => onChange(e.currentTarget.value === '' ? '' : Number(e.currentTarget.value))} />
     ${f.suffix && html`<span class="suffix">${f.suffix}</span>`}
   </div><//>`;
+}
+
+/** The strategies have their own page; this is the way there and a one-line status. */
+function StrategiesLink({ s }) {
+  const q = normalizeQuant(s.settings && s.settings.quant);
+  const row = s.quant || {};
+  const votes = roster(q, { verdicts: row.track || {}, now: Date.now() / 1000 }).filter((x) => x.state === 'voting').length;
+  const open = s.plans.filter((p) => isStrategy(p) && p.status === 'open').length;
+  const live = s.settings && s.settings.mode === 'live';
+  const text = !q.on ? 'Off. The bot can build, test and trade its own strategies on paper.'
+    : row.state && row.state.paused ? 'Paused after a large fall. Have a look.'
+      : `${votes} strategies vote · ${open ? `${open} ${open === 1 ? 'trade' : 'trades'} open` : 'no trade open'} · ${live ? (q.live ? 'approved for real money' : 'watching only in live mode') : 'on paper'}`;
+  return html`<a class="panel pad q-link" href="#/quant"><span class="q-ic"><${Icon} name="labs" /></span><span class="grow"><b>Quant lab strategies</b><span class="small text2">${text}</span></span><${Icon} name="chevron_right" class="faint" /></a>`;
 }
 
 function Flow() {
@@ -161,6 +177,8 @@ export default function Bot() {
             ${bare && html`<div class="callout bad mt-8" data-test="unprotected"><${Icon} name="gpp_maybe" /><span><b>No stop-loss on Delta</b> for ${bare.list}. ${bare.action}</span></div>`}
           </div>
         <//>
+        <${StrategiesLink} s=${s} />
+        <${RulesPanel} />
         <${Panel} title="How every post is handled" icon="account_tree"><div class="panel-body"><${Flow} /></div><//>
         <${Panel} title="Sources on X (optional)" icon="group" action=${html`<${Button} size="xs" icon="add" onClick=${() => setDraft((d) => ({ ...d, sources: [...d.sources, { handle: '', enabled: true, auto: false, weight: 1 }] }))}>Add<//>`}>
           <div class="panel-body col gap-8">

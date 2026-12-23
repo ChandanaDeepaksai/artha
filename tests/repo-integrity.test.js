@@ -55,6 +55,21 @@ const tests = [
     }
     ok(!missing.length, `missing migrations: ${[...new Set(missing)].join(', ')}`);
   } },
+  { name: 'the database accepts every command the worker understands', async fn() {
+    const env = await nodeFs();
+    if (!env) return;
+    const { fs, path, root } = env;
+    const bot = fs.readFileSync(path.join(root, 'worker', 'bot.js'), 'utf8');
+    const body = bot.slice(bot.indexOf('async function handleCommand('), bot.indexOf("default: throw new Error(`Unknown command"));
+    const known = [...body.matchAll(/^ {6}case '([a-z_]+)'/gm)].map((m) => m[1]);
+    ok(known.length > 15, `found the worker's commands: ${known.length}`);
+    // Migrations run oldest first, so the last file that sets the list decides.
+    const dir = path.join(root, 'supabase', 'migrations');
+    const lists = fs.readdirSync(dir).sort().map((f) => /add constraint trade_commands_allowed_type_check check \(\s*type in \(([^)]*)\)/.exec(fs.readFileSync(path.join(dir, f), 'utf8'))).filter(Boolean);
+    const allowed = new Set([...lists[lists.length - 1][1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]));
+    const refused = known.filter((c) => !allowed.has(c));
+    ok(!refused.length, `the database would refuse: ${refused.join(', ')}`);
+  } },
 ];
 
 export default { name: 'repo-integrity', tests };

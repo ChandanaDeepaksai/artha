@@ -1,5 +1,8 @@
 // Performance statistics for closed trades. Pure.
 
+/** Where a trade without an author came from, in words. */
+export const sourceLabel = (source) => ({ manual: 'Manual', strategy: 'Quant lab' }[source] || source);
+
 export function tradeStats(plans, { startEquity = 0 } = {}) {
   const closed = plans.filter((p) => p.status === 'closed' || (p.status === 'cancelled' && p.realized_pnl)).sort((a, b) => String(a.closed_at).localeCompare(String(b.closed_at)));
   const pnl = closed.map((p) => Number(p.realized_pnl) || 0);
@@ -47,7 +50,7 @@ export function tradeStats(plans, { startEquity = 0 } = {}) {
     worst: pnl.length ? Math.min(...pnl) : 0,
     maxDrawdown: maxDd,
     curve,
-    bySource: group((p) => (p.author ? `@${p.author}` : p.source === 'manual' ? 'Manual' : p.source)),
+    bySource: group((p) => (p.author ? `@${p.author}` : sourceLabel(p.source))),
     byAsset: group('asset'),
     bySide: group('side'),
   };

@@ -125,6 +125,37 @@ public final class ShareRules {
     return (stem.isEmpty() ? "shared-image" : stem) + ".jpg";
   }
 
+  /** File types the page may save to Downloads (résumés, calendar entries, exports, the form filler). */
+  public static String downloadType(String mime) {
+    String m = mime == null ? "" : mime.trim().toLowerCase(Locale.ROOT);
+    int semi = m.indexOf(';');
+    if (semi >= 0) m = m.substring(0, semi).trim();
+    switch (m) {
+      case "application/pdf":
+      case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+      case "text/calendar":
+      case "text/csv":
+      case "application/json":
+      case "application/zip":
+        return m;
+      default:
+        return null;
+    }
+  }
+
+  /** A safe file name for Downloads: no folders, no leading dots, unusual characters as '_'. */
+  public static String downloadName(String name) {
+    String s = name == null ? "" : name;
+    int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+    if (slash >= 0) s = s.substring(slash + 1);
+    int dot = s.lastIndexOf('.');
+    String ext = dot > 0 && s.length() - dot <= 6 ? s.substring(dot + 1).replaceAll("[^A-Za-z0-9]", "") : "";
+    String stem = imageName(ext.isEmpty() ? s + ".x" : s);
+    stem = stem.substring(0, stem.length() - ".jpg".length());
+    if ("shared-image".equals(stem)) stem = "artha";
+    return ext.isEmpty() ? stem : stem + "." + ext.toLowerCase(Locale.ROOT);
+  }
+
   private static boolean isNameChar(int cp) {
     if (Character.isLetterOrDigit(cp)) return true;
     switch (Character.getType(cp)) {

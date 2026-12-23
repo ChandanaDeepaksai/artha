@@ -264,17 +264,20 @@ const tests = [
   { name: 'Email: a bank alert becomes a transaction (source email, only the alert sentence kept) and status is saved', fn: async () => {
     resetDb();
     db.profiles[0].email_token = EMAIL_TOKEN;
+    // Yesterday at 1:05 pm in India, whenever the tests run: a Date header more than a week old is ignored on purpose.
+    const paid = new Date(new Date(Date.now() + 5.5 * 3600e3 - 864e5).setUTCHours(7, 35, 0, 0));
+    const [yy, mm, dd] = [String(paid.getUTCFullYear()).slice(2), String(paid.getUTCMonth() + 1).padStart(2, '0'), String(paid.getUTCDate()).padStart(2, '0')];
     const mail = [
       'From: HDFC Bank InstaAlerts <alerts@hdfcbank.net>',
       `To: u-${EMAIL_TOKEN}@in.example.com`,
       'Subject: You have done a UPI txn. Check details!',
-      'Date: Mon, 30 Nov 2026 13:05:00 +0530',
+      `Date: ${paid.toUTCString().replace('GMT', '+0000')}`,
       'MIME-Version: 1.0',
       'Content-Type: text/plain; charset=utf-8',
       '',
       'Dear Customer,',
       '',
-      'Rs.450.00 has been debited from account **4521 to VPA swiggy@icici SWIGGY on 30-11-26. Your UPI transaction reference number is 633099991234.',
+      `Rs.450.00 has been debited from account **4521 to VPA swiggy@icici SWIGGY on ${dd}-${mm}-${yy}. Your UPI transaction reference number is 633099991234.`,
       '',
       'If you did not authorize this transaction, please report it immediately.',
       'This is a system generated email. Please do not reply.',
@@ -287,7 +290,7 @@ const tests = [
     ok(t.raw.length < 400 && /450/.test(t.raw) && !/system generated/i.test(t.raw), t.raw);
     eq(db.profiles[0].email_status.last_result, 'recorded');
     // The same payment's SMS arriving later is recognised as the same transaction.
-    const sms = await call({ body: { text: 'Sent Rs.450.00 From HDFC Bank A/C *4521 To SWIGGY On 30/11/26 Not You? Call 18002586161', receivedStamp: Date.UTC(2026, 10, 30, 7, 40) } });
+    const sms = await call({ body: { text: `Sent Rs.450.00 From HDFC Bank A/C *4521 To SWIGGY On ${dd}/${mm}/${yy} Not You? Call 18002586161`, receivedStamp: paid.getTime() + 5 * 60000 } });
     eq(sms.json.duplicate, true, JSON.stringify(sms.json));
     eq(db.transactions.length, 1);
   } },

@@ -60,11 +60,12 @@ export function createSupervisor({
   db, opener, deltaEnv, liveTrading = false, liveAllowlist = [], makeDelta, publicDelta, x = null, llm = null, notify = null,
   makeX = createX, makeLlm = createLlm, makeNotify = createNotifier, llmBaseUrl = 'https://generativelanguage.googleapis.com/v1beta/openai', llmModel = undefined,
   log = console, now = () => new Date(), pollSeconds = 10, appUrl = '', limits, maxSessions = 25, tickTimeoutMs = 30000,
-  publicIp = null, makeBot = createBot, stage = null,
+  publicIp = null, makeBot = createBot, stage = null, research = null, signalDelta = null,
 }) {
   if (deltaEnv !== 'testnet' && deltaEnv !== 'prod') throw new Error('DELTA_ENV must be "testnet" or "prod" in multi-user mode');
   const allow = new Set((liveAllowlist || []).map((s) => String(s).trim()).filter(Boolean));
   const shared = createSharedMarket(publicDelta, { now: () => now().getTime() });
+  const signals = signalDelta ? createSharedMarket(signalDelta, { now: () => now().getTime() }) : null;
   const sessions = new Map();
   let lastRefresh = -Infinity;
   const iso = () => now().toISOString();
@@ -141,7 +142,7 @@ export function createSupervisor({
     const liveAllowed = !!(liveTrading && usable && allow.has(userId));
     const bot = makeBot({
       db: createScopedDb(db, userId), delta: sessionDelta(authed, shared), x: sessionX, llm: sessionLlm, notify: sessionNotify, userId, liveTrading: liveAllowed,
-      pollSeconds, log: userLog(userId), now, appUrl, limits, stage, publicIp,
+      pollSeconds, log: userLog(userId), now, appUrl, limits, stage, publicIp, research, signals,
     });
     return { userId, bot, key: sessionKey(cred, liveAllowed), liveAllowed, authed: usable, busy: false, started: false, failures: 0, backoffUntil: 0, retire: false };
   }
@@ -217,6 +218,7 @@ export function createSupervisor({
       try { await refresh(); } catch (e) { log.error(`[supervisor] refresh failed: ${e.message}`); }
     }
     shared.prune();
+    if (signals) signals.prune();
     await Promise.all([...sessions.values()].map(runSession));
   }
 

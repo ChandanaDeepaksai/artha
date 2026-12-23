@@ -15,16 +15,23 @@
 // (u-<email_token>@<EMAIL_INGEST_DOMAIN>). Only the extracted alert sentence is stored, never the email.
 // See docs/EMAIL_CAPTURE.md.
 //
+// LinkedIn (Artha Jobs): forwarded emails from linkedin.com or a company's hiring system, and notifications of the LinkedIn
+// app posted by the Android app as { kind: 'linkedin', title, text, receivedAt }, are handed to _lib/jobs-server.js. They
+// never become transactions. Needs supabase/jobs-schema.sql.
+//
 // Credit card bills: when a bank debit and the card's own "payment received" message pair up (same amount,
 // within 3 days), the debit becomes a Credit Card Bill transfer — a bill paid through Amazon Pay, CRED or
 // net banking is never counted as spending.
 import { parseSms } from '../public/js/core/sms-parser.js';
 import { buildTransaction, stripPrivate, linkCardPayments } from '../public/js/core/categorize.js';
-import { parseEmail, emailTokenFromRecipient, gmailForwardingConfirmation } from '../public/js/core/email-parser.js';
+import { parseEmail, parseMime, senderAddress, emailTokenFromRecipient, gmailForwardingConfirmation } from '../public/js/core/email-parser.js';
 import { periodFor, startOfWeek, nowParts, addDays } from '../public/js/lib/dates.js';
 import { setCurrency, money, pct } from '../public/js/lib/format.js';
 import { uuid, hashString } from '../public/js/lib/util.js';
+import { HIRING_SENDERS } from '../public/jobs/js/core/linkedin.js';
+import { ALERT_SENDER } from '../public/jobs/js/core/search-alert.js';
 import { parseOfferSms } from './_lib/offer-sms.js';
+import { createJobs } from './_lib/jobs-server.js';
 
 const SB_URL = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SB_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '').trim();
@@ -269,6 +276,20 @@ async function saveEmailStatus(profile, patch) {
   });
 }
 
+// ---------------------------------------------------------------- Artha Jobs
+const isJobMail = (from) => { const d = String(from || '').split('@')[1] || ''; return ['linkedin.com', ...HIRING_SENDERS].some((x) => d === x || d.endsWith(`.${x}`)) || String(from).toLowerCase() === ALERT_SENDER; };
+const jobs = () => createJobs({
+  db: sb, log: (...p) => console.warn('[artha-ingest] jobs', ...p.map((x) => String((x && x.message) || x).slice(0, 160))),
+  notify: TELEGRAM ? (chat, text) => fetch(`https://api.telegram.org/bot${TELEGRAM}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }) }) : null,
+});
+/** Runs a Jobs call; when jobs-schema.sql hasn't been run the message is ignored instead of being retried for days. */
+async function toJobs(fn) {
+  try { return await fn(jobs()); } catch (e) {
+    if (/job_\w+/.test(String(e && e.message)) && /does not exist|schema cache|PGRST205|42P01/.test(String(e.message))) return { ok: true, ignored: true, reason: 'jobs-not-set-up' };
+    throw e;
+  }
+}
+
 /** POST /api/ingest?source=email — a bank alert email relayed by the Cloudflare Email Worker. */
 async function handleEmail(req, res) {
   if (!EMAIL_SECRET) return send(res, 503, { ok: false, error: 'Email capture is not configured: set EMAIL_INGEST_SECRET in Vercel (see docs/EMAIL_CAPTURE.md)' });
@@ -297,6 +318,14 @@ async function handleEmail(req, res) {
   if (confirm) {
     await saveEmailStatus(profile, { last_result: 'gmail_confirmation', last_subject: 'Gmail forwarding confirmation', gmail_confirmation: { ...confirm, at: new Date().toISOString() } });
     return send(res, 200, { ok: true, gmailConfirmation: true });
+  }
+
+  const mime = parseMime(raw);
+  if (isJobMail(senderAddress(mime.headers.from))) {
+    const h = mime.headers;
+    const out = await toJobs((j) => j.saveMail(profile.id, [{ id: h['message-id'] || '', from: h.from, subject: h.subject, date: h.date, text: mime.text, html: mime.html }]));
+    await saveEmailStatus(profile, { last_result: out.ignored ? out.reason : 'linkedin', last_subject: String(h.subject || '').slice(0, 140) });
+    return send(res, 200, out);
   }
 
   const r = parseEmail(raw, { receivedAt: Date.now(), timeZone: tz });
@@ -369,6 +398,10 @@ export default async function handler(req, res) {
 
     if (String(pick(body, ['kind']) || pick(query, ['kind']) || '').toLowerCase() === 'offer') {
       return await saveOffer(res, { profile, text, sender, receivedAt, timeZone: tz });
+    }
+
+    if (String(pick(body, ['kind']) || '').toLowerCase() === 'linkedin') {
+      return send(res, 200, await toJobs((j) => j.savePush(profile.id, { title: String(pick(body, ['title']) || '').slice(0, 300), text, at: receivedAt })));
     }
 
     const parsed = parseSms(text, { receivedAt, timeZone: tz, sender: sender ? String(sender) : undefined });

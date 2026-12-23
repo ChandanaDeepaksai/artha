@@ -16,6 +16,7 @@ final class Prefs {
   private static final String FORWARDED = "forwarded";
   private static final String NOTIFICATION_ID = "notificationId";
   private static final String OFFER_SMS = "offerSms";
+  private static final String LINKEDIN = "linkedIn";
   private static final String ASKED_PREFIX = "asked:";
   private static final String HEALTH_DENIALS = "healthDenials";
   /** Persisted retry queue (JSON array), managed by {@link Forwarder}. */
@@ -83,6 +84,17 @@ final class Prefs {
 
   static void setOfferSms(Context c, boolean on) {
     get(c).edit().putBoolean(OFFER_SMS, on).commit();
+  }
+
+  // ------------------------------------------------------------------------------ LinkedIn --
+
+  /** Opt-in "read LinkedIn's notifications" (Artha Jobs). Off by default; cleared on disconnect. */
+  static boolean linkedIn(Context c) {
+    return get(c).getBoolean(LINKEDIN, false);
+  }
+
+  static void setLinkedIn(Context c, boolean on) {
+    get(c).edit().putBoolean(LINKEDIN, on).commit();
   }
 
   // ------------------------------------------------------------------------------- status --

@@ -13,8 +13,12 @@ import { analyzeAll } from '../public/trade/js/core/news.js';
 import { createLive, clientOrderId as clientOrderIdFor, PROTECT_RETRY_MS, MAX_CLOCK_SKEW_MS } from './live.js';
 import { enforceHardLimits, HARD_LIMIT_DEFAULTS } from './limits.js';
 import { startOfDayIso, DEFAULT_DAY_TZ } from './lib/day.js';
+import { normalizeRules, buildRuleContext, evaluateRules, ruleBlockers, applyRulesToDecision, ruleTz } from '../public/trade/js/core/rules.js';
+import { normalizeQuant } from '../public/trade/js/core/quant/settings.js';
+import { mayOpen, isStrategy } from '../public/trade/js/core/quant/trader.js';
+import { createQuant } from './quant.js';
 
-export const WORKER_VERSION = '1.3.0';
+export const WORKER_VERSION = '1.4.0';
 
 const PLAN_COLUMNS = ['id', 'source', 'author', 'tweet_id', 'asset', 'product_symbol', 'side', 'entry_type', 'entry_low', 'entry_high', 'stop_loss', 'take_profits', 'leverage', 'size_contracts', 'remaining', 'risk_usd', 'confidence', 'confluence', 'status', 'mode', 'blockers', 'orders', 'entry_fill', 'exit_price', 'tp_index', 'realized_pnl', 'fees', 'fills', 'pending_update', 'hedge', 'close_reason', 'notes', 'opened_at', 'closed_at', 'created_at', 'updated_at'];
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -36,7 +40,7 @@ export const CLOCK_CHECK_MS = 10 * 60000;
 const CLOCK_RETRY_MS = 60000;
 const CLOCK_ALERT_REPEAT_MS = 60 * 60000;
 
-export function createBot({ db, delta, x, llm, notify, userId, liveTrading = false, pollSeconds = 10, log = console, now = () => new Date(), appUrl = '', fetchImpl = (...a) => fetch(...a), limits = HARD_LIMIT_DEFAULTS, stage = null, publicIp = null }) {
+export function createBot({ db, delta, x, llm, notify, userId, liveTrading = false, pollSeconds = 10, log = console, now = () => new Date(), appUrl = '', fetchImpl = (...a) => fetch(...a), limits = HARD_LIMIT_DEFAULTS, stage = null, publicIp = null, research = null, signals = null }) {
   const live = createLive(delta, { log, now });
   let settings = null;
   let plans = [];
@@ -213,6 +217,46 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     }
   }
 
+  // ---------------------------------------------------------------- your trading rules (settings.rules)
+  /** Recent plans (any status) for the rules: trades today, losing streak, last loss. Null if unreadable. */
+  async function recentPlans() {
+    try {
+      const since = new Date(now().getTime() - 8 * 86400000).toISOString();
+      const rows = await db.select('trade_plans', { user_id: `eq.${userId}`, created_at: `gte.${since}`, order: 'created_at.desc', limit: '400' });
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const p of plans) byId.set(p.id, p); // in-memory state is the freshest
+      return [...byId.values()];
+    } catch (e) {
+      log.warn(`trading rules: history unavailable (${e.message})`);
+      return null;
+    }
+  }
+  const rulesWithChecks = () => {
+    const rules = normalizeRules(settings && settings.rules);
+    return { rules, checks: rules.items.some((r) => r.on && r.type !== 'custom') };
+  };
+  const ruleCtxFor = (recent, plan) => buildRuleContext({ plans: recent, nowMs: now().getTime(), tz: ruleTz(settings), mode: plan.mode || settings.mode, excludeId: plan.id, prices });
+  /**
+   * Auto-checked rules the plan breaks (empty when none apply). Manual orders and approvals are always
+   * checked; autopilot trades unless you turned "Autopilot follows my rules" off. Fails closed.
+   */
+  async function rulesCheck(plan, { automatic = false } = {}) {
+    const { rules, checks } = rulesWithChecks();
+    if (!checks || (automatic && !rules.autopilot)) return [];
+    const recent = await recentPlans();
+    if (!recent) return ['Your trading rules could not be checked (trade history unavailable) — try again in a moment'];
+    return ruleBlockers(evaluateRules(rules, { plan, ctx: ruleCtxFor(recent, plan), equity: equityNow(), price: prices[plan.asset], zoneEntry: settings.risk.zone_entry }));
+  }
+  /** Autopilot decision → blocked by a broken rule, or held for your checklist (engine.onTweet stays untouched). */
+  async function withRules(result) {
+    if (!result || !result.plan || !['plan_created', 'pending_approval'].includes(result.decision)) return result;
+    const { rules, checks } = rulesWithChecks();
+    if (!rules.items.some((r) => r.on)) return result;
+    const recent = checks && rules.autopilot ? await recentPlans() : [];
+    const ctx = recent ? ruleCtxFor(recent, result.plan) : null;
+    return applyRulesToDecision(result, { rules, ctx, equity: equityNow(), price: prices[result.plan.asset], zoneEntry: settings.risk.zone_entry });
+  }
+
   function ctxFor(author, extra = {}) {
     const mine = plans.filter((p) => !author || String(p.author || '').toLowerCase() === String(author).toLowerCase());
     return {
@@ -251,6 +295,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     } else {
       const conf = analysis.kind === 'trade_plan' && MARKETS[analysis.symbol] && analysis.side ? await confluenceFor(analysis.symbol, analysis.side) : null;
       result = onTweet({ tweet, analysis, settings, plans, price: prices[analysis.symbol], equity: equityNow(), dailyPnl: await dailyPnl(), confluence: conf, now: iso() });
+      result = await withRules(result);
     }
     await db.insert('trade_tweets', {
       user_id: userId, tweet_id: t.id, author: t.author, text: t.text, url: t.url, tweet_at: t.created_at,
@@ -310,7 +355,8 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
       equity: equityNow(),
       confluence: plan.confluence,
       auto: automatic,
-      analysis: automatic ? { confidence: Number(plan.confidence) || 0 } : undefined,
+      // The analyser's confidence is about reading posts; a strategy's vote is judged by the strategy itself.
+      analysis: automatic && !isStrategy(plan) ? { confidence: Number(plan.confidence) || 0 } : undefined,
       sizing,
     });
     const extra = [];
@@ -333,6 +379,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
       }
     }
     if (plan.mode === 'live') extra.push(...(await liveEntryGuards(plan, market, quantity)));
+    extra.push(...(await rulesCheck(plan, { automatic })));
     check.blockers = [...new Set([...check.blockers, ...extra])];
     check.ok = check.blockers.length === 0;
     return check;
@@ -444,7 +491,17 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (!plan) return null;
     const price = prices[plan.asset];
     // Signal-originated actions must still be authorised at execution time; settings may have changed since analysis.
-    if (action.automatic) {
+    if (action.automatic && isStrategy(plan)) {
+      // Strategy trades (worker/quant.js) have their own permission. Closing or trimming only lowers risk, so it always may.
+      if (!['close', 'cancel'].includes(action.type)) {
+        const gate = mayOpen(settings, normalizeQuant(settings.quant), { liveReady: quant.liveReady() });
+        if (!gate.ok) {
+          await event('risk', `Strategy trade not opened (${plan.side} ${plan.asset}): ${gate.why}`, null, plan.id);
+          if (plan.status === 'approved') await savePlan({ ...plan, status: 'cancelled', close_reason: 'strategy_not_allowed', closed_at: iso() });
+          return null;
+        }
+      }
+    } else if (action.automatic) {
       const source = findSource(settings, plan.author);
       if (action.type === 'execute') {
         if (!isAutoTradingEnabled(settings, source)) {
@@ -679,7 +736,8 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (!saved) return saved;
     let p = saved;
     try {
-      if (wantsHedge(prev, p, settings.hedge)) p = await attachHedge(p);
+      // Strategies were tested without option hedges, so none are bought for their trades.
+      if (!isStrategy(p) && wantsHedge(prev, p, settings.hedge)) p = await attachHedge(p);
       if (hedgeNeedsClose(p, now().getTime()) || (p.hedge && p.hedge.status === 'closing_unknown')) p = await settleHedge(p, p.close_reason || 'position_closed');
       if (p.hedge && p.hedge.status === 'submission_unknown') p = await attachHedge(p);
     } catch (e) {
@@ -1130,6 +1188,8 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
         if (Number(p.size_contracts) >= 1) plan.size_contracts = plan.remaining = Math.floor(Number(p.size_contracts));
         const check = checkPlan(plan, { settings, price: prices[p.asset], openPlans: plans, dailyPnl: await dailyPnl(), equity: equityNow(), sizing: { ...sizing, contracts: plan.size_contracts } });
         if (!check.ok) throw new Error(check.blockers.join('; '));
+        const broken = await rulesCheck(plan);
+        if (broken.length) throw new Error(broken.join('; '));
         plan.status = 'approved';
         plan.notes = check.warnings.join(' · ') || null;
         await savePlan(plan);
@@ -1142,6 +1202,8 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
         if (!plan || plan.status !== 'pending_approval') throw new Error('This plan is no longer awaiting approval');
         const check = checkPlan(plan, { settings, price: prices[plan.asset], openPlans: plans, dailyPnl: await dailyPnl(), equity: equityNow() });
         if (!check.ok) throw new Error(check.blockers.join('; '));
+        const broken = await rulesCheck(plan);
+        if (broken.length) throw new Error(broken.join('; '));
         await savePlan({ ...plan, status: 'approved', mode: settings.mode });
         const saved = await runAction({ type: 'execute', planId: plan.id });
         return { status: saved ? saved.status : 'error' };
@@ -1188,6 +1250,9 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
         return { ok: true };
       }
       case 'test_connections': return testConnections();
+      case 'quant_research':
+      case 'quant_close':
+      case 'quant_resume': return quant.command(type);
       case 'simulate_post': {
         if (settings.mode === 'live') throw new Error('Simulated posts only run in paper mode');
         const author = String(p.author || ((settings.sources || [])[0] || {}).handle || 'sim').replace(/^@/, '');
@@ -1235,6 +1300,21 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     }
   }
 
+  // ---------------------------------------------------------------- strategies (Quant lab)
+  const quant = createQuant({
+    // Signals always come from the real market's candles, also when orders go to Delta's demo exchange.
+    db, delta: signals || delta, userId, now, log, research,
+    host: {
+      settings: () => settings, plans: () => plans, prices: () => prices, equity: equityNow, setStatus, event, tell: tellUser, savePlan, runAction,
+      check: (plan) => executionRiskCheck(plan, true),
+      // Strategy orders only use a price that is current, and in live mode only a reconciled account.
+      fresh: (asset) => {
+        const age = now().getTime() - (Number(priceAt[asset]) || 0);
+        return prices[asset] > 0 && age >= 0 && age <= QUOTE_MAX_AGE_MS && (settings.mode !== 'live' || !liveTrading || !delta.authed || !!liveState);
+      },
+    },
+  });
+
   async function start() {
     await loadSettings();
     const st = (await db.select('trade_state', { user_id: `eq.${userId}` }))[0];
@@ -1267,6 +1347,7 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
       // a manually approved resting paper entry can be evaluated in this same tick.
       await processCommands();
       await paperTick();
+      try { await quant.tick(); } catch (e) { setStatus('quant', false, e.message); log.warn(`strategies failed: ${e.message}`); }
       await expirePending();
       await riskMonitor();
     }
@@ -1275,5 +1356,5 @@ export function createBot({ db, delta, x, llm, notify, userId, liveTrading = fal
     if (t - timers.equity >= 60000) { timers.equity = t; await equitySnapshot(); await syncArtha(); }
   }
 
-  return { start, tick, handleTweet, handleCommand, processCommands, runAction, pollTweets, paperTick, attachHedge, settleHedge, alertsTick, levelsTick, newsTick, samplePrices, liveTick, protectionTick, softStopTick, clockTick, state: () => ({ settings, plans, prices, statuses, sinceId, liveState, protection, quotes, clock }) };
+  return { start, tick, handleTweet, handleCommand, processCommands, runAction, pollTweets, paperTick, attachHedge, settleHedge, alertsTick, levelsTick, newsTick, samplePrices, liveTick, protectionTick, softStopTick, clockTick, quant, state: () => ({ settings, plans, prices, statuses, sinceId, liveState, protection, quotes, clock }) };
 }

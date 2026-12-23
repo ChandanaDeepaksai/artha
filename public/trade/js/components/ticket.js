@@ -1,10 +1,11 @@
 // Order ticket with risk-based sizing, live checks and an options-hedge suggestion.
 import { html, useState, useEffect } from '../../../js/lib/ui.js';
 import { Button, Field, Icon, Seg, Toggle, Badge } from '../kit.js';
-import { useT, getT, runCommand, confirmT, toast, prices, equityNow } from '../store.js';
+import { useT, getT, runCommand, confirmT, preTradeT, toast, prices, equityNow } from '../store.js';
 import { MARKETS, fmtPrice, fmtUsd, roundToTick } from '../core/markets.js';
 import { sizePosition, checkPlan, liquidationPrice, rewardRisk, entryRef, takerCostRate } from '../core/risk.js';
 import { riskBreakdown, liveRisk, orderOutcome } from '../ticket-math.js';
+import { tradeCheck } from './pretrade.js';
 
 const STAGE_NAME = { canary: 'Canary', testnet: 'Demo-account', full: 'Live' };
 
@@ -40,6 +41,14 @@ export function Ticket({ asset, atr, preset }) {
   const rr = rewardRisk(plan, ref);
   const liq = liquidationPrice(plan.side, ref, sizing.leverage || plan.leverage);
   const costs = riskBreakdown({ entry: ref, stop: plan.stop_loss, contracts: sizing.contracts, contractValue: m.contractValue, feeRate, slippageBps: risk.slippage_bps });
+  // Your rules and past mistakes for this exact trade (the worker re-checks the rules when it executes it).
+  const draft = { ...plan, mode: (s.settings && s.settings.mode) || 'paper', risk_usd: sizing.riskUsd != null ? Math.round(sizing.riskUsd * 100) / 100 : null };
+  const tc = tradeCheck(draft);
+  const inlineWarn = tc.warnings.filter((w) => w.kind !== 'no_stop' && w.title !== 'No stop-loss');
+  const autoN = tc.evals.length - tc.checklist.length;
+  // Before a stop is typed, rules that need one (R:R, risk %, stop required) wait instead of flashing red.
+  const slPending = !plan.stop_loss && !tried;
+  const shownBroken = slPending ? tc.broken.filter((e) => !['min_rr', 'max_risk_pct', 'require_sl'].includes(e.type)) : tc.broken;
 
   function autoLevels() {
     if (!px) return;
@@ -71,13 +80,14 @@ export function Ticket({ asset, atr, preset }) {
     setTried(true);
     if (Object.keys(fieldErrors(true)).length || !check.ok) return;
     const live = s.settings && s.settings.mode === 'live';
-    const ok = await confirmT({
-      title: `${live ? 'LIVE' : 'Paper'} ${f.side.toUpperCase()} ${m.symbol}`,
-      body: `${sizing.contracts} contracts (${sizing.qty.toFixed(4)} ${asset}) · notional ${fmtUsd(sizing.notional)} · margin ${fmtUsd(sizing.margin)} at ${sizing.leverage}x · risk ${sizing.riskUsd != null ? fmtUsd(sizing.riskUsd) : '—'}${costs ? ` (incl. ${fmtUsd(costs.costs)} fees & slippage)` : ''}${check.warnings.length ? `\n\nNote: ${check.warnings.join('; ')}` : ''}`,
-      confirmLabel: live ? 'Send live order' : 'Place paper order',
-      danger: live,
-      requireText: live ? 'LIVE' : null,
-    });
+    const title = `${live ? 'LIVE' : 'Paper'} ${f.side.toUpperCase()} ${m.symbol}`;
+    const body = `${sizing.contracts} contracts (${sizing.qty.toFixed(4)} ${asset}) · notional ${fmtUsd(sizing.notional)} · margin ${fmtUsd(sizing.margin)} at ${sizing.leverage}x · risk ${sizing.riskUsd != null ? fmtUsd(sizing.riskUsd) : '—'}${costs ? ` (incl. ${fmtUsd(costs.costs)} fees & slippage)` : ''}${check.warnings.length ? `\n\nNote: ${check.warnings.join('; ')}` : ''}`;
+    const confirmLabel = live ? 'Send live order' : 'Place paper order';
+    const pre = tradeCheck(draft);
+    if (pre.broken.length) { toast(`Your rule “${pre.broken[0].label}”: ${pre.broken[0].detail}`, { tone: 'bad', duration: 8000 }); return; }
+    const ok = pre.evals.length || pre.warnings.length
+      ? await preTradeT({ title, body, evals: pre.evals, warnings: pre.warnings, confirmLabel, danger: live, requireText: live ? 'LIVE' : null })
+      : await confirmT({ title, body, confirmLabel, danger: live, requireText: live ? 'LIVE' : null });
     if (!ok) return;
     setBusy(true);
     try {
@@ -128,7 +138,11 @@ export function Ticket({ asset, atr, preset }) {
         : check.blockers.length > 0 && html`<div class="callout bad"><${Icon} name="block" /><span>${check.blockers[0]}</span></div>`}
       ${check.blockers.length === 0 && check.warnings.length > 0 && html`<div class="callout warn"><${Icon} name="warning" /><span>${check.warnings[0]}</span></div>`}
       ${m.options && plan.stop_loss && html`<div class="callout gold"><${Icon} name="shield" /><span>Hedge idea: a ${f.side === 'long' ? 'put' : 'call'} near ${P(plan.stop_loss)} caps gap risk beyond your stop — build it in <a href="#/options">Options</a>.</span></div>`}
-      <${Button} variant=${f.side === 'long' ? 'up' : 'down'} size="lg" block loading=${busy} disabled=${!px} onClick=${submit}>
+      ${shownBroken.length > 0
+        ? html`<div class="callout bad" data-test="ticket-rule"><${Icon} name="rule" /><span><b>Your rule:</b> ${shownBroken[0].label} — ${shownBroken[0].detail}.${shownBroken.length > 1 ? ` (+${shownBroken.length - 1} more)` : ''} <a href="#/bot">Edit rules</a></span></div>`
+        : inlineWarn.length > 0 && html`<div class=${`callout ${inlineWarn[0].severity === 'high' ? 'bad' : 'warn'}`} data-test="ticket-mistake"><${Icon} name="psychology" /><span><b>${inlineWarn[0].title}.</b> ${inlineWarn[0].message}${inlineWarn.length > 1 ? ` · +${inlineWarn.length - 1} more` : ''}</span></div>`}
+      ${tc.evals.length > 0 && html`<div class="rules-line" data-test="ticket-rules"><${Icon} name="checklist" /><span class="rl-text">${autoN ? (shownBroken.length ? `${shownBroken.length} of ${autoN} rule${autoN === 1 ? '' : 's'} broken` : autoN === 1 ? 'Your rule passes' : `All ${autoN} rules pass`) : ''}${autoN && tc.checklist.length ? ' · ' : ''}${tc.checklist.length ? `${tc.checklist.length} to tick before sending` : ''}</span><a href="#/bot">Edit</a></div>`}
+      <${Button} variant=${f.side === 'long' ? 'up' : 'down'} size="lg" block loading=${busy} disabled=${!px || shownBroken.length > 0} onClick=${submit}>
         ${f.side === 'long' ? 'Buy / Long' : 'Sell / Short'} ${asset}
       <//>
     </div>

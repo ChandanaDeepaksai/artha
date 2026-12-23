@@ -76,7 +76,9 @@ database copy exposes users' keys — rotate immediately (section 8).
 
 1. **Database** (Supabase SQL editor), in order: `supabase/trade-schema.sql`, then every file in
    `supabase/migrations/` oldest first (including `20261205_trade_worker_lease.sql` — without it the
-   worker never starts its trading loop), then `supabase/tests/verify_trade_rls.sql`. The
+   worker never starts its trading loop — `20261207_trade_rules.sql`, which lets users save their
+   trading rules, and `20261223_trade_quant.sql`, which the Quant lab's strategies need), then
+   `supabase/tests/verify_trade_rls.sql`. The
    verification rolls itself back and must end with only `ok:` notices. All files are safe to re-run.
 2. **Website**: push to GitHub; Vercel redeploys. Required env: `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
    `SUPABASE_SERVICE_ROLE_KEY`, `TRADE_KEYS_PUBLIC_KEY`.
@@ -118,6 +120,14 @@ and the server's public IP (whitelist this IP on every Delta key used here).
   cannot fill the disk. Logs never contain API secrets; user ids are shortened to 8 characters.
 - **Daily**: glance at Supabase `trade_events` with `kind in ('risk','error')` and at
   `trade_credentials` rows with `status = 'failed'`.
+- **Strategies (Quant lab)**: `trade_state.statuses.quant` says whether they vote, wait for prices or are
+  off. Every four hours the worker reads the new candles about 20 s after they close; a missing candle is
+  never guessed, the strategies wait and say so. State is one row per user in `trade_quant`.
+- **Monthly search**: once every 30 days, and when a user presses *Run now* (at most once an hour), one
+  thread downloads about 4 MB of public prices from `data.binance.vision` (allow it in an outbound
+  firewall) and tests every idea. It is shared by all users, never blocks the trading loop, needs roughly
+  250 MB of memory while it runs and stops itself after 15 minutes. If the archive can't be reached it uses
+  Delta's shorter history.
 
 ## 6. Incident response
 
@@ -132,6 +142,9 @@ and the server's public IP (whitelist this IP on every Delta key used here).
 | Worker host lost | Rebuild from this runbook on a host with the **same reserved IP**; restore `/etc/artha-trade` from your offline backup. |
 | "No stop-loss on Delta" alert | ARTHA re-places a reduce-only stop for its own contracts every 30 s and closes the position itself if the price reaches the plan's stop. Open Delta: if the stop is there, ARTHA's detection disagrees with Delta's order format — report it and keep `LIVE_STAGE=canary`; if it isn't, place it by hand or close the position. New entries stay paused until every position is protected. |
 | "Server clock is … off Delta's" | Fix time sync: `timedatectl` must show "System clock synchronized: yes" (`sudo timedatectl set-ntp true`, or `chronyc tracking` with chrony). Entries resume within a minute of the clock being right. |
+| "The strategies fell …% from their best point" | The strategies reached the user's own limit and open nothing new; open trades are still closed when their signal ends. Look at Quant lab → *Since you switched them on* before pressing **Resume**. |
+| Strategies should stop at once | Quant lab → switch off, then *Close it now*. For everything: the kill switch. For all users: `LIVE_TRADING=false` and restart. |
+| "The strategies need a one-time database update" | Run `supabase/migrations/20261223_trade_quant.sql`. The worker notices within ten minutes. |
 | Worker log "Trading loop paused … lease" | Another worker holds the lease (stop it), or the lease migration was not run, or Supabase is unreachable. Exchange stops keep protecting open positions meanwhile. |
 
 Kill-switch behaviour: it cancels pending plans, cancels resting ARTHA entries, closes ARTHA's own
@@ -238,13 +251,17 @@ is part of the drill: a restored database is useless without it.
 
 Engineering
 - [ ] CI green on the exact commit deployed; `verify_trade_rls.sql` passes on production.
-- [ ] All migrations applied on production, including `20261205_trade_worker_lease.sql`.
+- [ ] All migrations applied on production, including `20261205_trade_worker_lease.sql`, `20261207_trade_rules.sql`
+      and `20261223_trade_quant.sql`.
 - [ ] `scripts/testnet-conformance.js` passes on testnet from the worker host (output kept).
 - [ ] Preflight passes on **prod** from the worker host (Delta requires Read + Trading permission for
       the account checks; preflight never sends a write).
 - [ ] Testnet canary (section 7) completed and documented, including the failure-injection,
       protection-monitor and single-worker steps.
 - [ ] Real-money canary (section 7b) completed and reviewed before `LIVE_STAGE=full`.
+- [ ] If strategies are to trade real money: their paper trial (30 days and 10 trades, counted by the worker) looked at
+      trade by trade, and [QUANT_LAB.md](QUANT_LAB.md) read, limits included. In the canary they can hold one position
+      only, so the canary tests the orders, not the strategies.
 - [ ] Monitoring live: dead-man switch alerting to you, Telegram alerts tested.
 - [ ] Backups configured and one restore drill done; vault key backed up offline.
 - [ ] `HARD_MAX_*` caps set deliberately for the first cohort (lower than the defaults is fine).

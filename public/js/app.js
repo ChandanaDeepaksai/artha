@@ -75,6 +75,7 @@ function ModalHost() {
 }
 
 const LIFE_APPS = [
+  { id: 'jobs', label: 'LinkedIn jobs', detail: 'résumés, matches, auto-apply', icon: 'work', title: 'Artha Jobs — your LinkedIn notifications, the right résumé for each job, auto-apply and follow-ups', group: 'life', cls: 'nav-trade' },
   { id: 'health', label: 'Health', detail: 'diet, workouts, medicines', icon: 'favorite', title: 'Artha Health — diet, workouts, weight and medicines', group: 'life', cls: 'nav-trade nav-health' },
   { id: 'focus', label: 'Focus', detail: 'habits, Pomodoro, journal', icon: 'timer', title: 'Artha Focus — habits, Pomodoro timer and daily journal', group: 'life', cls: 'nav-trade' },
   { id: 'split', label: 'Split', detail: 'shared bills & UPI settle-up', icon: 'group', title: 'Artha Split — split bills, simplify debts and UPI QR settle-up', group: 'life', cls: 'nav-trade' },

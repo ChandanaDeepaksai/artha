@@ -14,8 +14,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 
 SITE_URL="${1:-https://artha-worker.vercel.app}"
-VERSION_NAME="1.3.0"
-VERSION_CODE=4
+VERSION_NAME="1.4.0"
+VERSION_CODE=5
 MIN_SDK=24
 TARGET_SDK=35
 BUILD_TOOLS_VERSION="36.1.0"
@@ -90,11 +90,11 @@ mkdir -p "$BUILD/gen/app/artha/android" "$BUILD/classes" "$BUILD/dex" "$BUILD/te
 say "Unit tests"
 SRC="$HERE/src/app/artha/android"
 javac -encoding UTF-8 --release 11 -d "$BUILD/test-classes" \
-  "$SRC/SmsFilter.java" "$SRC/OfferFilter.java" "$SRC/ShareRules.java" \
+  "$SRC/SmsFilter.java" "$SRC/OfferFilter.java" "$SRC/ShareRules.java" "$SRC/LinkedInFilter.java" \
   "$SRC/MiniJson.java" "$SRC/CivilTime.java" "$SRC/ReminderMath.java" "$SRC/HealthDays.java" \
   "$HERE/test/SmsFilterTest.java" "$HERE/test/OfferFilterTest.java" "$HERE/test/ShareRulesTest.java" \
-  "$HERE/test/ReminderMathTest.java" "$HERE/test/HealthDaysTest.java"
-for test in SmsFilterTest OfferFilterTest ShareRulesTest ReminderMathTest HealthDaysTest; do
+  "$HERE/test/ReminderMathTest.java" "$HERE/test/HealthDaysTest.java" "$HERE/test/LinkedInFilterTest.java"
+for test in SmsFilterTest OfferFilterTest ShareRulesTest ReminderMathTest HealthDaysTest LinkedInFilterTest; do
   java -cp "$BUILD/test-classes" "$test" > "$BUILD/$test.log" \
     || { cat "$BUILD/$test.log"; die "$test failed"; }
   printf '%s: %s\n' "$test" "$(tail -n 1 "$BUILD/$test.log")"

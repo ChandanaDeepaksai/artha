@@ -16,6 +16,7 @@ A live, private, beautifully designed personal-finance web app built for India-f
 - An **Android app** you download from your own site, installable as an app on any other phone (PWA), works on any screen size, light "ivory & emerald" theme.
 - **Artha Trade** (`/trade/`): a crypto-futures terminal for Delta Exchange in the same light Artha theme (dark is one click away). It has live charts, indicator cards that open their own charts, signal analysis for the X/Twitter accounts you choose, an autopilot with hard risk limits and options hedging. It also has live news with price impact, your own **price alerts** plus automatic alerts for sudden moves and big candles, a **Markets** screener (multi-timeframe trend, volatility, funding, correlation), a **Backtest** lab for indicator strategies, and performance analytics including when you trade best. Your trading equity flows into Artha's net worth. See [section 6](#6-artha-trade--crypto-futures-terminal--autopilot-trade).
 - **Artha Health** (`/health/`, opens like Artha Trade, with **Back to Artha** at the top): a diet plan built around you — with exactly as many meals as you eat (one meal a day, 16:8, three meals, snacks) and the AI coach's pros and cons for your pattern — "I don't have these, I have these" recipe swaps, calorie and **protein tracking** with your minimum and foods to reach it, gym logging ("bench 4x8 60kg") with suggested sessions and progress analysis, daily weight with the real trend, **medicine reminders** on your phone, and steps, sleep and weight from **Samsung Health / Health Connect** or Apple Health. See [section 7](#7-artha-health--diet-training-weight--medicines-health).
+- **Artha Jobs** (`/jobs/`): your LinkedIn job search in one place. It reads LinkedIn's emails and phone notifications, finds the jobs in them, picks the best of your role-specific résumés for each one, **applies by email by itself** within rules you set, gets Easy Apply and company forms ready for one tap, suggests what to change in your résumé, and follows answers, interviews and follow-ups. See [section 8](#8-artha-jobs--linkedin-résumés--applications-jobs).
 - **Artha Life Suite** (`/split/`, `/tax/`, `/vault/`, `/focus/`, `/travel/`, `/home/`): 6 integrated companion apps sharing the same ivory & emerald Artha theme, same login, `← Back to Artha` navigation and live read-only access to your Money, Trade and Health data:
   - **Split** (`/split/`): free Splitwise synced to bank SMS/Money transactions, equal/exact/%/shares splitting, minimum-transfer debt simplification (+ Simplified / Pairwise toggle), scannable UPI QR (`upi://pay`) settle-up, auto-matched incoming UPI credits, and true personal spend summary.
   - **Tax** (`/tax/`): India FY 2025–26 / 2026–27 Old vs New Regime comparison (₹12L Sec 87A rebate + marginal relief), HRA, Equity STCG (20%) & LTCG (12.5% above ₹1.25L) + tax-loss harvesting, Crypto VDA (Sec 115BBH 30% on profitable trades + Sec 194S 1% TDS from Artha Trade), Advance Tax schedule & CA CSV/print pack.
@@ -36,7 +37,7 @@ You need three free accounts: **GitHub**, **Supabase** and **Vercel**. Do these 
 ### Step 1 — Create the database (Supabase)
 
 1. Go to <https://supabase.com> → **New project**. Pick a name (e.g. `artha`), a strong database password, and the region closest to you (e.g. *Mumbai*). Wait ~2 minutes for it to start.
-2. Open **SQL Editor → New query**, paste the entire contents of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. You should see "Success. No rows returned". Do the same with [`supabase/deals-schema.sql`](supabase/deals-schema.sql) (Deals), [`supabase/health-schema.sql`](supabase/health-schema.sql) (Artha Health), and [`supabase/life-schema.sql`](supabase/life-schema.sql) (Split, Tax, Vault, Focus, Travel & Home).
+2. Open **SQL Editor → New query**, paste the entire contents of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. You should see "Success. No rows returned". Do the same with [`supabase/deals-schema.sql`](supabase/deals-schema.sql) (Deals), [`supabase/health-schema.sql`](supabase/health-schema.sql) (Artha Health), [`supabase/life-schema.sql`](supabase/life-schema.sql) (Split, Tax, Vault, Focus, Travel & Home), and [`supabase/jobs-schema.sql`](supabase/jobs-schema.sql) (Artha Jobs).
 3. Open **Project Settings → API Keys** (or **Data API**) and copy:
    - **Project URL** — e.g. `https://abcd1234.supabase.co`
    - **anon / publishable key** — safe to expose in the browser
@@ -68,10 +69,10 @@ git push -u origin main
    | `TELEGRAM_BOT_TOKEN` | *(optional)* see Telegram alerts below |
    | `TELEGRAM_BOT_USERNAME` | *(optional)* your bot's username without the @, so Settings can link straight to it |
    | `KITE_API_KEY` + `KITE_API_SECRET`, `UPSTOX_API_KEY` + `UPSTOX_API_SECRET`, `FYERS_APP_ID` + `FYERS_SECRET_KEY`, `ANGEL_API_KEY` | *(optional)* live broker connections on the Stocks page — see [section 3](#3-stocks--every-broker-in-one-place). Without them, people upload their broker's holdings file instead. |
-   | `LLM_API_KEY` | *(optional)* turns on the AI assistant, the 5-minute AI news brief, reading shared screenshots in Deals and Artha Health's meal photos, AI chef and workout reading. A free Gemini key from aistudio.google.com works, and a Gemini key also powers the Deals card-offer refresh. |
+   | `LLM_API_KEY` | *(optional)* turns on the AI assistant, the 5-minute AI news brief, reading shared screenshots in Deals and Artha Jobs, Artha Health's meal photos, AI chef and workout reading, and Artha Jobs' letter polishing and résumé ideas. A free Gemini key from aistudio.google.com works, and a Gemini key also powers the Deals card-offer refresh. |
    | `LLM_BASE_URL`, `LLM_MODEL` | *(optional)* any OpenAI-compatible API. Defaults: Gemini's OpenAI endpoint and `gemini-2.5-flash`. |
    | `SWIGGY_MCP_ENABLED`, `ZOMATO_MCP_ENABLED` | *(optional)* `true` once Swiggy / Zomato have allowlisted `https://<your-site>/connect/` for live prices in Deals — see [section 4](#4-deals--the-lowest-final-price-across-apps). |
-   | `CRON_SECRET` | *(optional)* any long random string; protects the daily Deals offer refresh and the Artha Health Telegram briefing / reminders. |
+   | `CRON_SECRET` | *(optional)* any long random string; protects the daily Deals offer refresh, the Artha Health Telegram briefing / reminders and Artha Jobs' daily check of the companies you watch. |
    | `SITE_URL` | *(optional)* your site's address, used in Artha Health's Telegram messages and the Open Food Facts User-Agent (defaults to the request's address). |
    | `AI_ALLOW_DEMO` | *(optional)* `true` lets signed-out demo visitors use the AI (10 questions/hour per IP). Leave it unset to keep your key private. |
 
@@ -276,9 +277,10 @@ A pro trading terminal for **Delta Exchange India** in Artha's own light theme. 
 | **Terminal** | Live BTC/ETH/XRP/SOL perpetuals (Delta WebSocket + REST backup), TradingView Lightweight Charts with EMA 20/50/200, Bollinger, VWAP, Supertrend, RSI and MACD. Live **Order book & trades** (depth ladder, spread, buyer/seller imbalance, bid/ask walls, 1 m & 5 m taker flow, click-to-prefill limit price) and **Key levels & volume profile** (PDH/PDL/PDC, weekly/monthly opens, floor pivots, visible-range POC/VAH/VAL, one-click *Show on chart*). Wick and candle-pattern markers, support/resistance and a 9-check technical read. Order ticket with risk-based sizing, ATR “smart levels”, R:R and liquidation estimate. Positions, orders, history and a bot activity log. |
 | **Markets** | Screener for all four perpetuals: 24 h / 7 d / 30 d change, funding (per 8 h and yearly), open interest, 30-day realized volatility, ATR %, RSI on 1 h / 4 h / 1 d, trend score and distance from the 30-day high/low. Plus a multi-timeframe trend matrix, a correlation heatmap with BTC beta, relative performance, **When the market moves** (7 × 24 IST hourly volatility heatmap with busiest/quietest hours and weekend vs weekday comparison) and plain-English takeaways. |
 | **Signals** | Every post from the X accounts you add in Autopilot (each set to auto-trade or ask first; none are pre-set), analysed within seconds. Trade plans (entry/zone, SL, TPs, leverage), updates (cancel, close, take 50% off, SL to entry, move SL/TP) and commentary with sentiment. Shows the bot’s decision, with one-click approve, reject or apply. Includes an analyser playground and **Simulate**, which rehearses a post through the whole pipeline on paper. |
-| **Autopilot** | Bot on/off, auto-execute or ask first, per-source auto-trade, paper/live mode (typed confirmation), kill switch, all risk rules, options protection and Telegram alerts. |
+| **Autopilot** | Bot on/off, auto-execute or ask first, per-source auto-trade, paper/live mode (typed confirmation), kill switch, all risk rules, options protection and Telegram alerts. **My trading rules**: write the rules you trade by — auto-checked ones (max trades a day, stop after N losses in a row, cool-down after a loss, minimum reward:risk, max leverage / risk, trading or quiet hours, no weekends, never add to a loser, avoid a coin + direction) block any trade that breaks them, manual or autopilot; checklist rules in your own words must be ticked before every manual trade, and the autopilot holds its signals for your approval while you have any. |
+| **Quant lab** | **The bot's own strategies.** It builds 436 strategies from ten ideas, tests them on six years of real prices, lets the ideas that hold up vote together, trades the result (on paper until you approve real money) and takes the vote away from one that stops working. A new search runs every month. Shows each strategy's vote per coin, honest results (+6.4% a year in two years it had never seen, worst fall −7.1%, more than half of the months losing), its record since you switched it on, and a builder to test your own idea. How it works and its limits: [docs/QUANT_LAB.md](docs/QUANT_LAB.md). |
 | **Options** | Live BTC/ETH option chain (IV, delta). **Protect open positions**: one click buys a put for a long or a call for a short, or turn on auto-protection within a premium budget. Strategy builder with payoff and Black-Scholes “today” curve: protective put/call, collar, straddle, strangle, spreads. |
-| **Performance** | Equity curve, **Drawdown** (underwater chart, recovery & days since peak), daily P&L, P&L calendar, **Risk lab** (1,000-path Monte Carlo fan chart for your next 50/100/250 trades, risk of ruin, ¼/½/full Kelly sizing vs your risk, SQN), win rate, profit factor, expectancy, R-multiples, edge by source/market/direction, and a trade journal with CSV export (handy for tax). **When you trade best**: P&L by weekday, time of day and holding time, win/loss streaks and takeaways. |
+| **Performance** | **Mistakes to stop repeating** (the trade coach: revenge trades, overtrading, trading on after a losing streak, missing or blown stops, targets under 1R, oversized risk, high leverage, your worst hours, weekend trades, losing setups and sources — each with its cost, a one-tap rule and *Ask Trade AI*), equity curve, **Drawdown** (underwater chart, recovery & days since peak), daily P&L, P&L calendar, **Risk lab** (1,000-path Monte Carlo fan chart for your next 50/100/250 trades, risk of ruin, ¼/½/full Kelly sizing vs your risk, SQN), win rate, profit factor, expectancy, R-multiples, edge by source/market/direction, and a trade journal with CSV export (handy for tax). **When you trade best**: P&L by weekday, time of day and holding time, win/loss streaks and takeaways. |
 | **Backtest** | Test EMA-cross, RSI mean-reversion, Supertrend, Bollinger, MACD and Donchian strategies on Delta history with stop/target (ATR multiples), risk-based sizing, fees and slippage. It shows the equity curve vs buy-and-hold, drawdown, trades on the chart, monthly returns, stats (win rate, profit factor, expectancy, max drawdown, Sharpe), a trades table with CSV export and a parameter-sweep heatmap. Signals fill at the next bar's open, and the stop is assumed to fill first when a bar touches both. Funding isn't modelled. |
 | **News** | Headlines from Cointelegraph, CoinDesk, Decrypt, The Block, Bitcoin Magazine, Google News (crypto and macro) and the Federal Reserve, refreshed every 5 minutes. Each story shows the coins it affects, bullish/bearish sentiment, impact level, a one-line expected effect and the **actual move since it was published**. Also a market-mood gauge per coin and an optional AI brief. |
 | **Setup** | Live status of the autopilot server (the worker), Delta, X, AI, Telegram and Artha sync, a connection test, your user id, and copy-paste setup commands. |
@@ -291,6 +293,8 @@ Under the main chart, **indicator cards** show live readings. Click a card to op
 - Telegram messages around the clock from the worker.
 
 **Your price alerts.** Click **Set alert** above the chart (or **+ Price alert** in the bell) to be told when, say, BTC reaches 60,000. Each alert fires once: a toast and chime in the app, and Telegram from the worker 24/7. Active alerts are drawn on the chart and listed in the bell and in Autopilot.
+
+**Your rules and past mistakes, before every trade.** When you place an order (or approve an autopilot plan), a pre-trade check shows any past mistake the trade repeats — e.g. *“You lost a trade 12 min ago. Trades you opened this soon after a loss: 33% won, net −$70”* — and your rules as a checklist. The order button stays disabled until every checklist rule is ticked, and a broken auto-checked rule blocks the trade outright. The worker enforces the same auto-checked rules on its side (run `supabase/migrations/20261207_trade_rules.sql` once so rules can be saved).
 
 Tune or test all of these in **Autopilot → Price & news alerts**.
 
@@ -353,8 +357,9 @@ Updates are matched to **that author’s** open plan: a reply thread wins, then 
    | `TELEGRAM_BOT_TOKEN` | optional — alerts for every decision, sudden moves, big candles and news; chat id goes in Autopilot |
    | `APP_URL` | optional — your deployed site, e.g. `https://artha-you.vercel.app`, so the worker can send 24/7 news alerts |
 5. **X API cost.** X is pay-per-use: you are billed per post returned (about $0.005 at the time of writing; check X’s pricing page), and the worker only asks for new posts (`since_id`). Two accounts posting ~30 times a day comes to roughly $9/month.
-6. **Tune Autopilot.** Add the X accounts you want to follow (none are pre-set), then review the risk rules (defaults: 1% risk per trade, max 10x, 3 open trades, 3% daily loss limit, stop required, no chasing more than 0.6% past the entry, posts older than 10 minutes never traded) and options protection.
-7. **Go live last, in stages.** Paper-trade until Performance convinces you. Then:
+6. **Quant lab (optional).** Run [`supabase/migrations/20261223_trade_quant.sql`](supabase/migrations/20261223_trade_quant.sql) if you haven't yet, restart the worker, then switch the strategies on in **Trade → Quant lab**. They trade on paper. Real money needs 30 days and 10 finished trades on paper, your approval, and everything in step 8.
+7. **Tune Autopilot.** Add the X accounts you want to follow (none are pre-set), then review the risk rules (defaults: 1% risk per trade, max 10x, 3 open trades, 3% daily loss limit, stop required, no chasing more than 0.6% past the entry, posts older than 10 minutes never traded) and options protection.
+8. **Go live last, in stages.** Paper-trade until Performance convinces you. Then:
    1. **Demo account:** `DELTA_ENV=testnet` with testnet keys and `LIVE_TRADING=true`; run `node worker/scripts/testnet-conformance.js` (places and cancels 1-contract demo orders to prove Delta behaves the way the safety logic assumes), `node worker/preflight.js`, then the testnet canary in [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md) §7.
    2. **Real-money canary:** `DELTA_ENV=prod`, `LIVE_TRADING=true`, `LIVE_TRADING_CONFIRM=I-ACCEPT-REAL-MONEY-RISK` (stage `canary` is the default), your own account and a small balance you can afford to lose; restart the worker, check the log says `stage canary`, and switch **Autopilot → Trading mode → Live** (you have to type LIVE). Run it for at least two weeks / 20 round trips (runbook §7b).
    3. **Full:** only after reviewing the canary, set `LIVE_STAGE=full` (and `HARD_MAX_*` deliberately for your size).
@@ -450,17 +455,47 @@ big diet changes, especially before fasting if you have diabetes, take glucose-l
 
 ---
 
-## 8. Run locally
+## 8. Artha Jobs — LinkedIn, résumés & applications (`/jobs/`)
+
+A separate app in the same Artha theme and sign-in: sidebar → **LinkedIn jobs ↗**, or `/jobs/`. Try it at `/jobs/?demo`.
+
+LinkedIn has no way for an app to read your notifications or press Easy Apply, and its rules forbid bots that do it. So Artha
+Jobs never opens linkedin.com. It reads what LinkedIn **sends you**, and applies by itself where applying is an email:
+
+| | |
+|---|---|
+| **LinkedIn** | Job alerts, hiring posts, recruiter messages, "your application was viewed" and invitations, from LinkedIn's emails (every 10 minutes) and, with the Android app 1.4+, from its phone notifications. Public hiring posts outside your network come through free Google Alerts. Recruiter messages come with a reply ready to copy. |
+| **Résumés** | One for each kind of job (PDF or Word). Artha scores every job against each of them, says why, and uses the best. Each résumé gets a check-up. |
+| **Auto-apply** | A post with an email address is answered from **your own Gmail** with the résumé attached and the details the post asks for (CTC, notice period…). By itself or after your OK: you choose, with a minimum match, daily limit, hours and time to undo. |
+| **Apply now** | Easy Apply, company forms and "DM me" posts, one at a time with résumé, answers and message ready. An optional browser extension fills company forms; you press Submit. |
+| **Better résumé for a job** | A summary that names the role, proof from your other résumés, the post's own wording. Only true things: numbers are never invented, and a skill is added only when you say you have it. Word files keep their design. |
+| **Applications** | What went out, answers (read from the same thread), interviews with preparation questions from your own résumé, follow-ups after a week. |
+| **Insights & coach** | Which résumé gets answers, what to learn next, and the ✨ button. |
+
+**Set it up**
+
+1. Supabase → SQL Editor → run `supabase/jobs-schema.sql` (safe to run again).
+2. Open `/jobs/`, upload your résumés and fill in **Profile & answers**.
+3. **Connections → Gmail**: copy the script, paste it at script.new, run `connectArtha`.
+4. On LinkedIn, switch on email notifications and make job alerts for your roles and cities.
+5. **Auto-apply**: choose *Ask me first* or *Automatic*.
+
+Everything else — the rules, what the script can and can't do, the form filler, privacy and fixes — is in
+[docs/LINKEDIN_JOBS.md](docs/LINKEDIN_JOBS.md).
+
+---
+
+## 9. Run locally
 
 ```bash
-# Demo mode (no database needed): http://localhost:8080/?demo  ·  trading: /trade/?demo  ·  health: /health/?demo
+# Demo mode (no database needed): http://localhost:8080/?demo  ·  trading: /trade/?demo  ·  health: /health/?demo  ·  jobs: /jobs/?demo
 python3 -m http.server 8080 --directory public
 
 # Full stack incl. API functions (needs Node 18+ and the Vercel CLI)
 npx vercel dev
 ```
 
-Tests: 858 checks covering the SMS parser for 20+ banks, categoriser, smart unknown-merchant suggestions & AI classification (`/api/chat` classify mode), analytics, CSV import, balances and the `/api/ingest` endpoint against a fake Supabase, plus broker holdings files (Zerodha, Groww, Upstox, Dhan…), stock valuation, the quotes and broker APIs, and Deals: coupon parsing, the final-price, top-up, card-limit and movie-offer rules, card advice, membership value, matching picks to payments, price memory, basket splitting, offer SMS in `/api/ingest`, and `/api/deals` (basket, recipe, usual orders, the daily alerts job) against fake Swiggy, Zomato, Gemini and Telegram servers. For Artha Health they cover the Indian food and recipe data, veg / egg / non-veg / Jain / vegan rules and no-non-veg weekdays, unknown-food macro estimates, calorie and protein targets, the meal planner for one to six meals a day (allergies, variety, eating window), pantry swaps, the workout parser, custom-exercise muscle inference and progression, weight trend and adaptive TDEE, medicine schedules and adherence, the health score, the offline coach and CSV import, plus `/api/health` (photos, AI chef rules, barcodes, phone capture, Telegram jobs) against fake servers. For the 6 Life Suite apps (`tests/life-suite.test.js`) they cover bill splitting, Simplified vs Pairwise debts, UPI deep links & settlement matching, India FY 2025–26/26–27 Old vs New tax regimes (87A rebate + marginal relief, HRA, STCG/LTCG, crypto VDA 115BBH/194S, advance tax), Vault warranty & big-purchase detection, coverage gaps & ICE binder, Focus auto-habits, streaks & cross-app correlations, Travel card lounges/forex & custom card overrides, and Home km/L mileage, custom local fuel/utility tracking & utility spike detection. `android/build.sh` also runs the Android SMS-filter, coupon-filter, share, reminder-timing and Health Connect data tests. For trading they cover:
+Tests (`npm test`): 1,271 checks covering the SMS parser for 20+ banks, categoriser, smart unknown-merchant suggestions & AI classification (`/api/chat` classify mode), analytics, CSV import, balances and the `/api/ingest` endpoint against a fake Supabase, plus broker holdings files (Zerodha, Groww, Upstox, Dhan…), stock valuation, the quotes and broker APIs, and Deals: coupon parsing, the final-price, top-up, card-limit and movie-offer rules, card advice, membership value, matching picks to payments, price memory, basket splitting, offer SMS in `/api/ingest`, and `/api/deals` (basket, recipe, usual orders, the daily alerts job) against fake Swiggy, Zomato, Gemini and Telegram servers. For Artha Health they cover the Indian food and recipe data, veg / egg / non-veg / Jain / vegan rules and no-non-veg weekdays, unknown-food macro estimates, calorie and protein targets, the meal planner for one to six meals a day (allergies, variety, eating window), pantry swaps, the workout parser, custom-exercise muscle inference and progression, weight trend and adaptive TDEE, medicine schedules and adherence, the health score, the offline coach and CSV import, plus `/api/health` (photos, AI chef rules, barcodes, phone capture, Telegram jobs) against fake servers. For the 6 Life Suite apps (`tests/life-suite.test.js`) they cover bill splitting, Simplified vs Pairwise debts, UPI deep links & settlement matching, India FY 2025–26/26–27 Old vs New tax regimes (87A rebate + marginal relief, HRA, STCG/LTCG, crypto VDA 115BBH/194S, advance tax), Vault warranty & big-purchase detection, coverage gaps & ICE binder, Focus auto-habits, streaks & cross-app correlations, Travel card lounges/forex & custom card overrides, and Home km/L mileage, custom local fuel/utility tracking & utility spike detection. For Artha Jobs (`tests/jobs-*.test.js`) they cover reading résumés (PDF, Word) and 33 kinds of hiring post, LinkedIn's emails and phone notifications, Google Alerts, matching, letters, every auto-apply rule, tailoring that never invents facts, the LinkedIn data export, and `/api/jobs` with the real Gmail script against a pretend Gmail: nothing sent twice, nothing sent early, nobody else's data. `android/build.sh` also runs the Android SMS-filter, coupon-filter, LinkedIn-filter, share, reminder-timing and Health Connect data tests. For trading they cover:
 - the tweet analyser (100+ real-world phrasings);
 - indicators and candle patterns, checked against textbook values;
 - the risk engine, paper broker, options maths and hedges;
@@ -471,6 +506,7 @@ Tests: 858 checks covering the SMS parser for 20+ banks, categoriser, smart unkn
 - the news engine (parsing nine real feeds, de-duplication, coin tagging, bullish/bearish scoring) and `/api/news`;
 - sudden-move, big-candle and price-level alerts (browser and worker), and the AI assistant (`/api/chat`, offline answers, trade suggestions);
 - the Markets screener maths (volatility, trend, correlation, funding) and the backtester (no look-ahead, stop-first fills, fees and slippage, stats);
+- the Quant lab: no strategy can see the future, money in the history test adds up to the cent, random prices produce no strategies, and the bot's trades over weeks of candles are the ones the history test makes;
 - the Planner (cash-flow forecast, debt payoff, financial freedom) and Reports (month in review, year overview, unusual spends).
 
 To run them, serve the project root (`python3 -m http.server 8765`) and open `http://localhost:8765/tests/run.html`, or run `node tests/run-node.js` with Node 20+.
@@ -483,7 +519,7 @@ The worker can run on your laptop in paper mode (`cd worker && cp .env.example .
 
 ---
 
-## 9. Project structure
+## 10. Project structure
 
 ```
 public/                    static site (served by Vercel)
@@ -513,6 +549,8 @@ api/broker.js              read-only broker logins and holdings (Zerodha, Upstox
 api/deals.js (+ api/_lib/) Deals: official Swiggy/Zomato MCP connections, screenshot reading, card-offer refresh,
                            basket / recipe / usual orders, daily alerts job (price & offer alerts, reminders, usuals)
 api/chat.js, api/news.js   AI assistant (Artha, Trade and Health coach) and crypto news
+api/jobs.js (+ _lib/jobs-*) Artha Jobs: the Gmail script's calls, AI letters and résumé ideas (fact-checked), careers pages,
+                           daily check
 api/health.js (+ _lib/)    Artha Health: meal photos, AI chef, workout reading, barcodes (Open Food Facts), phone /
                            Apple Shortcuts capture, Telegram briefing and medicine reminders
 android/                   Artha for Android: plain-Java SMS capture, Health Connect reading and medicine reminders,
@@ -523,6 +561,8 @@ supabase/deals-schema.sql  Deals: app connections (server-only), sign-in clients
                            messages, coupons and price memory (row-level security)
 supabase/health-schema.sql Artha Health: profile, weight, food log, workouts, medicines & doses, daily totals, meal plans
                            (row-level security, realtime) and the server-only reminder log
+supabase/jobs-schema.sql   Artha Jobs: settings, résumés, jobs, applications, LinkedIn news, connections (row-level
+                           security, realtime) and the server-only careers-page cache
 supabase/life-schema.sql   Life Suite: `life_modules` (user_id, module, data jsonb) with RLS & realtime for Split, Tax,
                            Vault, Focus, Travel and Home
 public/life/               Shared Life Suite foundation (`bridge.js`, `store.js`, `shell.js`, `life.css`),
@@ -539,21 +579,31 @@ public/health/             Artha Health: diet, food, workouts, weight, medicines
                            ICMR-NIN protein), meal planner for 1–6 meals a day + eating-pattern pros/cons, pantry swaps,
                            exercise library & workout parser, progression, weight trend & adaptive TDEE, medicine
                            schedules & adherence, health score & weekly report, offline coach, CSV import
+public/jobs/               Artha Jobs: LinkedIn news, résumés, applications (same origin and login)
+  js/app.js, js/store.js   shell, routes, data and actions; repo.js: your own job tables (or this browser in the demo)
+  js/pages/                Today, Jobs, Job, Apply now, LinkedIn, Applications, Résumés, Auto-apply, Insights,
+                           Connections, Profile & answers, Interview prep
+  js/core/                 pure logic shared with the API: résumé and post readers, matching, letters, auto-apply rules,
+                           tailoring, LinkedIn emails, the Gmail script, PDF / Word / zip readers and writers
+  autofill/                the form filler extension's source (zipped in the browser for your own address)
 public/trade/              Artha Trade: terminal in Artha's light theme, same origin and login
   js/app.js, js/store.js   shell, routing, Supabase realtime, worker commands
   js/theme.js              light / dark / auto theme and font (theme-boot.js applies it before first paint)
-  js/pages/                Terminal, Markets, Signals, Autopilot, Options, Performance, Backtest, News, Setup
+  js/pages/                Terminal, Markets, Signals, Autopilot, Quant lab, Options, Performance, Backtest, News, Setup
   js/components/           price chart, order ticket, order book & trades, key levels & volume profile, tables, payoff
   js/core/                 pure logic shared with the worker: tweet analyser, indicators & patterns, risk engine,
                            decision engine, paper broker, options & hedges, stats, depth, key levels, Risk lab
                            (Monte Carlo, Kelly, SQN, drawdown), IST seasonality, Delta request signing
+  js/core/quant/           the Quant lab: rules, votes, history test, statistics, monthly search, orders (docs/QUANT_LAB.md)
   js/demo-engine.js        in-browser stand-in for the worker (demo mode)
-worker/                    always-on trading bot (Node 20+, zero dependencies): X polling, Delta execution, commands
-scripts/update-icons.py    refreshes the icon subsets in the three index.html files
+worker/                    always-on trading bot (Node 20+, zero dependencies): X polling, Delta execution, commands,
+                           strategies (quant.js) and their monthly search on its own thread
+scripts/update-icons.py    refreshes the icon subsets in the index.html files
+scripts/quant-research.mjs repeats the Quant lab's research on public prices and prints every number
 tests/                     parser, logic, API, stocks, deals, trading & worker tests (browser + Node runners)
 ```
 
-## 10. Security & privacy
+## 11. Security & privacy
 
 - Your data lives in **your** Supabase project. Stock prices are fetched by your own `/api/quotes` function (Yahoo Finance, AMFI) using only ticker symbols and ISINs, and fonts load from Google Fonts. Nothing else leaves your project.
 - Every table has **Row Level Security** (`user_id = auth.uid()`); the browser only holds the public anon key.
@@ -565,12 +615,14 @@ tests/                     parser, logic, API, stocks, deals, trading & worker t
 - **Deals:** Swiggy and Zomato logins use their official OAuth (you type your phone number and OTP on their page). The tokens live only in a server-side table (`deal_links`, row-level security with no policies, so only the server can read it) and never reach the browser. Shared screenshots go only to your own site, are read once and aren’t stored; only the price you confirm is saved in your profile. Deals never asks for card numbers. Coupons from brand SMS are off until you turn them on; then only promo messages from known brand senders are forwarded (never OTPs, personal messages, receipts or transactions), and turning it off stops them at once. Your alerts, messages, coupons and price memory live in your own tables with row-level security.
 - Export a JSON backup from **Settings → Import, export & backup** now and then.
 - **Artha Health:** your health data lives in your own tables with row-level security (only you can read your rows). The Android app reads Health Connect only while Artha Health is open and only the types you allowed, and never writes to it; Apple Health data arrives only through the Shortcut you create. AI features send only what they need (a meal photo, your ingredients, your workout text, or a summary for the coach) to your own AI provider. It gives general wellness guidance, not medical advice.
+- **Artha Jobs:** your résumés, applications and LinkedIn news live in your own tables with row-level security. The Gmail script runs in your own Google account, reads only LinkedIn's and hiring systems' emails and answers to your applications, and Artha stores only its key's SHA-256. The Android app looks only at the LinkedIn app's notifications, only if you switch that on. Artha never opens linkedin.com.
 - Trading keys (Delta, X, AI, Telegram) live only in the worker's `.env` on your server; the browser talks to the worker solely through your own RLS-protected Supabase rows.
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
+| Jobs: “isn’t set up on this site yet”, Gmail stays on “Waiting”, few jobs come in | See [docs/LINKEDIN_JOBS.md](docs/LINKEDIN_JOBS.md#if-something-doesnt-work). |
 | Sign-in page says "isn't connected to a database" | `SUPABASE_URL` / `SUPABASE_ANON_KEY` missing in Vercel → add them and **Redeploy**. |
 | "Couldn't load your data" after sign-in | Run `supabase/schema.sql` in the SQL editor (again is fine). |
 | Confirmation email link opens localhost | Set **Site URL** in Supabase → Authentication → URL Configuration. |
@@ -612,6 +664,6 @@ tests/                     parser, logic, API, stocks, deals, trading & worker t
 | Broker login comes back to a 404 or an error | The redirect URL registered with the broker must be exactly `https://<your-site>/connect/`, with the trailing slash. |
 | Stocks: prices look old | Prices come from Yahoo Finance and AMFI through `/api/quotes` and can be delayed or briefly rate-limited. Artha then shows the price from your last sync; tap **Refresh prices** later. |
 
-## 12. Credits
+## 13. Credits
 
 Preact (MIT), htm (Apache-2.0), supabase-js (MIT), TradingView Lightweight Charts™ (Apache-2.0 — keep the TradingView attribution link on charts), QR Code Generator by Kazuhiko Arase (MIT), Material Symbols (Apache-2.0), Inter, Fraunces & JetBrains Mono (SIL OFL). Market data © Delta Exchange; stock prices from Yahoo Finance and mutual-fund NAVs from AMFI. Food composition from the Indian Food Composition Tables 2017 (ICMR-NIN) and USDA FoodData Central; barcode data from Open Food Facts (ODbL). Everything else in this repository is yours.

@@ -3,6 +3,9 @@
 import { getT, prices, equityNow } from './store.js';
 import { tradeStats, timingStats } from './core/stats.js';
 import { activeLevels } from './core/alerts.js';
+import { normalizeQuant, roster } from './core/quant/settings.js';
+import { specTitle } from './core/quant/strategies.js';
+import { TESTED } from './core/quant/library-data.js';
 import { latestMarketSummary, ensureMarketSummary } from './pages/markets.js';
 import { unrealizedPnl } from './core/paper.js';
 import { marketMood } from './core/news.js';
@@ -10,6 +13,8 @@ import { summarize, confluence } from './core/indicators.js';
 import { MARKETS, ASSETS } from './core/markets.js';
 import { mergeRisk } from './core/risk.js';
 import { suggestTrade } from './core/suggestions.js';
+import { analyzeMistakes, coachSummary } from './core/mistakes.js';
+import { normalizeRules, describeRule, ruleTz } from './core/rules.js';
 
 const r2 = (n) => (Number.isFinite(Number(n)) ? Math.round(Number(n) * 100) / 100 : null);
 const ago = (iso) => {
@@ -101,6 +106,33 @@ export function tradeContext() {
       } catch { return null; }
     })(),
     timing: (() => { try { const t = timingStats(s.plans.filter((p) => (p.mode || 'paper') === (st.mode || 'paper'))); return t.trades ? { notes: t.notes, streaks: t.streaks } : null; } catch { return null; } })(),
+    // The bot's own strategies: what they vote for now, how each has done since it joined, and what the tests showed.
+    quant: (() => {
+      try {
+        const q = normalizeQuant(st.quant);
+        const row = s.quant || {};
+        const track = row.track || {};
+        const u = TESTED.book.unseen;
+        const title = Object.fromEntries(q.strategies.map((x) => [x.key, specTitle(x.spec)]));
+        return {
+          on: q.on, approvedForRealMoney: q.live, riskPct: q.risk_pct, paused: row.state && row.state.paused ? row.state.paused.why : null,
+          paperTrial: row.state && row.state.trial ? { days: row.state.trial.days, trades: row.state.trial.trades, needDays: row.state.trial.needDays, needTrades: row.state.trial.needTrades } : null,
+          votes: row.view ? Object.fromEntries(Object.entries(row.view.coins).map(([a, c]) => [a, { vote: c.vote, by: Object.fromEntries(c.votes.map((v) => [title[v.id] || v.id, v.vote])), now: c.now && c.now.text }])) : null,
+          strategies: roster(q, { verdicts: track, now: Date.now() / 1000 }).map((x) => ({ name: specTitle(x.spec), state: x.state, days: track[x.key] ? track[x.key].days : null, result: track[x.key] ? track[x.key].result : null, health: track[x.key] ? track[x.key].why : null })),
+          sinceSwitchedOn: track.book ? { days: track.book.days, result: track.book.result, worstFall: track.book.drop } : null,
+          tested: { years: '2025-2026, never used to choose the rules', riskPct: 1, yearly: u.yearly, worstFall: u.drop, monthsMadeMoney: u.monthsUp, holdingBitcoin: TESTED.hold.BTC.total },
+        };
+      } catch { return null; }
+    })(),
+    // Trade coach: repeated mistakes measured from the closed trades, plus the rules the user set.
+    coach: (() => {
+      try {
+        const mode = st.mode === 'live' ? 'live' : 'paper';
+        const tz = ruleTz(st);
+        const rules = normalizeRules(st.rules).items.filter((r) => r.on).map((r) => `${describeRule(r, tz)} (${r.type === 'custom' ? 'checklist' : 'auto-checked'})`);
+        return coachSummary(analyzeMistakes(s.plans.filter((p) => (p.mode || 'paper') === mode), { tz, riskPct: risk.risk_pct }), rules);
+      } catch { return null; }
+    })(),
   };
 }
 

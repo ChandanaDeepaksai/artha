@@ -25,7 +25,7 @@ const OPTION_ASSETS = new Set(['BTC', 'ETH']);
 // Higher = more important. A daily loss limit that is already hit outranks everything (100).
 const SEVERITY = {
   'no-stop': 95, 'daily-loss': 90, 'near-stop': 85, 'big-move': 80, exposure: 75, mood: 70,
-  breakeven: 65, 'kill-switch': 60, funding: 50, source: 45, hedge: 30, setup: 20,
+  breakeven: 65, 'kill-switch': 60, mistake: 55, funding: 50, source: 45, hedge: 30, setup: 20,
 };
 
 const MINUS = '\u2212';
@@ -307,6 +307,15 @@ function setupRule(c, positions) {
     `Walk me through the ${setup.asset} ${setup.lean} setup — where is it invalidated and how should I size it?`);
 }
 
+/** The costliest habit the trade coach found in the closed trades (context.coach, see core/mistakes.js). */
+function mistakeRule(c) {
+  const m = list(obj(c.coach).mistakes)[0];
+  if (!m || typeof m.title !== 'string' || !m.title) return null;
+  const title = clip(m.title, 80);
+  return make('mistake', title, m.severity === 'high' ? 'bad' : 'warn', `Repeated mistake: ${title}`, clip(String(m.detail || ''), 240),
+    `I keep making this mistake: "${title}". Why does it happen and what rule should I add to stop it?`);
+}
+
 // ---------------------------------------------------------------- entry point
 
 export function suggestTrade(context) {
@@ -322,7 +331,7 @@ export function suggestTrade(context) {
     const sameSide = positions.filter((x) => x.asset === p.asset && x.side === p.side).reduce((a, x) => a + (x.notional || 0), 0);
     [fundingRule(p, c, sameSide), moodRule(p, c), bigMoveRule(p, c)].forEach(add);
   }
-  [dailyLossRule(c), exposureRule(c, positions), killSwitchRule(c), setupRule(c, positions)].forEach(add);
+  [dailyLossRule(c), exposureRule(c, positions), killSwitchRule(c), setupRule(c, positions), mistakeRule(c)].forEach(add);
   sourceRules(c).forEach(add);
   return [...found.values()]
     .sort((a, b) => b.sev - a.sev || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
