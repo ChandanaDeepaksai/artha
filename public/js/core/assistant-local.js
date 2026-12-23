@@ -129,7 +129,7 @@ performance stats drawdown looking outlook chart technical analysis trend signal
 risk exposure leverage funding hedge protect options stop stops alerts alert pending approval autopilot killswitch
 should advice suggest suggestions recommend insights tips help today safetospend daily equity market markets
 price prices reduce improve unrealized realized margin liquidation entry breakeven happening cutback restricted
-settings rules deals deal coupon coupons offer offers cheapest cheaper lowest cashback membership memberships prime gold usual usuals`.split(/\s+/);
+settings rules strategy strategies quant vote votes deals deal coupon coupons offer offers cheapest cheaper lowest cashback membership memberships prime gold usual usuals`.split(/\s+/);
 const VOCAB_SET = new Set(VOCAB);
 
 /** Optimal-string-alignment edit distance with an early exit once it exceeds `max`. */
@@ -230,6 +230,8 @@ const T = {
   advice: / (what should i do|what to do|should i|advice|advise|suggest\w*|recommend\w*|ideas?|what now|next move|any trades?|opportunit\w*|game plan|plan for) /,
   bot: / (bot|autopilot|auto ?execute|auto ?trade|killswitch|settings|rules|mode|kill) /,
   news: / (news|headlines?|sentiment|mood|happening|events?|macro|fed|cpi|etfs?) /,
+  // Only when the context has the Quant lab's numbers, so "a good strategy?" elsewhere is answered as before.
+  quant: / (quant\w*|strateg(y|ies)|votes?|voting) /,
   risk: / (risk|risky|exposure|exposed|leverage|loss limit|daily limit|margin|liquidat\w*|overexpos\w*|overleverag\w*|position siz\w*|too much) /,
   winrate: / (winrate|performance|stats|statistics|profit factor|drawdown|track record|accuracy|best source|worst source|expectancy|edge|history) /,
   signals: / (signals?|tweets?|posts?|sources?|calls|copy|@\w+|aleks\w*|blockchained\w*|demo_\w+) /,
@@ -282,6 +284,7 @@ function tradeIntent(q, c) {
   if (!q.tokens.length) return 'help';
   if (GREETING.test(t) && q.tokens.length <= 4) return 'greeting';
   if (HELP.test(t)) return 'help';
+  if (c.quant && T.quant.test(t)) return 'quant';
   for (const k of ['advice', 'bot', 'news', 'risk', 'winrate', 'signals', 'pending', 'alerts', 'funding', 'hedge', 'positions', 'pnl']) {
     if (T[k].test(t)) return k;
   }
@@ -1167,6 +1170,28 @@ function botAnswer(c) {
   return lines.join('\n');
 }
 
+/** The bot's own strategies (Quant lab): what they want to do per coin and why, and what the tests did and didn't show. */
+function quantAnswer(c) {
+  const x = obj(c.quant);
+  const live = String(c.mode).toLowerCase() === 'live';
+  const status = x.paused ? 'paused' : !x.on ? 'only watching' : !live ? 'trading on paper' : x.approvedForRealMoney ? 'trading with real money' : 'only watching, not approved for real money';
+  const lines = [`**Quant lab:** ${status}`];
+  if (x.paused) lines.push(`- ${text(x.paused, 180)}`);
+  const votes = Object.entries(obj(x.votes)).map(([a, v]) => ({ a: cleanAsset(a) || text(a, 8), v: toNum(obj(v).vote), now: text(obj(v).now, 200) })).filter((r) => r.v != null);
+  for (const r of votes) lines.push(`- **${r.a}:** ${r.now || `${Math.abs(r.v) < 0.005 ? 'no vote' : `${r.v > 0 ? 'long' : 'short'} ${pctText(Math.abs(r.v))}`}`}`);
+  if (votes.length) lines.push('- The strategies vote every four hours. A coin is traded only when the average vote passes 20%, always with a stop.');
+  else lines.push('- The server hasn’t worked out any votes yet. The Quant lab page shows them as soon as prices are in.');
+  const all = list(x.strategies);
+  const lost = all.filter((s) => s.state === 'paused').map((s) => text(s.name, 40));
+  const trial = all.filter((s) => s.state === 'trial').map((s) => text(s.name, 40));
+  if (lost.length) lines.push(`- Lost their vote: ${lost.join(', ')}`);
+  if (trial.length) lines.push(`- On trial, watched without a vote: ${trial.join(', ')}`);
+  const t = obj(x.tested);
+  if (toNum(t.yearly) != null) lines.push(`- In tests on ${text(t.years, 60)}: ${t.yearly >= 0 ? '+' : ''}${pctText(toNum(t.yearly), 1)} a year at ${toNum(t.riskPct)}% risk, worst fall ${pctText(-Math.abs(toNum(t.worstFall) || 0), 1)}, and only ${pctText(toNum(t.monthsMadeMoney))} of the months made money. Real results can be worse.`);
+  lines.push(tip('Not financial advice.'));
+  return lines.join('\n');
+}
+
 function signalsAnswer(c, q) {
   const handle = q.tokens.find((t) => t.startsWith('@'));
   let sigs = list(c.signals);
@@ -1282,6 +1307,7 @@ const TRADE_EXAMPLES = [
   '“How is BTC looking?” (or ETH, XRP, SOL)',
   '“Any important news?” · “What’s my win rate?”',
   '“Am I taking too much risk?” · “Is the bot on?”',
+  '“What do the strategies want to do?”',
   '“What should I do now?”',
 ];
 
@@ -1311,7 +1337,7 @@ const ARTHA_ANSWERS = {
 };
 const TRADE_ANSWERS = {
   pnl: pnlAnswer, positions: positionsAnswer, outlook: outlookAnswer, news: newsAnswer, winrate: winrateAnswer, risk: riskAnswer,
-  bot: botAnswer, signals: signalsAnswer, pending: pendingAnswer, alerts: alertsAnswer, funding: fundingAnswer, hedge: hedgeAnswer,
+  bot: botAnswer, quant: quantAnswer, signals: signalsAnswer, pending: pendingAnswer, alerts: alertsAnswer, funding: fundingAnswer, hedge: hedgeAnswer,
   market: marketAnswer, advice: tradeAdviceAnswer,
 };
 

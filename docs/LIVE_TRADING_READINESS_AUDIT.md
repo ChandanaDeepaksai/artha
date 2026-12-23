@@ -111,6 +111,24 @@ canary. Multi-user mode additionally needs each user in `LIVE_USER_ALLOWLIST` an
 - **Legal/compliance:** FIU-IND/PMLA registration questions, advice/portfolio-management regulation for
   copy-trading, Delta's terms for third-party automation, DPDP Act obligations — not reviewed.
 
+### 1.6 Strategies (Quant lab, added 2026-12-23)
+
+Until now the bot only followed posts and manual orders. With the Quant lab it opens trades by itself, so this is
+what stands between a strategy and real money (method and results: [QUANT_LAB.md](QUANT_LAB.md)):
+
+- **Same path as every order:** `runAction` → risk check → user's rules → kill switch, daily loss limit, position
+  limit → live entry guards → bracket order with a stop. Platform caps and canary caps apply unchanged.
+- **More gates on top**, all checked by the worker: the strategies switched on, the user's approval (typed `LIVE`), a
+  paper trial the worker counted itself (180 four-hour candles on paper and 10 finished trades; the browser can't write
+  it), automatic trading allowed, no pause after a large fall. Switched off, it can only close what it opened.
+- **Verified:** the trades the bot makes over weeks of candles are the ones the history test makes; one bracket order
+  with a stop per trade against the simulated exchange; canary caps hold; restarts, late candles, a missing migration
+  and two users side by side; grants, guard and row level security of the new table on a real PostgreSQL; the page,
+  the worker and the database together on live Delta prices, on paper.
+- **Not verified:** a strategy order on Delta's testnet or a real account, and a paper trial of 30 days. The results are
+  from history. In the canary the strategies can hold one position of at most $100, so it proves the orders and not
+  the profit.
+
 ## 2. Release decision
 
 **Current decision: NO-GO for `LIVE_STAGE=full` and for anyone else's money. GO for the next step only:**

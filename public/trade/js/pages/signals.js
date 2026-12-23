@@ -3,7 +3,7 @@ import { html, useState, useMemo } from '../../../js/lib/ui.js';
 import { useT, runCommand, toast } from '../store.js';
 import { Panel, Seg, Icon, Badge, Button, Empty, Pnl, timeAgo } from '../kit.js';
 import { LevelChips, PlanActions, STATUS_TONE, statusLabel } from '../components/tables.js';
-import { tradeStats } from '../core/stats.js';
+import { tradeStats, sourceLabel } from '../core/stats.js';
 import { planSummary, describeAction } from '../core/engine.js';
 import { confluence } from '../core/indicators.js';
 import { fetchCandles, syntheticCandles } from '../market.js';
@@ -93,7 +93,7 @@ function Pending() {
     ${list.map((p) => html`<div class="pend-row" key=${p.id}>
       <div class="grow" style="min-width:0">
         <div class="mono small truncate">${p.pending_update ? describeAction(p.pending_update, p) : planSummary(p)}</div>
-        <div class="xs muted truncate">${p.author ? `@${p.author}` : p.source} · ${timeAgo(p.created_at)} ago${p.notes ? ` · ${p.notes}` : ''}</div>
+        <div class="xs muted truncate">${p.author ? `@${p.author}` : sourceLabel(p.source)} · ${timeAgo(p.created_at)} ago${p.notes ? ` · ${p.notes}` : ''}</div>
       </div>
       <${PlanActions} plan=${p} compact />
     </div>`)}

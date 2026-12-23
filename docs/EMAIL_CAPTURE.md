@@ -25,6 +25,8 @@ Bank ──email──▶ Gmail / Outlook ──filter: bank alerts only──�
 - **Formats vary.** If Artha can't read an email, it skips it and shows the reason under **Settings → Auto-capture (SMS & email) → Bank emails**.
 - **Size limit.** The worker turns away emails over 1 MiB. Alerts are a few KB.
 
+- **LinkedIn emails work too.** For [Artha Jobs](LINKEDIN_JOBS.md), the Gmail script under **Jobs → Connections** is simpler, and only it can send applications and read answers. If your mail isn't on Gmail, forward LinkedIn's emails (`from: linkedin.com`) to the same private address: new jobs, messages and application updates come in, and you send the applications yourself.
+
 ## Before you start
 
 - **A domain on Cloudflare.** The free plan is enough: Email Routing and Workers are free at personal volumes.

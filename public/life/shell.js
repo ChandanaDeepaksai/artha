@@ -46,6 +46,7 @@ export const SUITE_APPS = [
   { id: 'focus', label: 'Focus', icon: 'task_alt', href: '../focus/' },
   { id: 'travel', label: 'Travel', icon: 'flight', href: '../travel/' },
   { id: 'home', label: 'Home', icon: 'home', href: '../home/' },
+  { id: 'jobs', label: 'Jobs', icon: 'work', href: '../jobs/' },
 ];
 
 const withDemo = (href) => (getL().mode === 'demo' ? `${href}?demo` : href);

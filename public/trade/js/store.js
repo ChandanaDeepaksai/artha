@@ -8,6 +8,8 @@ import { createAlertEngine, chime } from './alerts.js';
 import { mergeAlerts, newLevel, markTriggered, pruneLevels, activeLevels, MAX_LEVELS } from './core/alerts.js';
 import { MARKETS } from './core/markets.js';
 import { analyzeAll } from './core/news.js';
+import { normalizeRules } from './core/rules.js';
+import { normalizeQuant, QUANT_MIGRATION } from './core/quant/settings.js';
 
 const ALERTS_KEY = 'artha.trade.alerts.v1';
 const NEWS_SEEN_KEY = 'artha.trade.news.seen.v1';
@@ -16,9 +18,9 @@ function loadAlerts() { try { return JSON.parse(localStorage.getItem(ALERTS_KEY)
 
 const state = {
   phase: 'boot', mode: null, cloudEnabled: false, user: null, error: null,
-  settings: null, wstate: null, plans: [], tweets: [], events: [], equity: [],
+  settings: null, wstate: null, plans: [], tweets: [], events: [], equity: [], quant: null, quantMissing: false,
   tickers: {}, feed: 'connecting', selected: 'BTC', resolution: '15m',
-  toasts: [], dialog: null, modal: null, version: 0,
+  toasts: [], dialog: null, modal: null, pretrade: null, version: 0,
   appearance: loadAppearance(), theme: 'dark', themeKey: 'dark:jakarta',
   alerts: loadAlerts(), priceAlert: null,
   news: { items: [], status: 'idle', updatedAt: null, nextAt: null, sources: [], brief: null, briefAt: null, error: null },
@@ -83,6 +85,14 @@ export function dismissToast(id) {
 }
 export function confirmT(opts) {
   return new Promise((resolve) => setT({ dialog: { ...opts, resolve: (v) => { setT({ dialog: null }); resolve(v); } } }));
+}
+/**
+ * Pre-trade check: past-mistake warnings + your rules as a checklist. Resolves true only when every checklist
+ * rule is ticked and no auto-checked rule is broken (see components/pretrade.js).
+ * opts: { title, body, evals, warnings, confirmLabel, danger, requireText }
+ */
+export function preTradeT(opts) {
+  return new Promise((resolve) => setT({ pretrade: { ...opts, resolve: (v) => { setT({ pretrade: null }); resolve(v); } } }));
 }
 export const openModal = (type, props = {}) => setT({ modal: { type, props } });
 export const closeModal = () => setT({ modal: null });
@@ -279,14 +289,17 @@ async function startCloud(user) {
   try {
     let settings = check(await sb.from('trade_settings').select('*').eq('user_id', user.id).maybeSingle());
     if (!settings) settings = check(await sb.from('trade_settings').insert({ user_id: user.id, risk: DEFAULT_RISK }).select().single());
-    const [st, plans, tweets, events, equity] = await Promise.all([
+    // The strategies' row needs its own migration; without it the rest of the app works as before.
+    const strategies = sb.from('trade_quant').select('*').eq('user_id', user.id).maybeSingle().then(({ data, error }) => ({ data: data || null, missing: !!error }));
+    const [st, plans, tweets, events, equity, quant] = await Promise.all([
       sb.from('trade_state').select('*').eq('user_id', user.id).maybeSingle().then(check),
       sb.from('trade_plans').select('*').order('created_at', { ascending: false }).limit(400).then(check),
       sb.from('trade_tweets').select('*').order('created_at', { ascending: false }).limit(150).then(check),
       sb.from('trade_events').select('*').order('created_at', { ascending: false }).limit(200).then(check),
       sb.from('trade_equity').select('*').order('date', { ascending: true }).limit(800).then(check),
+      strategies,
     ]);
-    setT({ settings: { ...settings, risk: mergeRisk(settings.risk) }, wstate: st || null, plans: plans || [], tweets: tweets || [], events: events || [], equity: equity || [], phase: 'ready' });
+    setT({ settings: { ...settings, risk: mergeRisk(settings.risk) }, wstate: st || null, plans: plans || [], tweets: tweets || [], events: events || [], equity: equity || [], quant: quant.data, quantMissing: quant.missing, phase: 'ready' });
     subscribe(user.id);
     startBackground();
   } catch (e) {
@@ -323,6 +336,12 @@ function subscribe(uid) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'trade_state', filter: f }, (p) => setT({ wstate: p.new }))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'trade_settings', filter: f }, (p) => setT({ settings: { ...p.new, risk: mergeRisk(p.new.risk) } }))
     .subscribe();
+  // Its own channel: on a database without the Quant lab migration a missing table must not take the others down.
+  if (!state.quantMissing) {
+    sb.channel(`trade-quant-${uid}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trade_quant', filter: f }, (p) => { if (p.new && p.new.user_id) setT({ quant: p.new }); })
+      .subscribe();
+  }
   // Safety net if realtime is unavailable
   setInterval(async () => {
     try {
@@ -355,6 +374,44 @@ export async function saveSettings(patch) {
   }
   const next = check(await sb.from('trade_settings').update({ ...patch, updated_at: new Date().toISOString() }).eq('user_id', state.user.id).select().single());
   setT({ settings: { ...next, risk: mergeRisk(next.risk) } });
+}
+
+export const RULES_MIGRATION = 'supabase/migrations/20261207_trade_rules.sql';
+/** Save your trading rules (cleaned and bounded the same way the worker reads them). */
+export async function saveRules(rules) {
+  const clean = normalizeRules(rules);
+  try {
+    await saveSettings({ rules: clean });
+  } catch (e) {
+    const m = String((e && e.message) || '');
+    if (/rules/i.test(m) && /(column|schema|permission|denied|does not exist)/i.test(m)) {
+      throw new Error(`Saving rules needs a one-time database update: run ${RULES_MIGRATION} in the Supabase SQL editor, then try again.`);
+    }
+    throw e;
+  }
+  return clean;
+}
+
+/** Read the strategies' row again (after a command, or where realtime isn't available). */
+export async function refreshQuant() {
+  if (state.mode !== 'cloud' || !sb) return;
+  const { data, error } = await sb.from('trade_quant').select('*').eq('user_id', state.user.id).maybeSingle();
+  if (!error && data) setT({ quant: data, quantMissing: false });
+}
+
+/** Save the Quant lab settings (cleaned the same way the server reads them). */
+export async function saveQuant(patch) {
+  const next = normalizeQuant({ ...normalizeQuant(state.settings && state.settings.quant), ...patch });
+  try {
+    await saveSettings({ quant: next });
+  } catch (e) {
+    const m = String((e && e.message) || '');
+    if (/quant/i.test(m) && /(column|schema|permission|denied|does not exist)/i.test(m)) {
+      throw new Error(`The Quant lab needs a one-time database update: run ${QUANT_MIGRATION} in the Supabase SQL editor, then try again.`);
+    }
+    throw e;
+  }
+  return next;
 }
 
 export const KILL_SWITCH_CONFIRM = {

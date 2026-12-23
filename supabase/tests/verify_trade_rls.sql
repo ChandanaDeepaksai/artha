@@ -119,6 +119,45 @@ begin
   exception when check_violation then raise notice 'ok: live mode requires a stop loss';
   end;
 
+  -- Personal trading rules (checked once migrations/20261207_trade_rules.sql has been run).
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'trade_settings' and column_name = 'rules') then
+    execute 'update public.trade_settings set rules = $1::jsonb where user_id = $2'
+      using '{"items":[{"id":"r1","type":"max_trades_day","on":true,"params":{"n":3}},{"id":"r2","type":"custom","on":true,"text":"Checked the 1h trend"}]}', uid;
+    raise notice 'ok: owner can save trading rules';
+    begin
+      execute 'update public.trade_settings set rules = $1::jsonb where user_id = $2' using '[1,2]', uid;
+      raise exception 'FAIL: trading rules that are not an object were accepted';
+    exception when check_violation then raise notice 'ok: malformed trading rules rejected';
+    end;
+    begin
+      execute 'update public.trade_settings set rules = $1::jsonb where user_id = $2'
+        using json_build_object('items', (select json_agg(json_build_object('type', 'custom', 'text', 'rule ' || g)) from generate_series(1, 31) g))::text, uid;
+      raise exception 'FAIL: more than 30 trading rules were accepted';
+    exception when check_violation then raise notice 'ok: more than 30 trading rules rejected';
+    end;
+  end if;
+
+  -- Quant lab (checked once migrations/20261223_trade_quant.sql has been run).
+  if to_regclass('public.trade_quant') is not null then
+    execute 'update public.trade_settings set quant = $1::jsonb where user_id = $2' using '{"on":true,"live":false,"risk_pct":1,"strategies":[]}', uid;
+    raise notice 'ok: owner can save strategy settings';
+    begin
+      execute 'update public.trade_settings set quant = $1::jsonb where user_id = $2' using '{"on":true,"risk_pct":50}', uid;
+      raise exception 'FAIL: out-of-range strategy risk was accepted';
+    exception when check_violation then raise notice 'ok: out-of-range strategy risk rejected';
+    end;
+    begin
+      execute 'insert into public.trade_quant (user_id, state) values ($1, $2::jsonb)' using uid, '{"trial":{"ok":true}}';
+      raise exception 'FAIL: browser session could fake a finished paper trial';
+    exception when insufficient_privilege then raise notice 'ok: trade_quant write denied';
+    end;
+    begin
+      execute 'insert into public.trade_commands (user_id, type, payload) select $1, t, ''{}''::jsonb from unnest(array[''quant_research'', ''quant_close'', ''quant_resume'']) t' using uid;
+      raise notice 'ok: owner can queue the strategy commands';
+    exception when check_violation then raise exception 'FAIL: strategy commands are refused; run migrations/20261223_trade_quant.sql again';
+    end;
+  end if;
+
   -- Rate limiter and credential vault are not reachable from the browser.
   begin
     perform public.rate_limit_hit('x', 60, 10);

@@ -1,7 +1,7 @@
 # Artha for Android
 
 A small native companion app for the Artha web app — plain Java, no third-party libraries, no
-Gradle. It does four things:
+Gradle. It does five things:
 
 1. **Wraps the web app** (`https://artha-worker.vercel.app` by default) in a full-screen WebView,
    so Artha feels like a normal phone app: launcher icon, back button, file import, notifications.
@@ -21,8 +21,12 @@ Gradle. It does four things:
    and the app shows **medicine, water, workout and weigh-in reminders** at the right time, even
    offline, with Taken / Snooze / Skip for medicines. See
    [Artha Health: Health Connect and reminders](#artha-health-health-connect-and-reminders).
+5. **LinkedIn for Artha Jobs.** Optional, off by default: the notifications the LinkedIn app shows
+   (job alerts, messages, application updates, invitations) also go to your own Artha, and a
+   hiring post or screenshot can be shared to **Artha Jobs**. See
+   [Artha Jobs: LinkedIn notifications and shares](#artha-jobs-linkedin-notifications-and-shares).
 
-Package `app.artha.android` · version 1.3.0 (4) · minSdk 24 (Android 7.0) · targetSdk/compileSdk 35.
+Package `app.artha.android` · version 1.4.0 (5) · minSdk 24 (Android 7.0) · targetSdk/compileSdk 35.
 
 ---
 
@@ -53,6 +57,11 @@ Package `app.artha.android` · version 1.3.0 (4) · minSdk 24 (Android 7.0) · t
 8. **Artha Health (optional):** open the Health page (`/health/`) in the app and tap *Connect* to
    allow Health Connect data (Android 14+), and turn on phone reminders there. Updating from 1.2.0
    keeps everything: the APK is signed with the same key.
+9. **LinkedIn notifications (optional):** open **Artha Jobs → Connections → Your Android phone** in
+   the app and switch on *Read LinkedIn's notifications*. Android opens its notification access
+   screen: switch on **Artha**. If the switch is grey or says "Restricted setting" (Android 13+,
+   apps installed from a website), open **Settings → Apps → Artha**, tap **⋮**, choose **Allow
+   restricted settings** and try again.
 
 ## What gets sent (privacy)
 
@@ -102,6 +111,12 @@ Package `app.artha.android` · version 1.3.0 (4) · minSdk 24 (Android 7.0) · t
   you mark **Taken** or **Skip**: `{kind:"dose", medId, date, time, status, at}` to your own site's
   `/api/health?token=…` (same capture key; only while connected), so it is logged even if you never
   open the app. Tokens are never logged.
+- **LinkedIn notifications leave the phone only if you turn that on**, in Artha *and* in Android's
+  notification access. Android's switch would let an app see every notification, so the code is
+  strict about it: `LinkedInListener` checks the package name first and drops everything that isn't
+  `com.linkedin.android` without reading it, and while the option is off it asks Android not to be
+  connected at all. `LinkedInFilter` also keeps sign-in codes, password and security messages on
+  the phone. The rest goes only to your own site, over the same connection as bank SMS.
 
 ## How capture works
 
@@ -120,6 +135,8 @@ SMS_RECEIVED ──▶ SmsReceiver (only the telephony stack can send this: BROA
                Forwarder (goAsync + background thread), one persisted queue for both kinds
                  transaction: POST https://SITE/api/ingest?token=…  {"text","sender","receivedStamp"}
                  coupon:      POST https://SITE/api/ingest?token=…  {"text","sender","receivedAt","kind":"offer"}
+                 LinkedIn:    POST https://SITE/api/ingest?token=…  {"text","sender","receivedAt","kind":"linkedin"}
+                              (from LinkedInListener; sender = the notification's title)
                  ├─ 2xx  → transaction: lastForwardAt / lastMessage / forwarded++,
                  │         notify if ok && !ignored && !duplicate
                  │         (channel "captures"; level warn|over → channel "alerts",
@@ -185,6 +202,41 @@ with `offer.title` shows a notification, "Coupon saved: <title> · code <code>",
 **Saved coupons** channel, and only if Artha's notifications are on. Tapping it opens `#/deals`.
 Coupons never change the transaction status fields in `getInfo()` (`lastForwardAt`, `lastMessage`,
 `forwarded`); queued ones count in `pending`.
+
+## Artha Jobs: LinkedIn notifications and shares
+
+**Notifications (opt-in).** LinkedIn has no way for an app to read a member's notifications, so
+Artha reads the ones Android already shows you. The web app's **Artha Jobs → Connections → Your
+Android phone** switch calls `ArthaAndroid.setLinkedInAlerts(true)`, then
+`openNotificationAccess()`, which opens Android's own switch for Artha (Android 11+) or the list of
+apps with notification access.
+
+`LinkedInListener` (a `NotificationListenerService`) then, for each notification:
+
+1. drops it unless it comes from `com.linkedin.android`, the option is on and the app is connected;
+2. drops group summaries, ongoing ones and foreground-service ones;
+3. takes the title and the longest text it carries (the last chat message, the expanded text or the
+   line), at most 300 + 4,000 characters;
+4. asks `LinkedInFilter` (pure Java, unit-tested): sign-in codes, password and account-security
+   messages, upload progress, "you have 3 new notifications" and the same notification posted again
+   within six hours stay on the phone;
+5. gives the rest to `Forwarder` as `kind: "linkedin"`: the same persisted queue, retry and
+   capture key as bank SMS. A queued one is discarded unsent if you turn the option off first.
+
+The server (`api/ingest.js` → `api/_lib/jobs-server.js`) works out what it is (job alert, recruiter
+message, application viewed, interview, rejection, …), adds jobs and updates applications.
+Disconnecting the app turns the option off again, so reconnecting never resumes it by itself.
+Artha never opens, clicks, answers or dismisses a notification.
+
+**Share → Artha Jobs.** A second entry in the share sheet (`.ShareToJobs`, an alias of
+`MainActivity`) takes one image or text, exactly like *Artha Deals* below, and opens
+`SITE_URL/jobs/#/jobs?shared=1`. The page collects it with `takeShared()` and reads the job from it.
+
+**Saving files.** A WebView can't save `blob:` downloads, so the Jobs page hands tailored resumes,
+letters, calendar files and exports to `saveFile(name, mime, base64)`: at most 8 MB, only the types
+in `ShareRules.downloadType` (PDF, Word, calendar, CSV, JSON, zip), written to **Downloads**
+through MediaStore, which needs no storage permission on Android 10 and later. Below
+Android 10 a message asks you to use the phone's browser.
 
 ## Share to Artha (Deals)
 
@@ -388,19 +440,20 @@ web app depends on them.
 
 `webView.addJavascriptInterface(new Bridge(...), "ArthaAndroid")`. Every method first checks that
 the WebView's current top-level page is `https://` + `Config.SITE_HOST` (any page of the site,
-including `/health/`). If not, it does nothing; `getInfo()`, `healthInfo()`, `setReminders()` and
-`reminderInfo()` return `"{}"`, `takeShared()` returns `""` and `takeReminderEvents()` returns `"[]"`.
+including `/health/` and `/jobs/`). If not, it does nothing; `getInfo()`, `healthInfo()`,
+`linkedInInfo()`, `setReminders()` and `reminderInfo()` return `"{}"`, `takeShared()` returns `""` and
+`takeReminderEvents()` returns `"[]"`.
 
 | Method | Behaviour |
 |---|---|
-| `String getInfo()` | Returns a JSON string: `{"app":"artha-android","version":"1.3.0","versionCode":4,"sdk":<Build.VERSION.SDK_INT>,"device":"<manufacturer model>","connected":<bool>,"endpointId":"<last 6 chars of the capture token or empty>","sms":{"receive":<bool>,"read":<bool>},"notifications":<bool: system allows them AND enabled in the app>,"lastForwardAt":<epoch ms or 0>,"lastMessage":"<last server reply or empty>","forwarded":<int>,"pending":<int queued>,"offerSms":<bool: coupons from brand SMS are on (opted in AND connected)>,"health":{"available":<bool: Health Connect usable>},"reminders":{"count":<int>}}` |
+| `String getInfo()` | Returns a JSON string: `{"app":"artha-android","version":"1.4.0","versionCode":5,"sdk":<Build.VERSION.SDK_INT>,"device":"<manufacturer model>","connected":<bool>,"endpointId":"<last 6 chars of the capture token or empty>","sms":{"receive":<bool>,"read":<bool>},"notifications":<bool: system allows them AND enabled in the app>,"lastForwardAt":<epoch ms or 0>,"lastMessage":"<last server reply or empty>","forwarded":<int>,"pending":<int queued>,"offerSms":<bool: coupons from brand SMS are on (opted in AND connected)>,"linkedIn":<bool: LinkedIn notifications are on, allowed in Android AND connected>,"health":{"available":<bool: Health Connect usable>},"reminders":{"count":<int>}}` |
 | `void connect(String endpointUrl)` | `endpointUrl` is the full capture URL, e.g. `https://site/api/ingest?token=<hex>`. It must be https with host == `SITE_HOST`; otherwise it is ignored. Saves it and emits `{type:"connected", endpointId}`. If RECEIVE_SMS + READ_SMS aren't granted, it requests them (plus POST_NOTIFICATIONS on API 33+) and emits `{type:"permission", …}` when the result arrives. If they are already granted, it emits `permission` right away. |
-| `void disconnect()` | Clears the saved endpoint, the pending queue and queued dose reports (and cancels the retry job), turns coupons from brand SMS off, then emits `{type:"disconnected"}`. Phone reminders keep working. |
+| `void disconnect()` | Clears the saved endpoint, the pending queue and queued dose reports (and cancels the retry job), turns coupons from brand SMS and LinkedIn notifications off, then emits `{type:"disconnected"}`. Phone reminders keep working. |
 | `void requestSmsPermission()` | If an SMS permission is permanently denied (asked before and `shouldShowRequestPermissionRationale` is now false) or blocked as a restricted setting, opens the app's system settings page (`Settings.ACTION_APPLICATION_DETAILS_SETTINGS`). Otherwise asks again. Emits `permission` after the result, or when you come back from Settings. |
 | `void readSmsHistory(int days)` | Runs in the background and needs READ_SMS; without it, emits `{type:"sms-history", error:"permission"}`. Reads `content://sms/inbox` newer than now − days, newest first (`days` clamped to 1..365, at most 2000 rows read), keeps only messages that pass `SmsFilter`, and emits `{type:"sms-history", items:[{"text","sender","date"}]}`. If the query fails for another reason: `{type:"sms-history", error:"failed"}`. |
 | `void setNotifications(boolean on)` | Saves the in-app preference (requests POST_NOTIFICATIONS on 13+ if needed) and emits `permission`. |
 | `void openAppSettings()` | Opens the app's details page in system settings. When you come back, a `permission` event is emitted. |
-| `String takeShared()` | Deals share target. Returns the one pending share as a JSON string and clears it: `{"kind":"image","dataUrl":"data:image/jpeg;base64,…","mime":"image/jpeg","name":"<shared file name, as .jpg>"}` or `{"kind":"text","text":"<at most 20,000 chars>","subject":"<EXTRA_SUBJECT or empty>"}`. Returns `""` when nothing is waiting (for example, it was already taken) or an image is still being prepared. See [Share to Artha (Deals)](#share-to-artha-deals). |
+| `String takeShared()` | Deals and Jobs share target. Returns the one pending share as a JSON string and clears it: `{"kind":"image","dataUrl":"data:image/jpeg;base64,…","mime":"image/jpeg","name":"<shared file name, as .jpg>"}` or `{"kind":"text","text":"<at most 20,000 chars>","subject":"<EXTRA_SUBJECT or empty>"}`. Returns `""` when nothing is waiting (for example, it was already taken) or an image is still being prepared. See [Share to Artha (Deals)](#share-to-artha-deals). |
 | `void setOfferSms(boolean on)` | Coupons from brand SMS (opt-in, off by default). Saves the choice and emits `{type:"offerSms", on:<bool>}` with the resulting state. Turning it on only works while connected: when not connected, it stays off and the event says `on:false`. See [Coupons from brand SMS (opt-in)](#coupons-from-brand-sms-opt-in). |
 | `String healthInfo()` | Health Connect status: `{"available":<bool>,"reason":"sdk"\|"unavailable" (only when not available),"sdk":<int>,"granted":[<type>],"missing":[<type>],"history":<bool: READ_HEALTH_DATA_HISTORY granted>,"historySupported":<bool: this device has that permission>}`. Types: `steps`, `distance`, `activeCalories`, `totalCalories`, `basalMetabolicRate`, `heartRate`, `restingHeartRate`, `sleep`, `weight`, `bodyFat`, `hydration`, `exercise`. See [Health Connect](#health-connect-android-14). |
 | `void requestHealth()` | Asks for the missing Health Connect read permissions (Health Connect's own screen), or opens Health Connect's page for Artha once it stopped asking. Emits `{type:"health-permission", …healthInfo fields}` after the result or on return. Below Android 14 / without Health Connect it emits the event right away (`available:false`). |
@@ -409,6 +462,10 @@ including `/health/`). If not, it does nothing; `getInfo()`, `healthInfo()`, `se
 | `String setReminders(String json)` | Replaces the phone reminders (see [Reminders](#reminders)). Returns `{"ok":true,"count":<kept>,"skipped":<dropped>}` or `{"ok":false,"error":"invalid"}`. Schedules the next exact alarm right away. |
 | `String reminderInfo()` | `{"exact":<bool: exact alarms allowed>,"notifications":<bool: Artha may post notifications>,"channels":{"meds":<bool>,"health":<bool>} (false = that channel is switched off in system settings),"count":<int>,"next":"<ISO time of the next alarm, e.g. 2026-11-30T21:00:00+05:30>"\|null}` |
 | `String takeReminderEvents()` | Returns and clears the queued notification actions (oldest first, at most 100): `[{"id":"med:abc","kind":"med","date":"2026-11-30","time":"08:00","action":"taken"\|"skipped"\|"snoozed","at":"2026-11-30T08:02:15+05:30","medId":"abc" (meds only)}]`. `"[]"` when empty. |
+| `String linkedInInfo()` | `{"on":<bool: switched on in Artha AND connected>,"access":<bool: allowed in Android's notification access>,"connected":<bool>}`. |
+| `void setLinkedInAlerts(boolean on)` | LinkedIn notifications for Artha Jobs (opt-in, off by default). Turning it on only works while connected. Emits `{type:"linkedIn", on, access, connected}` with the result. |
+| `void openNotificationAccess()` | Opens Android's notification access switch for Artha (Android 11+) or the list of apps. Emits `linkedIn` when you come back. |
+| `void saveFile(String name, String mime, String base64)` | Saves a file made by the page into Downloads (Android 10+, at most 8 MB, a fixed list of types) and shows a short message. See [Artha Jobs](#artha-jobs-linkedin-notifications-and-shares). |
 
 **Events from the phone to the page** are delivered on the UI thread, and only while a page on the
 site host is showing:
@@ -416,10 +473,11 @@ site host is showing:
 ```js
 window.dispatchEvent(new CustomEvent('artha-android', { detail: <json> }));
 // detail.type: "connected" | "disconnected" | "permission" | "sms-history" | "shared" | "offerSms"
-//            | "health-permission" | "health-data" | "reminder-action"
+//            | "health-permission" | "health-data" | "reminder-action" | "linkedIn"
 // permission: { type:"permission", sms:{receive:bool, read:bool}, notifications:bool }
-// shared:     { type:"shared" }   a share is ready and #/deals is showing: call takeShared()
+// shared:     { type:"shared" }   a share is ready and #/deals (or /jobs/) is showing: call takeShared()
 // offerSms:   { type:"offerSms", on:bool }   after setOfferSms(), with the resulting state
+// linkedIn:   { type:"linkedIn", on:bool, access:bool, connected:bool }   after setLinkedInAlerts() or Settings
 // health-permission: { type:"health-permission", available, reason?, sdk, granted, missing, history, historySupported }
 // reminder-action:   { type:"reminder-action", id, kind, date, time, action, at, medId? }  (also queued)
 ```
@@ -480,7 +538,7 @@ is lost. `localStorage` always survives. Keep anything the callback needs (such 
 
 - JavaScript and DOM storage are on (the Supabase session lives in `localStorage`).
   `setSupportMultipleWindows(false)`, file access is off, and mixed content is blocked. The user
-  agent gets ` ArthaAndroid/1.3.0` appended.
+  agent gets ` ArthaAndroid/1.4.0` appended.
 - `tel:` opens the dialer (`ACTION_DIAL`) and `mailto:` / `sms:` use `ACTION_SENDTO`.
 - `intent:` links can only open BROWSABLE activities of other apps: component, selector and flags
   are stripped, and `browser_fallback_url` is used when no app can handle the link. Other schemes
@@ -489,7 +547,7 @@ is lost. `localStorage` always survives. Keep anything the callback needs (such 
 - File inputs (CSV / XML / JSON import) open the system file picker (`ACTION_GET_CONTENT`, any
   type).
 - `http(s)` downloads go through `DownloadManager`. `blob:` downloads (backup exports) show the
-  toast "Export is available on the website".
+  toast "Export is available on the website"; the Jobs page uses `saveFile` instead.
 - Offline or load errors show a native "Can't reach Artha / You're offline" screen with a
   **Try again** button. If the WebView's renderer process dies, the app replaces the WebView
   instead of crashing.
@@ -527,8 +585,8 @@ cd android
    (aapt2, d8, zipalign, apksigner) from dl.google.com into `$ANDROID_SDK`
    (default `~/android-sdk-artha`) and verifies their SHA-1 checksums.
 2. Builds and runs `test/SmsFilterTest.java`, `test/OfferFilterTest.java`,
-   `test/ShareRulesTest.java`, `test/ReminderMathTest.java` and `test/HealthDaysTest.java` on the
-   JVM. The build stops if any check fails.
+   `test/ShareRulesTest.java`, `test/ReminderMathTest.java`, `test/HealthDaysTest.java` and
+   `test/LinkedInFilterTest.java` on the JVM. The build stops if any check fails.
 3. Writes `build/gen/app/artha/android/Config.java` with `SITE_URL`, `SITE_HOST` and the version.
 4. `aapt2 compile` + `aapt2 link` (manifest, resources, `R.java`).
 5. `javac --release 11 -classpath android.jar`, then `d8 --min-api 24` → `classes.dex`.
@@ -558,14 +616,15 @@ Install on a device connected over USB: `adb install -r ../public/downloads/arth
 ```bash
 S=src/app/artha/android
 javac --release 11 -d build/test $S/SmsFilter.java $S/OfferFilter.java $S/ShareRules.java \
-  $S/MiniJson.java $S/CivilTime.java $S/ReminderMath.java $S/HealthDays.java \
+  $S/MiniJson.java $S/CivilTime.java $S/ReminderMath.java $S/HealthDays.java $S/LinkedInFilter.java \
   test/SmsFilterTest.java test/OfferFilterTest.java test/ShareRulesTest.java \
-  test/ReminderMathTest.java test/HealthDaysTest.java
+  test/ReminderMathTest.java test/HealthDaysTest.java test/LinkedInFilterTest.java
 java -cp build/test SmsFilterTest      # exit status 1 on any failure
 java -cp build/test OfferFilterTest    # exit status 1 on any failure
 java -cp build/test ShareRulesTest     # exit status 1 on any failure
 java -cp build/test ReminderMathTest   # exit status 1 on any failure
 java -cp build/test HealthDaysTest     # exit status 1 on any failure
+java -cp build/test LinkedInFilterTest # exit status 1 on any failure
 ```
 
 The tests run 26 real-world-style alerts that must be forwarded: HDFC, ICICI, SBI, Axis and Kotak
@@ -585,11 +644,19 @@ a numeric pickup code, receipts, an out-for-delivery update, bank transactions w
 wording, a loan promotion, a dues reminder, plain marketing and empty input. Plus 15
 header-to-platform checks.
 
-`ShareRulesTest` (70 checks) covers the Android-free rules of the share target in `ShareRules`:
+`ShareRulesTest` (78 checks) covers the Android-free rules of the share target in `ShareRules`:
 which shared URIs may be read (`file://`, SMS/MMS providers and Artha's own authorities are
 refused), `inSampleSize` and output sizes for screenshots, photos and scroll captures, text
-clipping without splitting emoji, file names, and `#/deals` route detection. The image decoding
-itself uses Android APIs and is not covered by these JVM tests.
+clipping without splitting emoji, file names, `#/deals` route detection, and the names and types
+`saveFile` may write to Downloads. The image decoding itself uses Android APIs and is not covered by
+these JVM tests.
+
+`LinkedInFilterTest` (28 checks) runs LinkedIn notifications that must be forwarded (messages, job
+alerts, "is hiring" news, application views, invitations, a title without text, a message that only
+mentions a "code review") and ones that must stay on the phone (sign-in and verification codes,
+one-time passwords, new-device and unusual-activity messages, upload progress, "You have 5 new
+notifications", empty ones), the six-hour repeat check and text clipping. The listener itself (`LinkedInListener.java`) uses Android APIs and is not
+covered by these JVM tests.
 
 `ReminderMathTest` (118 checks) covers `MiniJson` (strict parsing, escaping, depth limit),
 `CivilTime` (dates 1950–2100 and every local time of 2026 in nine zones, including daylight-saving
@@ -615,7 +682,7 @@ may be forwarded; the server replies `ignored`.
 
 ```
 android/
-  AndroidManifest.xml        permissions, activities (launcher + share target, Health Connect
+  AndroidManifest.xml        permissions, activities (launcher + share targets, Health Connect
                              privacy screen + alias), SMS and reminder receivers, job service
   build.sh                   Gradle-free build (see above)
   res/                       theme, colours, strings, vector icons (adaptive + API 24-25 fallback)
@@ -627,6 +694,8 @@ android/
     SmsReceiver.java         SMS_RECEIVED → filters → Forwarder
     SmsFilter.java           pure-Java privacy pre-filter (unit-tested on the JVM)
     OfferFilter.java         pure-Java opt-in brand coupon filter (unit-tested on the JVM)
+    LinkedInListener.java    opt-in notification listener for the LinkedIn app only → Forwarder
+    LinkedInFilter.java      pure-Java rules for which of those are news (unit-tested on the JVM)
     Forwarder.java           HTTP POST, reply handling, persisted retry queue
     QueueJobService.java     JobScheduler retry (captures and dose reports)
     Notifier.java            "captures" / "alerts" / "coupons" channels and notifications
@@ -645,6 +714,7 @@ android/
   test/ShareRulesTest.java   plain-JVM test runner for ShareRules
   test/ReminderMathTest.java plain-JVM test runner for MiniJson, CivilTime and ReminderMath
   test/HealthDaysTest.java   plain-JVM test runner for HealthDays
+  test/LinkedInFilterTest.java  plain-JVM test runner for LinkedInFilter
   signing/                   release keystore + password (generated, git-ignored)
   build/                     build output (git-ignored)
 public/downloads/artha.apk (+ .sha256)   the signed APK served by the site

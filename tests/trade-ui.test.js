@@ -58,9 +58,10 @@ const tests = [
     // (RSI by 14 bars, MACD by 25) and dragged the price chart away from its newest candles.
     const cs = candles(300);
     const x = { candles: cs, comp: computeAll(cs), m: MARKETS.BTC, P: (v) => String(v) };
-    const hadWindow = 'window' in globalThis;
-    const prev = globalThis.window;
-    globalThis.window = { LightweightCharts: L };
+    const hadWindow = 'window' in globalThis; // in a browser the window itself can't be replaced, only its library
+    if (!hadWindow) globalThis.window = {};
+    const prev = globalThis.window.LightweightCharts;
+    globalThis.window.LightweightCharts = L;
     try {
       for (const def of DEFS) {
         const chart = fakeChart();
@@ -75,7 +76,7 @@ const tests = [
         }
       }
     } finally {
-      if (hadWindow) globalThis.window = prev; else delete globalThis.window;
+      if (hadWindow) globalThis.window.LightweightCharts = prev; else delete globalThis.window;
     }
   } },
   { name: 'riskBreakdown: price move + fees + stop slippage add up to the sized risk', fn() {

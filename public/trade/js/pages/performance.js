@@ -4,11 +4,12 @@ import { html, useState, useMemo, useEffect, useRef, useWidth } from '../../../j
 import { useT } from '../store.js';
 import { Panel, Seg, Icon, Badge, Button, Empty, Pnl, Coin } from '../kit.js';
 import { MiniChart, LC, baseOptions } from '../components/chart.js';
-import { tradeStats, dailyPnl, timingStats } from '../core/stats.js';
+import { tradeStats, dailyPnl, timingStats, sourceLabel } from '../core/stats.js';
 import { fmtUsd, fmtPrice } from '../core/markets.js';
 import { fmtR } from '../components/tables.js';
 import { chartColors, alpha } from '../theme.js';
 import { riskLab, riskMeaning, drawdownSeries, drawdownMeaning, closedTrades, pctText, probText, riskText } from '../core/risklab.js';
+import { MistakesPanel } from '../components/coach-panel.js';
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -355,7 +356,7 @@ function Journal({ plans, mode }) {
           <td class="small text2">${new Date(p.closed_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
           <td><div class="row gap-8"><${Coin} asset=${p.asset} size=${20} /><b>${p.asset}</b></div></td>
           <td><${Badge} tone=${p.side === 'long' ? 'up' : 'down'}>${p.side}<//></td>
-          <td class="small text2">${p.author ? `@${p.author}` : p.source}</td>
+          <td class="small text2">${p.author ? `@${p.author}` : sourceLabel(p.source)}</td>
           <td class="r num">${fmtPrice(p.asset, p.entry_fill)}</td>
           <td class="r num">${fmtPrice(p.asset, p.exit_price)}</td>
           <td class=${`r num ${R > 0 ? 'up' : R < 0 ? 'down' : ''}`}>${fmtR(R)}</td>
@@ -404,6 +405,7 @@ export default function Performance() {
       <${Kpi} label="Best / worst" value=${html`<span class="up">${fmtUsd(stats.best, { dp: 0 })}</span> <span class="faint">/</span> <span class="down">${fmtUsd(stats.worst, { dp: 0 })}</span>`} foot=${`avg win ${fmtUsd(stats.avgWin, { dp: 0 })} · avg loss ${fmtUsd(stats.avgLoss, { dp: 0 })}`} />
     </div>
     <div class="grid mt-14">
+      <div class="s12"><${MistakesPanel} plans=${plans} /></div>
       <div class="s8"><${Panel} title="Equity curve" icon="show_chart" class="mk-fill" action=${html`<${Badge} tone=${mode === 'live' ? 'down' : 'gold'}>${mode}<//>`}>
         <div class="panel-body">${curve.length >= 2 ? html`<${MiniChart} points=${curve} kind="area" height=${336} />` : html`<${Empty} icon="show_chart" title="Not enough history yet">The curve appears after your first closed trades.<//>`}</div>
       <//></div>

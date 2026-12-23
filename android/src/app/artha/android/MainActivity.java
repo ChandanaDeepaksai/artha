@@ -5,6 +5,9 @@ import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ComponentName;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -25,8 +28,10 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.provider.Telephony;
+import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -51,6 +56,8 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -78,6 +85,12 @@ public class MainActivity extends Activity {
   static final String ACTION_OPEN_HEALTH = "app.artha.android.action.OPEN_HEALTH";
   /** Where content shared from other apps lands in the web app (Deals). */
   static final String DEALS_ROUTE = "#/deals?shared=1";
+  /** "Artha Jobs" in the share sheet: the same activity through this manifest alias, on SITE_URL/jobs/. */
+  static final String SHARE_TO_JOBS = "ShareToJobs";
+  static final String PAGE_JOBS = "jobs";
+  static final String JOBS_ROUTE = "#/jobs?shared=1";
+  /** Files the page may save to Downloads. */
+  private static final int MAX_SAVE_BYTES = 8 * 1024 * 1024;
   /** Health Connect's framework API (android.health.connect) exists from Android 14. */
   static final int HEALTH_MIN_SDK = 34;
 
@@ -144,6 +157,7 @@ public class MainActivity extends Activity {
   private boolean awaitingHealthReturn;
   /** Health Connect's settings actually came to the front (we were stopped) since it was opened. */
   private boolean leftForHealthSettings;
+  private boolean awaitingListenerReturn;
   private String lastHealthState = "";
 
   // ------------------------------------------------------------------------------ lifecycle --
@@ -172,7 +186,8 @@ public class MainActivity extends Activity {
     // Recents relaunches the task with its original intent: restore where the user was instead.
     boolean replay = (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
     if (savedInstanceState == null && isNewShare(getIntent()) && receiveShare(getIntent(), false)) {
-      navigate(startUrl(DEALS_ROUTE)); // opened from the share sheet: go straight to Deals
+      // Opened from the share sheet: go straight to Deals, or to Artha Jobs when that was picked.
+      navigate(isJobsShare(getIntent()) ? pageUrl(PAGE_JOBS, JOBS_ROUTE) : startUrl(DEALS_ROUTE));
     } else if (replay && isSiteHttpsUrl(saved)) {
       navigate(saved);
     } else if (page != null) {
@@ -231,6 +246,11 @@ public class MainActivity extends Activity {
     if (awaitingSettingsReturn || !permissionState().equals(lastPermissionState)) {
       awaitingSettingsReturn = false;
       emitPermission();
+    }
+    if (awaitingListenerReturn) {
+      awaitingListenerReturn = false;
+      LinkedInListener.apply(this);
+      emitLinkedIn();
     }
     boolean backFromHealthSettings = awaitingHealthReturn && leftForHealthSettings;
     if (backFromHealthSettings || !healthStateKey().equals(lastHealthState)) {
@@ -675,6 +695,7 @@ public class MainActivity extends Activity {
     o.put("forwarded", Prefs.forwarded(c));
     o.put("pending", Forwarder.queueSize(c));
     o.put("offerSms", Prefs.offerSms(c) && Prefs.isConnected(c));
+    o.put("linkedIn", Prefs.linkedIn(c) && Prefs.isConnected(c) && LinkedInListener.hasAccess(c));
     JSONObject health = new JSONObject();
     health.put("available", healthAvailable());
     o.put("health", health);
@@ -700,6 +721,7 @@ public class MainActivity extends Activity {
   void doDisconnect() {
     Prefs.clearEndpoint(this);
     Prefs.setOfferSms(this, false); // reconnecting never resumes coupon forwarding by itself
+    Prefs.setLinkedIn(this, false);
     Forwarder.clearQueue(this);
     DoseSync.clear(this); // dose reports need the capture key too
     QueueJobService.cancel(this);
@@ -716,6 +738,93 @@ public class MainActivity extends Activity {
     put(event, "type", "offerSms");
     put(event, "on", enabled);
     emit(event);
+  }
+
+  // ---------------------------------------------------------------------------- Artha Jobs --
+
+  JSONObject linkedInInfo() throws JSONException {
+    Context c = getApplicationContext();
+    return new JSONObject()
+        .put("on", Prefs.linkedIn(c) && Prefs.isConnected(c))
+        .put("access", LinkedInListener.hasAccess(c))
+        .put("connected", Prefs.isConnected(c));
+  }
+
+  private void emitLinkedIn() {
+    try {
+      emit(linkedInInfo().put("type", "linkedIn"));
+    } catch (JSONException ignored) {
+      // the page asks again when it is shown
+    }
+  }
+
+  /** LinkedIn notifications: on only while connected. Emits {type:"linkedIn", on, access, connected}. */
+  void doSetLinkedIn(boolean on) {
+    Prefs.setLinkedIn(this, on && Prefs.isConnected(this));
+    LinkedInListener.apply(this);
+    emitLinkedIn();
+  }
+
+  /** Android's notification access: straight to Artha's switch (Android 11+), else the list of apps. */
+  void openNotificationAccessPage() {
+    awaitingListenerReturn = true;
+    if (Build.VERSION.SDK_INT >= 30) {
+      try {
+        startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                LinkedInListener.component(this).flattenToString()));
+        return;
+      } catch (ActivityNotFoundException | SecurityException e) {
+        // some phones only have the list
+      }
+    }
+    startSafely(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+  }
+
+  /** Writes a file made by the page into Downloads (Android 10+; needs no storage permission). Bridge thread. */
+  void saveFile(String name, String mime, String base64) {
+    final String file = ShareRules.downloadName(name);
+    final String type = ShareRules.downloadType(mime);
+    if (Build.VERSION.SDK_INT < 29) {
+      ui.post(() -> toast(R.string.save_in_browser));
+      return;
+    }
+    if (type == null || base64 == null || base64.length() > MAX_SAVE_BYTES * 4L / 3 + 8) {
+      ui.post(() -> toast(R.string.save_failed));
+      return;
+    }
+    new Thread(() -> {
+      ContentResolver cr = getApplicationContext().getContentResolver();
+      Uri uri = null;
+      boolean ok = false;
+      try {
+        byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.MediaColumns.DISPLAY_NAME, file);
+        v.put(MediaStore.MediaColumns.MIME_TYPE, type);
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+        uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+        if (uri != null) {
+          try (OutputStream out = cr.openOutputStream(uri)) {
+            if (out != null) {
+              out.write(bytes);
+              ok = true;
+            }
+          }
+        }
+      } catch (IOException | RuntimeException e) {
+        ok = false;
+      }
+      if (!ok && uri != null) {
+        try {
+          cr.delete(uri, null, null);
+        } catch (RuntimeException ignored) {
+          // an empty entry stays behind
+        }
+      }
+      final int message = ok ? R.string.save_done : R.string.save_failed;
+      ui.post(() -> toast(message));
+    }, "artha-save").start();
   }
 
   void doRequestSmsPermission() {
@@ -1049,15 +1158,17 @@ public class MainActivity extends Activity {
   // --------------------------------------------------------------------------- share target --
 
   /**
-   * Deals share target (see ShareInbox). Text is ready at once; an image is prepared in the
+   * Deals and Jobs share target (see ShareInbox). Text is ready at once; an image is prepared in the
    * background, with the top progress bar showing meanwhile if the app was already open. Each
    * ready share gets exactly one nudge, so the page collects it once with takeShared(): if the
    * web app's #/deals route is showing, a {type:"shared"} event; otherwise (openDealsWhenReady)
    * the app opens #/deals?shared=1, which the Deals page reads when it opens. On a cold start the
-   * caller loads #/deals?shared=1 itself, right away. Returns false (after a toast) when the share
+   * caller loads #/deals?shared=1 itself, right away. Picking "Artha Jobs" in the share sheet does
+   * the same with /jobs/#/jobs?shared=1. Returns false (after a toast) when the share
    * carried nothing usable.
    */
   private boolean receiveShare(Intent intent, boolean openDealsWhenReady) {
+    final boolean forJobs = isJobsShare(intent);
     int state = ShareInbox.receive(this, intent, ui, error -> {
       if (isFinishing() || isDestroyed()) return;
       showShareProgress(false);
@@ -1065,12 +1176,13 @@ public class MainActivity extends Activity {
         toast(error);
         return;
       }
-      if (isOnDealsRoute()) {
+      if (forJobs ? isOnJobsPage() : isOnDealsRoute()) {
         JSONObject shared = new JSONObject();
         put(shared, "type", "shared");
         emit(shared);
       } else if (openDealsWhenReady) {
-        openRoute(DEALS_ROUTE);
+        if (forJobs) openPageRoute(PAGE_JOBS, JOBS_ROUTE);
+        else openRoute(DEALS_ROUTE);
       }
     });
     if (state == ShareInbox.REJECTED) {
@@ -1086,6 +1198,18 @@ public class MainActivity extends Activity {
   private static boolean isNewShare(Intent intent) {
     return ShareInbox.isShareIntent(intent)
         && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
+  }
+
+  /** The share came through the "Artha Jobs" entry of the share sheet. */
+  private static boolean isJobsShare(Intent intent) {
+    ComponentName via = intent == null ? null : intent.getComponent();
+    return via != null && via.getClassName().endsWith("." + SHARE_TO_JOBS);
+  }
+
+  /** Whether Artha Jobs is showing (any of its routes takes a share). */
+  private boolean isOnJobsPage() {
+    String url = webView == null ? null : webView.getUrl();
+    return errorView.getVisibility() != View.VISIBLE && isPage(url, PAGE_JOBS);
   }
 
   /** Whether the web app's #/deals route is showing (not the error screen or another page). */

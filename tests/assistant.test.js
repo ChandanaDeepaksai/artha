@@ -511,6 +511,23 @@ const tests = [
     has(localAnswer('latest signals', TRADE), '**@Aleks_LUNAtic** (15m): Long BTC 95,000–95,800, SL 93,900 → _executed_');
     has(localAnswer('pending orders', TRADE), '**1 pending order**', '**ETH long** @ $3,400.00 · stop $3,320.00');
   } },
+  { name: 'local/trade: the Quant lab strategies: what they want, why, and what the tests really showed', fn() {
+    const quant = {
+      on: true, approvedForRealMoney: false, riskPct: 1, paused: null,
+      votes: { BTC: { vote: -0.146, by: { 'Trend vote': -0.4 }, now: 'No clear agreement (short 15%, needs 20%)' }, XRP: { vote: -0.24, by: {}, now: 'Holding short: trend vote and breakout still agree (24%)' }, SOL: { vote: 0.31, by: {}, now: null } },
+      strategies: [{ name: 'Trend vote', state: 'voting' }, { name: 'Range fade', state: 'paused' }, { name: 'Strong vs weak', state: 'trial' }],
+      tested: { years: '2025-2026, never used to choose the rules', riskPct: 1, yearly: 0.0644, worstFall: 0.0709, monthsMadeMoney: 0.4583 },
+    };
+    const ask1 = 'What do the Quant lab strategies want to do right now, and why?';
+    eq(detectIntent(ask1, { ...TRADE, quant }), 'quant');
+    const a = localAnswer(ask1, { ...TRADE, quant });
+    has(a, 'trading on paper', '**BTC:** No clear agreement (short 15%, needs 20%)', '**XRP:** Holding short', '**SOL:** long 31%', 'Lost their vote: Range fade', 'On trial, watched without a vote: Strong vs weak',
+      '+6.4% a year at 1% risk, worst fall −7.1%, and only 46% of the months made money', 'Not financial advice');
+    has(localAnswer('how are my strategies doing', { ...TRADE, quant: { ...quant, paused: 'The strategies fell 15.2% from their best point (your limit is 15%)', votes: null } }), 'paused', 'fell 15.2%', 'hasn’t worked out any votes yet');
+    has(localAnswer(ask1, { ...TRADE, mode: 'live', quant }), 'only watching, not approved for real money');
+    ok(detectIntent('any good strategy?', TRADE) !== 'quant', 'without the Quant lab in the context nothing changes');
+    for (const quant2 of [{}, { votes: 'x', strategies: 5, tested: [] }, { votes: { BTC: null, ETH: { vote: 'abc' } } }]) ok(localAnswer(ask1, { app: 'trade', quant: quant2 }).includes('Quant lab'), 'odd data never breaks it');
+  } },
   { name: 'local/trade: what should I do uses the suggestion engine; unknown → help + 2 suggestions', fn() {
     const a = localAnswer('what should i do', TRADE);
     has(a, "**Here's what I'd look at first:**", '**SOL short is close to its stop**', '**Big move on SOL while you hold a short**', 'Not financial advice.');

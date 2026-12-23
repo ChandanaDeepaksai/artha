@@ -3,7 +3,7 @@
 // Any attempt to read or write another user's rows, or a table outside the trading allow-list,
 // throws — so a bug in the bot can never leak or corrupt another tenant's data, even though the
 // worker's underlying connection uses the service role (which bypasses RLS).
-const TENANT_TABLES = new Set(['trade_settings', 'trade_state', 'trade_tweets', 'trade_plans', 'trade_events', 'trade_commands', 'trade_equity', 'accounts']);
+const TENANT_TABLES = new Set(['trade_settings', 'trade_state', 'trade_tweets', 'trade_plans', 'trade_events', 'trade_commands', 'trade_equity', 'trade_quant', 'accounts']);
 
 export class TenantViolation extends Error {
   constructor(message) {

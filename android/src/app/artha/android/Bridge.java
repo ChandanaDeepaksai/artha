@@ -8,8 +8,8 @@ import java.net.URI;
  * README.md; method names must not change).
  *
  * <p>Every method first checks that the WebView's current top-level page is
- * https://{@link Config#SITE_HOST}; otherwise it does nothing (getInfo, healthInfo, setReminders and
- * reminderInfo return "{}", takeShared returns "", takeReminderEvents returns "[]"). In addition the
+ * https://{@link Config#SITE_HOST}; otherwise it does nothing (getInfo, healthInfo, linkedInInfo,
+ * setReminders and reminderInfo return "{}", takeShared returns "", takeReminderEvents returns "[]"). In addition the
  * object is removed from the WebView before it navigates to an allowed third-party page (broker
  * logins), so those pages never even see it. Methods run on WebView's JavaBridge thread; anything
  * touching the UI is posted to the main thread and re-checked there.
@@ -81,7 +81,7 @@ final class Bridge {
   }
 
   /**
-   * Deals: returns the one pending share as a JSON string and clears it -
+   * Deals and Jobs: returns the one pending share as a JSON string and clears it -
    * {"kind":"image","dataUrl":"data:image/jpeg;base64,...","mime":"image/jpeg","name":"..."} or
    * {"kind":"text","text":"...","subject":"..."} - or "" when nothing is waiting (already taken,
    * or an image is still being prepared).
@@ -163,6 +163,40 @@ final class Bridge {
     } catch (Exception e) {
       return "[]";
     }
+  }
+
+  // --------------------------------------------------------------------------- Artha Jobs --
+
+  /** {"on":bool,"access":bool,"connected":bool}: turned on in Artha, allowed in Android, app connected. */
+  @JavascriptInterface
+  public String linkedInInfo() {
+    if (!activity.isTrustedPage()) return "{}";
+    try {
+      return activity.linkedInInfo().toString();
+    } catch (Exception e) {
+      return "{}";
+    }
+  }
+
+  /** Opt-in "read LinkedIn's notifications" (off by default; only while connected). Emits {type:"linkedIn", ...}. */
+  @JavascriptInterface
+  public void setLinkedInAlerts(boolean on) {
+    if (!activity.isTrustedPage()) return;
+    activity.onUiIfTrusted(() -> activity.doSetLinkedIn(on));
+  }
+
+  /** Opens Android's notification access list; emits {type:"linkedIn", ...} on return. */
+  @JavascriptInterface
+  public void openNotificationAccess() {
+    if (!activity.isTrustedPage()) return;
+    activity.onUiIfTrusted(activity::openNotificationAccessPage);
+  }
+
+  /** Saves a file the page made (a résumé, a calendar entry, an export) to Downloads and says so in a toast. */
+  @JavascriptInterface
+  public void saveFile(String name, String mime, String base64) {
+    if (!activity.isTrustedPage()) return;
+    activity.saveFile(name, mime, base64);
   }
 
   /** The capture URL must be https on the app's own site host (e.g. https://site/api/ingest?token=...). */

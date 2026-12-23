@@ -2,7 +2,7 @@
   "name": "artha",
   "version": "1.0.0",
   "private": true,
-  "description": "Artha — personal finance tracker (automatic bank-SMS capture with the Android app, smart categories, budgets with alerts, cut-back watchlists, goals, stock broker portfolios, net worth) plus Artha Trade, a Delta Exchange trading terminal with an X-signal autopilot.",
+  "description": "Artha — personal finance tracker (automatic bank-SMS capture with the Android app, smart categories, budgets with alerts, cut-back watchlists, goals, stock broker portfolios, net worth), Artha Health, Artha Jobs (LinkedIn job search: matching, résumé tailoring and applications) and the Life Suite, plus Artha Trade, a Delta Exchange trading terminal with an X-signal autopilot.",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -11,6 +11,7 @@
     "dev": "python3 -m http.server 8080 --directory public",
     "dev:full": "npx vercel dev",
     "test": "node tests/run-node.js",
-    "worker": "node worker/index.js"
+    "worker": "node worker/index.js",
+    "research": "node scripts/quant-research.mjs"
   }
 }

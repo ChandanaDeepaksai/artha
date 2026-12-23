@@ -4,6 +4,7 @@ import { html, useState, useEffect, useRef } from '../../js/lib/ui.js';
 import { useRoute } from '../../js/lib/router.js';
 import { useT, workerOnline, runCommand, confirmT, signIn, signOut, selectAsset, command, setAppearance, markAlertsRead, clearAlerts, accessToken, openPriceAlert, activateKillSwitch, KILL_SWITCH_CONFIRM } from './store.js';
 import { PriceAlertModal, PriceAlertList } from './components/price-alerts.js';
+import { PreTradeHost } from './components/pretrade.js';
 import { Mark, Icon, Toasts, ConfirmHost, Flash, Coin, Button, Field, Seg, Empty, timeAgo } from './kit.js';
 import { MARKETS, ASSETS, fmtPrice, fmtPct } from './core/markets.js';
 import { FONTS, THEMES, preloadFonts } from './theme.js';
@@ -18,15 +19,17 @@ import Options from './pages/options.js';
 import Performance from './pages/performance.js';
 import Markets from './pages/markets.js';
 import Backtest from './pages/backtest.js';
+import Quant from './pages/quant.js';
 import Setup from './pages/setup.js';
 
-const ROUTES = { '/': Terminal, '/markets': Markets, '/signals': Signals, '/news': News, '/bot': Bot, '/options': Options, '/performance': Performance, '/backtest': Backtest, '/setup': Setup };
+const ROUTES = { '/': Terminal, '/markets': Markets, '/signals': Signals, '/news': News, '/bot': Bot, '/quant': Quant, '/options': Options, '/performance': Performance, '/backtest': Backtest, '/setup': Setup };
 const NAV = [
   { path: '/', label: 'Terminal', icon: 'candlestick_chart' },
   { path: '/markets', label: 'Markets', icon: 'query_stats' },
   { path: '/signals', label: 'Signals', icon: 'bolt' },
   { path: '/news', label: 'News', icon: 'newspaper' },
   { path: '/bot', label: 'Autopilot', icon: 'smart_toy' },
+  { path: '/quant', label: 'Quant lab', icon: 'labs' },
   { path: '/options', label: 'Options', icon: 'shield' },
   { path: '/performance', label: 'Performance', icon: 'monitoring' },
   { path: '/backtest', label: 'Backtest', icon: 'science' },
@@ -110,6 +113,9 @@ function Header({ path }) {
   const pending = s.plans.filter((p) => p.status === 'pending_approval' || p.pending_update).length;
   const online = workerOnline();
   const feed = FEED[s.feed] || ['warn', s.feed];
+  // On narrow screens the sections scroll sideways: keep the open one in view.
+  const nav = useRef(null);
+  useEffect(() => { const n = nav.current; const a = n && n.querySelector('a.on'); if (a) n.scrollLeft = a.offsetLeft - n.offsetLeft - (n.clientWidth - a.offsetWidth) / 2; }, [path]);
   const liveStage = (s.wstate && s.wstate.statuses && s.wstate.statuses.live_enabled && s.wstate.statuses.live_stage) || null;
   async function kill() {
     if (st.kill_switch) {
@@ -121,7 +127,7 @@ function Header({ path }) {
   return html`<header class="t-header">
     <a class="app-back" href=${s.mode === 'demo' ? '../?demo' : '../'} title="Back to Artha — your money" aria-label="Back to Artha"><${Icon} name="arrow_back" /><span class="t-long">Back to Artha</span><span class="t-short">Artha</span></a>
     <a class="t-brand" href="#/"><${Mark} /><b>Artha <span>Trade</span></b></a>
-    <nav class="t-nav" aria-label="Sections">${NAV.map((n) => html`<a href=${`#${n.path}`} class=${path === n.path ? 'on' : ''} key=${n.path} title=${n.label}><${Icon} name=${n.icon} /><span class="nl">${n.label}</span>${n.path === '/signals' && pending > 0 ? html`<span class="cnt">${pending}</span>` : ''}</a>`)}</nav>
+    <nav class="t-nav" aria-label="Sections" ref=${nav}>${NAV.map((n) => html`<a href=${`#${n.path}`} class=${path === n.path ? 'on' : ''} key=${n.path} title=${n.label}><${Icon} name=${n.icon} /><span class="nl">${n.label}</span>${n.path === '/signals' && pending > 0 ? html`<span class="cnt">${pending}</span>` : ''}</a>`)}</nav>
     <div class="t-status">
       <span class=${`pill feed ${feed[0]} hide-sm`} title=${`Delta Exchange market data: ${feed[1]}`}><span class="dot"></span><span class="pl">${feed[1]}</span></span>
       ${s.mode === 'cloud' && html`<a class=${`pill ${online ? 'ok' : 'bad'} hide-sm`} href="#/setup" title="Autopilot server status"><span class="dot"></span><span class="pl">${online ? 'Autopilot online' : 'Autopilot offline'}</span></a>`}
@@ -192,6 +198,8 @@ function SignIn() {
 export function App() {
   const s = useT();
   const route = useRoute();
+  // A new section starts at its top, not where the last one was left.
+  useEffect(() => { window.scrollTo(0, 0); }, [route.path]);
   if (s.phase === 'boot' || s.phase === 'loading') {
     return html`<div class="boot"><div class="col" style="align-items:center;gap:14px"><${Mark} /><span class="small">Connecting to the markets…</span></div></div>`;
   }
@@ -210,7 +218,7 @@ export function App() {
     <${Ribbon} onSelect=${select} />
     <main class="t-main" key=${route.path}><${StatusStrip} path=${route.path} /><${Page} route=${route} /></main>
     <footer class="t-foot"><span>Artha Trade · market data from Delta Exchange India · news from public crypto feeds</span><span>Not investment advice. Leveraged derivatives can lose money quickly.</span></footer>
-    <${Toasts} /><${ConfirmHost} />
+    <${Toasts} /><${ConfirmHost} /><${PreTradeHost} />
     ${s.priceAlert && html`<${PriceAlertModal} key=${`${s.priceAlert.asset}:${s.priceAlert.price}`} asset=${s.priceAlert.asset} price=${s.priceAlert.price} />`}
     <${Assistant} app="trade" title="Trade AI" endpoint="../api/chat" getContext=${tradeContext} getSuggestions=${tradeSuggestions} getToken=${accessToken} dockOnMobile />
   </div>`;
